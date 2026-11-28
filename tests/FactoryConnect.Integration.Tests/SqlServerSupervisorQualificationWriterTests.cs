@@ -7,11 +7,12 @@ namespace FactoryConnect.Integration.Tests;
 public sealed class SqlServerSupervisorQualificationWriterTests
 {
     [Theory]
-    [InlineData("Approved", false, true)]
-    [InlineData("Rejected", false, false)]
-    [InlineData("Approved", true, false)]
-    [InlineData("Missing", false, false)]
-    public async Task OnlyCurrentApprovedRevisionQualifies(string decision, bool superseded, bool expected)
+    [InlineData("Approved", false, true, false)]
+    [InlineData("Approved", false, true, true)]
+    [InlineData("Rejected", false, false, false)]
+    [InlineData("Approved", true, false, false)]
+    [InlineData("Missing", false, false, false)]
+    public async Task OnlyCurrentApprovedRevisionQualifies(string decision, bool superseded, bool expected, bool supersedeAfterVerification)
     {
         await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
         await using var connection = new SqlConnection(database.ConnectionString);
@@ -85,6 +86,36 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             check.Parameters.Add("@receipt", System.Data.SqlDbType.UniqueIdentifier).Value = receipt;
             Assert.Equal(expected ? 1L : 0L, (long)(await check.ExecuteScalarAsync())!);
         }
+        if (supersedeAfterVerification)
+        {
+            await using var correction = new SqlCommand("""
+                INSERT dbo.SupervisorProductionEntryRevision
+                    (RevisionId, EntryId, PreviousRevisionId, RevisionNumber, ProductionOrder,
+                     PartNumber, Operation, GoodQuantity, RejectedQuantity, CorrectionReason,
+                     RevisedBy, RevisedAtUtc)
+                VALUES (NEWID(), @entry, @revision, 2, N'WO', N'PART', N'OP', 11, 2,
+                        N'Correction', N'operator', TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00'));
+                """, connection);
+            correction.Parameters.Add("@entry", System.Data.SqlDbType.UniqueIdentifier).Value = entry;
+            correction.Parameters.Add("@revision", System.Data.SqlDbType.UniqueIdentifier).Value = revision;
+            await correction.ExecuteNonQueryAsync();
+        }
+        var publisher = new SqlServerVerifiedSupervisorPublicationWriter(database.ConnectionString);
+        var publication = Guid.NewGuid();
+        Assert.False(await publisher.PublishAsync(receipt, Guid.NewGuid(), Guid.NewGuid()));
+        var publishExpected = expected && !supersedeAfterVerification;
+        Assert.Equal(publishExpected, await publisher.PublishAsync(receipt, verification, publication));
+        if (publishExpected)
+        {
+            var quality = await new SqlServerAcceptedShiftQualityReader(database.ConnectionString).ReadAsync(publication);
+            Assert.NotNull(quality);
+            Assert.Equal(12L, quality.ProducedQuantity);
+            Assert.Equal(10L, quality.GoodQuantity);
+            Assert.Equal(2L, quality.RejectedQuantity);
+            var replay = await Assert.ThrowsAsync<SqlException>(
+                () => publisher.PublishAsync(receipt, verification, Guid.NewGuid()));
+            Assert.Equal(51039, replay.Number);
+        }
         await using var count = new SqlCommand("""
             SELECT (SELECT COUNT_BIG(*) FROM dbo.SupervisorProductionQualificationReceipt),
                    (SELECT COUNT_BIG(*) FROM dbo.SupervisorAcceptedShiftProduction),
@@ -93,7 +124,7 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         await using var reader = await count.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
         Assert.Equal(expected ? 1L : 0L, reader.GetInt64(0));
-        Assert.Equal(0L, reader.GetInt64(1));
+        Assert.Equal(publishExpected ? 1L : 0L, reader.GetInt64(1));
         Assert.Equal(expected ? 1L : 0L, reader.GetInt64(2));
     }
 }
