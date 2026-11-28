@@ -83,7 +83,55 @@ public static class SupervisorProductionEntryEndpoints
         endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/qualification-receipts/{receiptId:guid}/verify", VerifyQualificationAsync)
             .RequireAuthorization("AdministratorWrite").WithName("VerifySupervisorQualification")
             .WithGroupName("supervisor-local-v1");
+        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/qualification-receipts/{receiptId:guid}/publish", PublishQualificationAsync)
+            .RequireAuthorization("AdministratorWrite").WithName("PublishVerifiedSupervisorProduction")
+            .WithGroupName("supervisor-local-v1");
         return endpoints;
+    }
+
+    public sealed record PublicationRequest(Guid VerificationId, Guid PublicationId);
+
+    private static async Task<IResult> PublishQualificationAsync(Guid machineId, Guid receiptId,
+        PublicationRequest request, HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
+    {
+        var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var qualifier = configuration["SupervisorQualification:AuthorizedActor"];
+        var verifier = configuration["SupervisorVerification:AuthorizedActor"];
+        if (!CommissioningAccess.Allows(context, configuration) ||
+            !configuration.GetValue<bool>("SupervisorPublication:EnableWrites") ||
+            context.User.Identity?.IsAuthenticated != true ||
+            string.IsNullOrWhiteSpace(actor) || actor.Length > 200 ||
+            string.IsNullOrWhiteSpace(qualifier) || qualifier.Length > 200 ||
+            string.IsNullOrWhiteSpace(verifier) || verifier.Length > 200 ||
+            string.Equals(qualifier, verifier, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(actor, verifier, StringComparison.Ordinal) ||
+            !string.Equals(actor, configuration["SupervisorPublication:AuthorizedActor"], StringComparison.Ordinal))
+            return Results.Problem(statusCode: 403, title: "Explicit verified publication authority required");
+        if (machineId == Guid.Empty)
+            return Results.BadRequest(new { reason = "InvalidMachineIdentity" });
+        var connectionString = configuration["SupervisorPublication:WriteConnectionString"];
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return Results.Problem(statusCode: 503, title: "Publication writer not configured");
+        try
+        {
+            var inserted = await new SqlServerVerifiedSupervisorPublicationWriter(connectionString)
+                .PublishAsync(receiptId, request.VerificationId, request.PublicationId,
+                    machineId, qualifier, verifier, cancellationToken);
+            return inserted ? Results.Ok(new { request.PublicationId }) :
+                Results.Problem(statusCode: 409, title: "Receipt not eligible for publication");
+        }
+        catch (ArgumentException)
+        {
+            return Results.BadRequest(new { reason = "InvalidPublication" });
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 51038 or 51039 or 51040 or 51041)
+        {
+            return Results.Problem(statusCode: 409, title: "Publication conflicts with accepted evidence");
+        }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            return Results.Problem(statusCode: 503, title: "Publication SQL unavailable");
+        }
     }
 
     public sealed record VerificationRequest(Guid VerificationId, long VerifiedQuantity, string PopulationKey,
