@@ -94,6 +94,8 @@ public static class SupervisorProductionEntryEndpoints
     private static async Task<IResult> PublishQualificationAsync(Guid machineId, Guid receiptId,
         PublicationRequest request, HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
+        if (context.Request.Headers["X-FC-Request"] != "publish-production")
+            return Results.BadRequest(new { reason = "MissingRequestProtection" });
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
         var qualifier = configuration["SupervisorQualification:AuthorizedActor"];
         var verifier = configuration["SupervisorVerification:AuthorizedActor"];
@@ -140,6 +142,8 @@ public static class SupervisorProductionEntryEndpoints
     private static async Task<IResult> VerifyQualificationAsync(Guid machineId, Guid receiptId,
         VerificationRequest request, HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
+        if (context.Request.Headers["X-FC-Request"] != "verify-production")
+            return Results.BadRequest(new { reason = "MissingRequestProtection" });
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
         var qualifier = configuration["SupervisorQualification:AuthorizedActor"];
         if (!CommissioningAccess.Allows(context, configuration) ||
@@ -179,6 +183,8 @@ public static class SupervisorProductionEntryEndpoints
     private static async Task<IResult> QualifyAsync(Guid machineId, Guid entryId, QualificationRequest request,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
+        if (context.Request.Headers["X-FC-Request"] != "qualify-production")
+            return Results.BadRequest(new { reason = "MissingRequestProtection" });
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (!CommissioningAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("SupervisorQualification:EnableWrites") ||
