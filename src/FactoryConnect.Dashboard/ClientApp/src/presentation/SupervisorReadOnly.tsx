@@ -8,7 +8,6 @@ import { ShiftPerformancePageStateView } from "./ShiftPerformancePageStateView.t
 import { ShiftPerformanceOverviewView } from "./ShiftPerformanceOverviewView.tsx";
 import type { ShiftPerformanceMachine, ShiftPerformanceOverview, ShiftPerformanceShift } from "./shift-performance-model.ts";
 import { MachineActivityEvidence } from "./MachineActivityEvidence.tsx";
-import { SupervisorProductionAuthority } from "./SupervisorProductionAuthority.tsx";
 import { SupervisorLocalEntryForm } from "./SupervisorLocalEntryForm.tsx";
 import { SupervisorLocalShiftTargets } from "./SupervisorLocalShiftTargets.tsx";
 import { SupervisorQuantitySourceInspection } from "./SupervisorQuantitySourceInspection.tsx";
@@ -235,7 +234,6 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
         shiftId: selected.occurrence.shift.shiftId,
         startsAtUtc: selected.occurrence.shift.startsAtUtc,
         endsAtUtc: selected.occurrence.shift.endsAtUtc }} /></div>
-      {activeView === "production" && <SupervisorProductionAuthority key={`authority:${selectedKey}`} machineId={selected.machine.machineId} />}
       {activeView === "targets" && <div><SupervisorLocalShiftTargets key={`targets:${selectedKey}`} scope={{
         machineId: selected.machine.machineId,
         shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
