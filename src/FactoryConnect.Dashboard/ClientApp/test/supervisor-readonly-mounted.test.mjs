@@ -333,3 +333,48 @@ test('accepted Quality displays verified quantities and clears them on unavailab
   assert.match(quality(), /No verified Quality evidence/);
   assert.doesNotMatch(quality(), /95\.00%/);
 });
+
+test('production authority restores persisted receipt across sessions and hides controls for supervisor', async t => {
+  const { SupervisorProductionAuthority } = await vite.ssrLoadModule('/src/presentation/SupervisorProductionAuthority.tsx');
+  const entryId = '11111111-1111-4111-8111-111111111111';
+  const receiptId = '22222222-2222-4222-8222-222222222222';
+  const verificationId = '33333333-3333-4333-8333-333333333333';
+  let role = 'Supervisor';
+  let readinessStatus = 'IndependentVerificationMissing';
+  let machineId = source.machineId;
+  const requests = [];
+  mockFetch(t, async (url, options) => {
+    requests.push({url, options});
+    if (url === '/api/auth/v1/me') return Response.json({role});
+    assert.equal(url, '/api/supervisor/v1/machines/' + source.machineId + '/production-entries/' + entryId + '/qualification-readiness');
+    return Response.json({classification:'SupervisorQualificationReadinessDiagnosticOnly', machineId, entryId,
+      sourceKind:'SupervisorRevision', localReviewDecision:'Approved', publicationAuthorized:false,
+      readinessStatus, receiptId, verificationId: readinessStatus === 'IndependentVerificationMissing' ? null : verificationId});
+  });
+  const element = () => React.createElement(SupervisorProductionAuthority,{machineId:source.machineId,entryId});
+  const supervisor = await mountInDom(element());
+  try {
+    assert.doesNotMatch(text(supervisor), /Administrator production evidence actions/);
+    assert.equal(requests.length,1);
+  } finally { await supervisor.dispose(); }
+  role = 'Administrator';
+  const verifier = await mountInDom(element());
+  try {
+    assert.match(text(verifier), new RegExp(receiptId));
+    assert.equal(button(verifier,'Publish verified production').disabled,true);
+    assert.equal(button(verifier,'Qualify revision').disabled,true);
+    assert.equal(button(verifier,'Verify receipt').disabled,true);
+  } finally { await verifier.dispose(); }
+  readinessStatus = 'CoverageAndPopulationReconciliationNotEstablished';
+  const publisher = await mountInDom(element());
+  try {
+    assert.match(text(publisher),new RegExp(verificationId));
+    assert.equal(button(publisher,'Publish verified production').disabled,false);
+    assert.equal(button(publisher,'Verify receipt').disabled,true);
+    machineId = moxa.machineId;
+    await publisher.click(button(publisher,'Refresh approved revision'));
+    assert.equal(button(publisher,'Publish verified production').disabled,true);
+    assert.doesNotMatch(text(publisher),new RegExp(receiptId));
+  } finally { await publisher.dispose(); }
+  assert.ok(requests.every(request => !request.options?.method || request.options.method === 'GET'));
+});
