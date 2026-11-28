@@ -19,6 +19,7 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         await connection.OpenAsync();
         await SqlServerMigrationEngine.CreateDefault().ApplyAsync(
             connection, TimeSpan.FromMinutes(2), CancellationToken.None);
+        var machine = Guid.NewGuid();
         var entry = Guid.NewGuid();
         var revision = Guid.NewGuid();
         var receipt = Guid.NewGuid();
@@ -26,7 +27,7 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             INSERT dbo.SupervisorProductionEntry
                 (EntryId, MachineId, ShiftScheduleAssignmentId, ShiftId, ShiftStartsAtUtc,
                  ShiftEndsAtUtc, ProductionOrder, PartNumber, Operation, EnteredBy, RecordedAtUtc)
-            VALUES (@entry, NEWID(), N'assignment', N'shift', '2026-01-01T00:00:00+00:00',
+            VALUES (@entry, @machine, N'assignment', N'shift', '2026-01-01T00:00:00+00:00',
                     '2026-01-01T08:00:00+00:00', N'WO', N'PART', N'OP', N'operator',
                     '2026-01-01T08:01:00+00:00');
             INSERT dbo.SupervisorProductionEntryRevision
@@ -48,6 +49,7 @@ public sealed class SqlServerSupervisorQualificationWriterTests
                         N'Correction', N'operator', '2026-01-01T08:04:00+00:00');
             """, connection))
         {
+            setup.Parameters.Add("@machine", System.Data.SqlDbType.UniqueIdentifier).Value = machine;
             setup.Parameters.Add("@entry", System.Data.SqlDbType.UniqueIdentifier).Value = entry;
             setup.Parameters.Add("@revision", System.Data.SqlDbType.UniqueIdentifier).Value = revision;
             setup.Parameters.Add("@decision", System.Data.SqlDbType.NVarChar, 20).Value = decision;
@@ -56,7 +58,14 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         }
         var writer = new SqlServerSupervisorQualificationWriter(database.ConnectionString);
         Assert.False(await writer.QualifyAsync(Guid.NewGuid(), revision, Guid.NewGuid(), "population", "test-authority"));
-        Assert.Equal(expected, await writer.QualifyAsync(entry, revision, receipt, "population", "test-authority"));
+        Assert.False(await writer.QualifyAsync(entry, revision, Guid.NewGuid(), "population", "test-authority",
+            Guid.NewGuid(), "test-authority"));
+        Assert.False(await writer.QualifyAsync(entry, revision, Guid.NewGuid(), "population", "operator",
+            machine, "operator"));
+        Assert.False(await writer.QualifyAsync(entry, revision, Guid.NewGuid(), "population", "reviewer",
+            machine, "reviewer"));
+        Assert.Equal(expected, await writer.QualifyAsync(entry, revision, receipt, "population", "test-authority",
+            machine, "test-authority"));
         Assert.False(await writer.QualifyAsync(entry, revision, Guid.NewGuid(), "population", "test-authority"));
         await using var verify = new SqlCommand("""
             SELECT COUNT_BIG(*) FROM dbo.SupervisorProductionQualificationReceipt
