@@ -370,7 +370,9 @@ test('production authority restores persisted receipt across sessions and hides 
   try {
     assert.match(text(publisher),new RegExp(verificationId));
     assert.equal(button(publisher,'Publish verified production').disabled,true);
-    await publisher.click(control(publisher,'Confirm publication of this verified production'));
+    const confirmation = [...publisher.document.querySelectorAll('label')].find(label => label.textContent.trim() === 'Confirm publication of this verified production')?.querySelector('input[type="checkbox"]');
+    assert.ok(confirmation, 'Publication confirmation checkbox must exist');
+    await publisher.click(confirmation);
     assert.equal(button(publisher,'Publish verified production').disabled,false);
     assert.equal(button(publisher,'Verify receipt').disabled,true);
     machineId = moxa.machineId;
