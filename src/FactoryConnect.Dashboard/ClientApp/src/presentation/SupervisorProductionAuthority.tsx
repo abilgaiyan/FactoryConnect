@@ -9,7 +9,7 @@ function ProductionAuthorityActions({ machineId, entryId }: { readonly machineId
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    setRevision(""); setReceipt(""); setVerification(""); setCoverage(false); setReconciled(false);
+    setConfirmed(false); setRevision(""); setReceipt(""); setVerification(""); setCoverage(false); setReconciled(false);
     void fetch(`/api/supervisor/v1/machines/${encodeURIComponent(machineId)}/production-entries/${encodeURIComponent(entryId)}/qualification-readiness`, { signal: controller.signal, cache: "no-store" }).then(async response => {
       if (!response.ok) throw new Error("Readiness unavailable");
       const d = await response.json();
@@ -33,6 +33,7 @@ function ProductionAuthorityActions({ machineId, entryId }: { readonly machineId
   const [quantity, setQuantity] = useState("");
   const [reconciled, setReconciled] = useState(false);
   const [coverage, setCoverage] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const validQuantity = quantity.trim() !== "" && Number.isSafeInteger(Number(quantity)) && Number(quantity) >= 0;
@@ -44,7 +45,7 @@ function ProductionAuthorityActions({ machineId, entryId }: { readonly machineId
       : base + "/qualification-receipts/" + encodeURIComponent(receipt) + "/" + action;
     const body = action === "qualify" ? { revisionId: revision, receiptId: id, populationKey: population, populationReconciled: reconciled }
       : action === "verify" ? { verificationId: id, verifiedQuantity: Number(quantity), populationKey: population, completeCoverageConfirmed: coverage, populationReconciled: reconciled }
-      : { verificationId: verification, publicationId: id };
+      : { verificationId: verification, publicationId: id, publicationConfirmed: confirmed };
     setBusy(true);
     setMessage("");
     try {
@@ -61,6 +62,7 @@ function ProductionAuthorityActions({ machineId, entryId }: { readonly machineId
       setMessage(String(error) + ". Inspect persisted evidence before retrying.");
     } finally {
       setBusy(false);
+      setConfirmed(false);
       setReconciled(false);
       setCoverage(false);
     }
@@ -81,7 +83,8 @@ function ProductionAuthorityActions({ machineId, entryId }: { readonly machineId
       <label><input type="checkbox" checked={coverage} onChange={e => setCoverage(e.target.checked)} /> Complete coverage independently established</label>
       <button type="button" disabled={!guid.test(receipt) || Boolean(verification) || !validQuantity || !population.trim() || !coverage || !reconciled} onClick={() => void submit("verify")}>Verify receipt</button>
       <p>Verification receipt: {verification || "Unavailable"}</p>
-      <button type="button" disabled={!guid.test(receipt) || !guid.test(verification)} onClick={() => void submit("publish")}>Publish verified production</button>
+      <label><input type="checkbox" checked={confirmed} disabled={!guid.test(verification)} onChange={e => setConfirmed(e.target.checked)} /> Confirm publication of this verified production</label>
+      <button type="button" disabled={!guid.test(receipt) || !guid.test(verification) || !confirmed} onClick={() => void submit("publish")}>Publish verified production</button>
     </fieldset>
     <p role="status">{message}</p>
   </details>;
