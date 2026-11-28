@@ -7,6 +7,7 @@ namespace FactoryConnect.Persistence.SqlServer;
 public sealed class SqlServerVerifiedSupervisorPublicationWriter(string connectionString)
 {
     public async Task<bool> PublishAsync(Guid receiptId, Guid verificationId, Guid publicationId,
+        Guid? expectedMachineId = null, string? expectedQualifier = null, string? expectedVerifier = null,
         CancellationToken cancellationToken = default)
     {
         if (receiptId == Guid.Empty || verificationId == Guid.Empty || publicationId == Guid.Empty)
@@ -25,6 +26,9 @@ public sealed class SqlServerVerifiedSupervisorPublicationWriter(string connecti
             JOIN dbo.SupervisorProductionEntry e ON e.EntryId = r.EntryId
             JOIN dbo.SupervisorProductionEntryRevisionReview review ON review.RevisionId = r.RevisionId
             WHERE q.ReceiptId = @receipt AND v.VerificationId = @verification
+              AND (@machine IS NULL OR e.MachineId = @machine)
+              AND (@qualifier IS NULL OR q.AuthorityReference = @qualifier)
+              AND (@verifier IS NULL OR v.AuthorityReference = @verifier)
               AND q.EvidenceKind = N'SupervisorRevision' AND q.QualificationDecision = N'Qualified'
               AND q.QuantityUnit = N'pieces' AND v.Coverage = N'Complete'
               AND q.AuthorityReference <> v.AuthorityReference
@@ -43,6 +47,9 @@ public sealed class SqlServerVerifiedSupervisorPublicationWriter(string connecti
             """;
         command.Parameters.Add("@receipt", SqlDbType.UniqueIdentifier).Value = receiptId;
         command.Parameters.Add("@verification", SqlDbType.UniqueIdentifier).Value = verificationId;
+        command.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = (object?)expectedMachineId ?? DBNull.Value;
+        command.Parameters.Add("@qualifier", SqlDbType.NVarChar, 200).Value = (object?)expectedQualifier ?? DBNull.Value;
+        command.Parameters.Add("@verifier", SqlDbType.NVarChar, 200).Value = (object?)expectedVerifier ?? DBNull.Value;
         if ((long)(await command.ExecuteScalarAsync(cancellationToken))! != 1)
         {
             await transaction.CommitAsync(cancellationToken);
