@@ -8,7 +8,7 @@ namespace FactoryConnect.Persistence.SqlServer;
 public sealed class SqlServerSupervisorQualificationWriter(string connectionString)
 {
     public async Task<bool> QualifyAsync(Guid entryId, Guid revisionId, Guid receiptId,
-        string populationKey, string authorityReference, CancellationToken cancellationToken = default, Guid? expectedMachineId = null, string? independentActor = null)
+        string populationKey, string authorityReference, Guid? expectedMachineId = null, string? independentActor = null, CancellationToken cancellationToken = default)
     {
         if (entryId == Guid.Empty || revisionId == Guid.Empty || receiptId == Guid.Empty)
             throw new ArgumentException("Exact entry, revision and receipt identities are required.");
