@@ -122,7 +122,16 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         var publication = Guid.NewGuid();
         Assert.False(await publisher.PublishAsync(receipt, Guid.NewGuid(), Guid.NewGuid()));
         var publishExpected = expected && !supersedeAfterVerification;
-        Assert.Equal(publishExpected, await publisher.PublishAsync(receipt, verification, publication));
+        Assert.False(await publisher.PublishAsync(receipt, verification, Guid.NewGuid(),
+            Guid.NewGuid(), "test-authority", "independent-authority"));
+        Assert.False(await publisher.PublishAsync(receipt, verification, Guid.NewGuid(),
+            machine, "wrong-qualifier", "independent-authority"));
+        Assert.False(await publisher.PublishAsync(receipt, verification, Guid.NewGuid(),
+            machine, "test-authority", "wrong-verifier"));
+        Assert.False(await publisher.PublishAsync(receipt, verification, Guid.NewGuid(),
+            machine, "independent-authority", "test-authority"));
+        Assert.Equal(publishExpected, await publisher.PublishAsync(receipt, verification, publication,
+            machine, "test-authority", "independent-authority"));
         if (publishExpected)
         {
             var quality = await new SqlServerAcceptedShiftQualityReader(database.ConnectionString).ReadAsync(publication);
@@ -131,7 +140,8 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             Assert.Equal(10L, quality.GoodQuantity);
             Assert.Equal(2L, quality.RejectedQuantity);
             var replay = await Assert.ThrowsAsync<SqlException>(
-                () => publisher.PublishAsync(receipt, verification, Guid.NewGuid()));
+                () => publisher.PublishAsync(receipt, verification, Guid.NewGuid(),
+                    machine, "test-authority", "independent-authority"));
             Assert.Equal(51039, replay.Number);
         }
         await using var count = new SqlCommand("""
