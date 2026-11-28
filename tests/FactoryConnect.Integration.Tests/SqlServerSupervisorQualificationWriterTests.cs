@@ -82,7 +82,16 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         Assert.False(await verifier.VerifyAsync(receipt, Guid.NewGuid(), 13, "population", "independent-authority"));
         Assert.False(await verifier.VerifyAsync(receipt, Guid.NewGuid(), 12, "wrong-population", "independent-authority"));
         Assert.False(await verifier.VerifyAsync(Guid.NewGuid(), Guid.NewGuid(), 12, "population", "independent-authority"));
-        Assert.Equal(expected, await verifier.VerifyAsync(receipt, verification, 12, "population", "independent-authority"));
+        Assert.False(await verifier.VerifyAsync(receipt, Guid.NewGuid(), 12, "population", "independent-authority",
+            Guid.NewGuid(), "independent-authority"));
+        Assert.False(await verifier.VerifyAsync(receipt, Guid.NewGuid(), 12, "population", "operator",
+            machine, "operator"));
+        Assert.False(await verifier.VerifyAsync(receipt, Guid.NewGuid(), 12, "population", "reviewer",
+            machine, "reviewer"));
+        Assert.False(await verifier.VerifyAsync(receipt, Guid.NewGuid(), 12, "population", "test-authority",
+            machine, "test-authority"));
+        Assert.Equal(expected, await verifier.VerifyAsync(receipt, verification, 12, "population", "independent-authority",
+            machine, "independent-authority"));
         Assert.False(await verifier.VerifyAsync(receipt, Guid.NewGuid(), 12, "population", "independent-authority"));
         await using (var check = new SqlCommand("""
             SELECT COUNT_BIG(*) FROM dbo.SupervisorAcceptedProductionVerification

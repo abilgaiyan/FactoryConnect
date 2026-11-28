@@ -80,7 +80,49 @@ public static class SupervisorProductionEntryEndpoints
         endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/entries/{entryId:guid}/qualify", QualifyAsync)
             .RequireAuthorization("AdministratorWrite").WithName("QualifySupervisorRevision")
             .WithGroupName("supervisor-local-v1");
+        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/qualification-receipts/{receiptId:guid}/verify", VerifyQualificationAsync)
+            .RequireAuthorization("AdministratorWrite").WithName("VerifySupervisorQualification")
+            .WithGroupName("supervisor-local-v1");
         return endpoints;
+    }
+
+    public sealed record VerificationRequest(Guid VerificationId, long VerifiedQuantity, string PopulationKey,
+        bool CompleteCoverageConfirmed, bool PopulationReconciled);
+
+    private static async Task<IResult> VerifyQualificationAsync(Guid machineId, Guid receiptId,
+        VerificationRequest request, HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
+    {
+        var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var qualifier = configuration["SupervisorQualification:AuthorizedActor"];
+        if (!CommissioningAccess.Allows(context, configuration) ||
+            !configuration.GetValue<bool>("SupervisorVerification:EnableWrites") ||
+            context.User.Identity?.IsAuthenticated != true ||
+            string.IsNullOrWhiteSpace(actor) || actor.Length > 200 ||
+            string.IsNullOrWhiteSpace(qualifier) ||
+            string.Equals(actor, qualifier, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(actor, configuration["SupervisorVerification:AuthorizedActor"], StringComparison.Ordinal))
+            return Results.Problem(statusCode: 403, title: "Explicit independent verification authority required");
+        if (machineId == Guid.Empty || !request.CompleteCoverageConfirmed || !request.PopulationReconciled)
+            return Results.BadRequest(new { reason = "CompleteCoverageAndReconciliationRequired" });
+        var connectionString = configuration["SupervisorVerification:WriteConnectionString"];
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return Results.Problem(statusCode: 503, title: "Verification writer not configured");
+        try
+        {
+            var inserted = await new SqlServerSupervisorVerificationWriter(connectionString)
+                .VerifyAsync(receiptId, request.VerificationId, request.VerifiedQuantity, request.PopulationKey,
+                    actor, machineId, actor, cancellationToken);
+            return inserted ? Results.Ok(new { request.VerificationId }) :
+                Results.Problem(statusCode: 409, title: "Receipt not eligible for verification");
+        }
+        catch (ArgumentException)
+        {
+            return Results.BadRequest(new { reason = "InvalidVerification" });
+        }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            return Results.Problem(statusCode: 503, title: "Verification SQL unavailable");
+        }
     }
 
     public sealed record QualificationRequest(Guid RevisionId, Guid ReceiptId, string PopulationKey,
