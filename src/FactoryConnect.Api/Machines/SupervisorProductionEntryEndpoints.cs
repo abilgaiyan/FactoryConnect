@@ -89,7 +89,7 @@ public static class SupervisorProductionEntryEndpoints
         return endpoints;
     }
 
-    public sealed record PublicationRequest(Guid VerificationId, Guid PublicationId);
+    public sealed record PublicationRequest(Guid VerificationId, Guid PublicationId, bool PublicationConfirmed = false);
 
     private static async Task<IResult> PublishQualificationAsync(Guid machineId, Guid receiptId,
         PublicationRequest request, HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
@@ -109,6 +109,8 @@ public static class SupervisorProductionEntryEndpoints
             !string.Equals(actor, verifier, StringComparison.Ordinal) ||
             !string.Equals(actor, configuration["SupervisorPublication:AuthorizedActor"], StringComparison.Ordinal))
             return Results.Problem(statusCode: 403, title: "Explicit verified publication authority required");
+        if (!request.PublicationConfirmed)
+            return Results.BadRequest(new { reason = "ExplicitPublicationConfirmationRequired" });
         if (machineId == Guid.Empty)
             return Results.BadRequest(new { reason = "InvalidMachineIdentity" });
         var connectionString = configuration["SupervisorPublication:WriteConnectionString"];
