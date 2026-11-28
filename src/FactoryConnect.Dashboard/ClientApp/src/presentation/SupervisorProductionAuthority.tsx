@@ -1,0 +1,63 @@
+import { useState } from "react";
+
+const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function SupervisorProductionAuthority({ machineId }: { readonly machineId: string }) {
+  const [entry, setEntry] = useState("");
+  const [revision, setRevision] = useState("");
+  const [receipt, setReceipt] = useState("");
+  const [verification, setVerification] = useState("");
+  const [population, setPopulation] = useState("");
+  const [quantity, setQuantity] = useState("");
+  const [reconciled, setReconciled] = useState(false);
+  const [coverage, setCoverage] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const validQuantity = quantity.trim() !== "" && Number.isSafeInteger(Number(quantity)) && Number(quantity) >= 0;
+  async function submit(action: "qualify" | "verify" | "publish") {
+    if (busy || !guid.test(machineId)) return;
+    const id = crypto.randomUUID();
+    const base = "/api/supervisor/v1/machines/" + encodeURIComponent(machineId);
+    const path = action === "qualify" ? base + "/entries/" + encodeURIComponent(entry) + "/qualify"
+      : base + "/qualification-receipts/" + encodeURIComponent(receipt) + "/" + action;
+    const body = action === "qualify" ? { revisionId: revision, receiptId: id, populationKey: population, populationReconciled: reconciled }
+      : action === "verify" ? { verificationId: id, verifiedQuantity: Number(quantity), populationKey: population, completeCoverageConfirmed: coverage, populationReconciled: reconciled }
+      : { verificationId: verification, publicationId: id };
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!response.ok) throw new Error("Request rejected (HTTP " + response.status + ")");
+      const result = await response.json();
+      const returned = action === "qualify" ? result.receiptId : action === "verify" ? result.verificationId : result.publicationId;
+      if (returned !== id) throw new Error("Unexpected response identity; inspect persisted evidence before retrying");
+      if (action === "qualify") { setReceipt(id); setVerification(""); }
+      if (action === "verify") setVerification(id);
+      setMessage(action + " succeeded: " + id);
+    } catch (error) {
+      setMessage(String(error) + ". Inspect persisted evidence before retrying.");
+    } finally {
+      setBusy(false);
+      setReconciled(false);
+      setCoverage(false);
+    }
+  }
+  return <details className="supervisor-detail">
+    <summary>Administrator production evidence actions (opt-in)</summary>
+    <p>Machine: {machineId}. Use exact persisted evidence IDs. Separate authorized identities must qualify and verify. These actions do not publish canonical OEE.</p>
+    <fieldset disabled={busy}>
+      <label>Entry ID <input value={entry} onChange={e => setEntry(e.target.value)} /></label>
+      <label>Revision ID <input value={revision} onChange={e => setRevision(e.target.value)} /></label>
+      <label>Population reference <input value={population} onChange={e => { setPopulation(e.target.value); setReconciled(false); setCoverage(false); }} /></label>
+      <label><input type="checkbox" checked={reconciled} onChange={e => setReconciled(e.target.checked)} /> Population reconciliation independently established</label>
+      <button type="button" disabled={!guid.test(entry) || !guid.test(revision) || !population.trim() || !reconciled} onClick={() => void submit("qualify")}>Qualify revision</button>
+      <label>Qualification receipt ID <input value={receipt} onChange={e => { setReceipt(e.target.value); setVerification(""); setReconciled(false); setCoverage(false); }} /></label>
+      <label>Independently verified quantity <input type="number" min="0" step="1" value={quantity} onChange={e => { setQuantity(e.target.value); setCoverage(false); }} /></label>
+      <label><input type="checkbox" checked={coverage} onChange={e => setCoverage(e.target.checked)} /> Complete coverage independently established</label>
+      <button type="button" disabled={!guid.test(receipt) || !validQuantity || !population.trim() || !coverage || !reconciled} onClick={() => void submit("verify")}>Verify receipt</button>
+      <label>Verification ID <input value={verification} onChange={e => setVerification(e.target.value)} /></label>
+      <button type="button" disabled={!guid.test(receipt) || !guid.test(verification)} onClick={() => void submit("publish")}>Publish verified production</button>
+    </fieldset>
+    <p role="status">{message}</p>
+  </details>;
+}
