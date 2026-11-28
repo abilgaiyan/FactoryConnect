@@ -77,7 +77,46 @@ public static class SupervisorProductionEntryEndpoints
             .WithName("ReadAllLocalDowntimeReasons").WithGroupName("supervisor-local-v1");
         endpoints.MapPut("/api/supervisor/v1/downtime-reasons/{reasonCode}", UpsertDowntimeReasonAsync).RequireAuthorization("AdministratorWrite")
             .WithName("UpsertLocalDowntimeReason").WithGroupName("supervisor-local-v1");
+        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/entries/{entryId:guid}/qualify", QualifyAsync)
+            .RequireAuthorization("AdministratorWrite").WithName("QualifySupervisorRevision")
+            .WithGroupName("supervisor-local-v1");
         return endpoints;
+    }
+
+    public sealed record QualificationRequest(Guid RevisionId, Guid ReceiptId, string PopulationKey,
+        bool PopulationReconciled);
+
+    private static async Task<IResult> QualifyAsync(Guid machineId, Guid entryId, QualificationRequest request,
+        HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
+    {
+        var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!CommissioningAccess.Allows(context, configuration) ||
+            !configuration.GetValue<bool>("SupervisorQualification:EnableWrites") ||
+            context.User.Identity?.IsAuthenticated != true ||
+            string.IsNullOrWhiteSpace(actor) || actor.Length > 200 ||
+            !string.Equals(actor, configuration["SupervisorQualification:AuthorizedActor"], StringComparison.Ordinal))
+            return Results.Problem(statusCode: 403, title: "Explicit qualification authority required");
+        if (machineId == Guid.Empty || !request.PopulationReconciled)
+            return Results.BadRequest(new { reason = "PopulationReconciliationRequired" });
+        var connectionString = configuration["SupervisorQualification:WriteConnectionString"];
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return Results.Problem(statusCode: 503, title: "Qualification writer not configured");
+        try
+        {
+            var inserted = await new SqlServerSupervisorQualificationWriter(connectionString)
+                .QualifyAsync(entryId, request.RevisionId, request.ReceiptId, request.PopulationKey,
+                    actor, machineId, actor, cancellationToken);
+            return inserted ? Results.Ok(new { request.ReceiptId }) :
+                Results.Problem(statusCode: 409, title: "Revision not eligible for qualification");
+        }
+        catch (ArgumentException)
+        {
+            return Results.BadRequest(new { reason = "InvalidQualification" });
+        }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            return Results.Problem(statusCode: 503, title: "Qualification SQL unavailable");
+        }
     }
 
     public sealed record LocalDowntimeReasonRequest(string DisplayName, string? Description, bool IsActive);

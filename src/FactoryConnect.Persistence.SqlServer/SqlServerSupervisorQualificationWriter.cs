@@ -8,7 +8,7 @@ namespace FactoryConnect.Persistence.SqlServer;
 public sealed class SqlServerSupervisorQualificationWriter(string connectionString)
 {
     public async Task<bool> QualifyAsync(Guid entryId, Guid revisionId, Guid receiptId,
-        string populationKey, string authorityReference, CancellationToken cancellationToken = default)
+        string populationKey, string authorityReference, Guid? expectedMachineId = null, string? independentActor = null, CancellationToken cancellationToken = default)
     {
         if (entryId == Guid.Empty || revisionId == Guid.Empty || receiptId == Guid.Empty)
             throw new ArgumentException("Exact entry, revision and receipt identities are required.");
@@ -40,6 +40,8 @@ public sealed class SqlServerSupervisorQualificationWriter(string connectionStri
             JOIN dbo.SupervisorProductionEntryRevision r ON r.EntryId = e.EntryId
             JOIN dbo.SupervisorProductionEntryRevisionReview v ON v.RevisionId = r.RevisionId
             WHERE e.EntryId = @entry AND r.RevisionId = @revision
+              AND (@machine IS NULL OR e.MachineId = @machine)
+              AND (@actor IS NULL OR (e.EnteredBy <> @actor AND r.RevisedBy <> @actor AND v.ReviewedBy <> @actor))
               AND v.Decision = N'Approved' AND r.RevisedAtUtc <= v.ReviewedAtUtc
               AND v.ReviewedAtUtc <= @now AND e.ShiftEndsAtUtc <= @now
               AND r.GoodQuantity IS NOT NULL AND r.RejectedQuantity IS NOT NULL
@@ -53,6 +55,8 @@ public sealed class SqlServerSupervisorQualificationWriter(string connectionStri
         command.Parameters.Add("@receipt", SqlDbType.UniqueIdentifier).Value = receiptId;
         command.Parameters.Add("@population", SqlDbType.NVarChar, 200).Value = populationKey;
         command.Parameters.Add("@authority", SqlDbType.NVarChar, 200).Value = authorityReference;
+        command.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = (object?)expectedMachineId ?? DBNull.Value;
+        command.Parameters.Add("@actor", SqlDbType.NVarChar, 200).Value = (object?)independentActor ?? DBNull.Value;
         var inserted = await command.ExecuteNonQueryAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return inserted == 1;
