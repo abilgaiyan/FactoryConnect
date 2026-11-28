@@ -105,7 +105,7 @@ public static class SupervisorProductionEntryEndpoints
         {
             var inserted = await new SqlServerSupervisorQualificationWriter(connectionString)
                 .QualifyAsync(entryId, request.RevisionId, request.ReceiptId, request.PopulationKey,
-                    actor, cancellationToken, machineId, actor);
+                    actor, machineId, actor, cancellationToken);
             return inserted ? Results.Ok(new { request.ReceiptId }) :
                 Results.Problem(statusCode: 409, title: "Revision not eligible for qualification");
         }
