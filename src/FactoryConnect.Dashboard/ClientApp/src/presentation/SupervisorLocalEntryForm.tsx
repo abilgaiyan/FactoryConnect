@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { SupervisorLocalReviewPanel } from "./SupervisorLocalReviewPanel";
 import { SupervisorAcceptedIdealTime } from "./SupervisorAcceptedIdealTime";
 import { SupervisorDeclaredIdealTime } from "./SupervisorDeclaredIdealTime";
+import { SupervisorProductionAuthority } from "./SupervisorProductionAuthority";
 import { SupervisorEntryReadiness } from "./SupervisorEntryReadiness";
 
 type Entry = {
@@ -308,6 +309,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
           </dl>
           <p>Saved supervisor declaration only; not an approved or reconciled production fact.</p>
           <SupervisorEntryReadiness machineId={scope.machineId} entryId={entry.entryId} />
+          <SupervisorProductionAuthority machineId={scope.machineId} entryId={entry.entryId} />
         </details>
       </li>)}</ul>}
   </section>;

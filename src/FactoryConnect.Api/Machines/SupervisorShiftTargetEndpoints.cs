@@ -80,6 +80,12 @@ public static class SupervisorShiftTargetEndpoints
                     ? null : reader.GetString(reader.GetOrdinal("SourceKind")),
                 localReviewDecision = reader.IsDBNull(reader.GetOrdinal("LocalReviewDecision"))
                     ? null : reader.GetString(reader.GetOrdinal("LocalReviewDecision")),
+                receiptId = reader.IsDBNull(reader.GetOrdinal("ReceiptId"))
+                    ? (Guid?)null : reader.GetGuid(reader.GetOrdinal("ReceiptId")),
+                verificationId = reader.IsDBNull(reader.GetOrdinal("VerificationId"))
+                    ? (Guid?)null : reader.GetGuid(reader.GetOrdinal("VerificationId")),
+                publicationId = reader.IsDBNull(reader.GetOrdinal("PublicationId"))
+                    ? (Guid?)null : reader.GetGuid(reader.GetOrdinal("PublicationId")),
                 readinessStatus = status,
                 publicationAuthorized = false,
                 warning = "Read-only local inspection. CNC coverage, population reconciliation and independent factory authorization are not established."

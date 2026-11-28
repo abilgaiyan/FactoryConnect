@@ -89,11 +89,13 @@ public static class SupervisorProductionEntryEndpoints
         return endpoints;
     }
 
-    public sealed record PublicationRequest(Guid VerificationId, Guid PublicationId);
+    public sealed record PublicationRequest(Guid VerificationId, Guid PublicationId, bool PublicationConfirmed = false);
 
     private static async Task<IResult> PublishQualificationAsync(Guid machineId, Guid receiptId,
         PublicationRequest request, HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
+        if (context.Request.Headers["X-FC-Request"] != "publish-production")
+            return Results.BadRequest(new { reason = "MissingRequestProtection" });
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
         var qualifier = configuration["SupervisorQualification:AuthorizedActor"];
         var verifier = configuration["SupervisorVerification:AuthorizedActor"];
@@ -107,6 +109,8 @@ public static class SupervisorProductionEntryEndpoints
             !string.Equals(actor, verifier, StringComparison.Ordinal) ||
             !string.Equals(actor, configuration["SupervisorPublication:AuthorizedActor"], StringComparison.Ordinal))
             return Results.Problem(statusCode: 403, title: "Explicit verified publication authority required");
+        if (!request.PublicationConfirmed)
+            return Results.BadRequest(new { reason = "ExplicitPublicationConfirmationRequired" });
         if (machineId == Guid.Empty)
             return Results.BadRequest(new { reason = "InvalidMachineIdentity" });
         var connectionString = configuration["SupervisorPublication:WriteConnectionString"];
@@ -140,6 +144,8 @@ public static class SupervisorProductionEntryEndpoints
     private static async Task<IResult> VerifyQualificationAsync(Guid machineId, Guid receiptId,
         VerificationRequest request, HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
+        if (context.Request.Headers["X-FC-Request"] != "verify-production")
+            return Results.BadRequest(new { reason = "MissingRequestProtection" });
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
         var qualifier = configuration["SupervisorQualification:AuthorizedActor"];
         if (!CommissioningAccess.Allows(context, configuration) ||
@@ -179,6 +185,8 @@ public static class SupervisorProductionEntryEndpoints
     private static async Task<IResult> QualifyAsync(Guid machineId, Guid entryId, QualificationRequest request,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
+        if (context.Request.Headers["X-FC-Request"] != "qualify-production")
+            return Results.BadRequest(new { reason = "MissingRequestProtection" });
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (!CommissioningAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("SupervisorQualification:EnableWrites") ||
