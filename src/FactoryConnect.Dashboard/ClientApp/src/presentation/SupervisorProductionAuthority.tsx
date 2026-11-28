@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function SupervisorProductionAuthority({ machineId }: { readonly machineId: string }) {
+function ProductionAuthorityActions({ machineId }: { readonly machineId: string }) {
   const [entry, setEntry] = useState("");
   const [revision, setRevision] = useState("");
   const [receipt, setReceipt] = useState("");
@@ -26,7 +26,7 @@ export function SupervisorProductionAuthority({ machineId }: { readonly machineI
     setBusy(true);
     setMessage("");
     try {
-      const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-FC-Request": action + "-production" }, body: JSON.stringify(body) });
       if (!response.ok) throw new Error("Request rejected (HTTP " + response.status + ")");
       const result = await response.json();
       const returned = action === "qualify" ? result.receiptId : action === "verify" ? result.verificationId : result.publicationId;
@@ -46,8 +46,8 @@ export function SupervisorProductionAuthority({ machineId }: { readonly machineI
     <summary>Administrator production evidence actions (opt-in)</summary>
     <p>Machine: {machineId}. Use exact persisted evidence IDs. Separate authorized identities must qualify and verify. These actions do not publish canonical OEE.</p>
     <fieldset disabled={busy}>
-      <label>Entry ID <input value={entry} onChange={e => setEntry(e.target.value)} /></label>
-      <label>Revision ID <input value={revision} onChange={e => setRevision(e.target.value)} /></label>
+      <label>Entry ID <input value={entry} onChange={e => { setEntry(e.target.value); setReconciled(false); }} /></label>
+      <label>Revision ID <input value={revision} onChange={e => { setRevision(e.target.value); setReconciled(false); }} /></label>
       <label>Population reference <input value={population} onChange={e => { setPopulation(e.target.value); setReconciled(false); setCoverage(false); }} /></label>
       <label><input type="checkbox" checked={reconciled} onChange={e => setReconciled(e.target.checked)} /> Population reconciliation independently established</label>
       <button type="button" disabled={!guid.test(entry) || !guid.test(revision) || !population.trim() || !reconciled} onClick={() => void submit("qualify")}>Qualify revision</button>
@@ -60,4 +60,20 @@ export function SupervisorProductionAuthority({ machineId }: { readonly machineI
     </fieldset>
     <p role="status">{message}</p>
   </details>;
+}
+
+export function SupervisorProductionAuthority({ machineId }: { readonly machineId: string }) {
+  const [allowed, setAllowed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    setAllowed(false);
+    void fetch("/api/auth/v1/me", { signal: controller.signal, cache: "no-store" })
+      .then(async response => {
+        if (!response.ok) return;
+        const user = await response.json();
+        if (!controller.signal.aborted) setAllowed(user?.role === "Administrator");
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [machineId]);
+  return allowed ? <ProductionAuthorityActions key={machineId} machineId={machineId} /> : null;
 }
