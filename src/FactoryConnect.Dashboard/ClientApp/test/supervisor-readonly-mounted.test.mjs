@@ -369,6 +369,8 @@ test('production authority restores persisted receipt across sessions and hides 
   const publisher = await mountInDom(element());
   try {
     assert.match(text(publisher),new RegExp(verificationId));
+    assert.equal(button(publisher,'Publish verified production').disabled,true);
+    await publisher.click(control(publisher,'Confirm publication of this verified production'));
     assert.equal(button(publisher,'Publish verified production').disabled,false);
     assert.equal(button(publisher,'Verify receipt').disabled,true);
     machineId = moxa.machineId;
