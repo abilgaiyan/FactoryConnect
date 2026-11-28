@@ -2,9 +2,24 @@ import { useEffect, useState } from "react";
 
 const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function ProductionAuthorityActions({ machineId }: { readonly machineId: string }) {
-  const [entry, setEntry] = useState("");
+function ProductionAuthorityActions({ machineId, entryId }: { readonly machineId: string; readonly entryId: string }) {
+  const entry = entryId;
   const [revision, setRevision] = useState("");
+  const [inspection, setInspection] = useState("Inspect current approved revision before qualification.");
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setRevision(""); setReconciled(false);
+    void fetch(`/api/supervisor/v1/machines/${encodeURIComponent(machineId)}/production-entries/${encodeURIComponent(entryId)}/qualification-readiness`, { signal: controller.signal, cache: "no-store" }).then(async response => {
+      if (!response.ok) throw new Error("Readiness unavailable");
+      const d = await response.json();
+      if (controller.signal.aborted) return;
+      if (d.classification !== "SupervisorQualificationReadinessDiagnosticOnly" || d.machineId !== machineId || d.entryId !== entryId || d.publicationAuthorized !== false) throw new Error("Readiness identity mismatch");
+      if (d.sourceKind === "SupervisorRevision" && d.localReviewDecision === "Approved" && d.readinessStatus === "QualificationReceiptMissing" && typeof d.currentEvidenceId === "string" && guid.test(d.currentEvidenceId)) setRevision(d.currentEvidenceId);
+      setInspection(String(d.readinessStatus));
+    }).catch(() => { if (!controller.signal.aborted) setInspection("Readiness unavailable"); });
+    return () => controller.abort();
+  }, [machineId, entryId, refresh]);
   const [receipt, setReceipt] = useState("");
   const [verification, setVerification] = useState("");
   const [population, setPopulation] = useState("");
@@ -46,8 +61,10 @@ function ProductionAuthorityActions({ machineId }: { readonly machineId: string 
     <summary>Administrator production evidence actions (opt-in)</summary>
     <p>Machine: {machineId}. Use exact persisted evidence IDs. Separate authorized identities must qualify and verify. These actions do not publish canonical OEE.</p>
     <fieldset disabled={busy}>
-      <label>Entry ID <input value={entry} onChange={e => { setEntry(e.target.value); setReconciled(false); }} /></label>
-      <label>Revision ID <input value={revision} onChange={e => { setRevision(e.target.value); setReconciled(false); }} /></label>
+      <p>Selected entry: {entry}</p>
+      <button type="button" onClick={() => { setRevision(""); setReconciled(false); setRefresh(n => n + 1); }}>Refresh approved revision</button>
+      <p role="status">{inspection}</p>
+      <p>Eligible revision: {revision || "Unavailable"}</p>
       <label>Population reference <input value={population} onChange={e => { setPopulation(e.target.value); setReconciled(false); setCoverage(false); }} /></label>
       <label><input type="checkbox" checked={reconciled} onChange={e => setReconciled(e.target.checked)} /> Population reconciliation independently established</label>
       <button type="button" disabled={!guid.test(entry) || !guid.test(revision) || !population.trim() || !reconciled} onClick={() => void submit("qualify")}>Qualify revision</button>
@@ -62,7 +79,7 @@ function ProductionAuthorityActions({ machineId }: { readonly machineId: string 
   </details>;
 }
 
-export function SupervisorProductionAuthority({ machineId }: { readonly machineId: string }) {
+export function SupervisorProductionAuthority({ machineId, entryId }: { readonly machineId: string; readonly entryId: string }) {
   const [allowed, setAllowed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -75,5 +92,5 @@ export function SupervisorProductionAuthority({ machineId }: { readonly machineI
       }).catch(() => {});
     return () => controller.abort();
   }, [machineId]);
-  return allowed ? <ProductionAuthorityActions key={machineId} machineId={machineId} /> : null;
+  return allowed ? <ProductionAuthorityActions key={entryId} machineId={machineId} entryId={entryId} /> : null;
 }
