@@ -1,3 +1,4 @@
+import { SupervisorDemoOee } from "./SupervisorDemoOee.tsx";
 import { formatReportDate, formatReportTimestamp } from "./date-formatting.ts";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { DashboardApplicationRuntime } from "../application/application-runtime.ts";
@@ -187,6 +188,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
           <button type="button" onClick={() => setActiveView("targets")}>View current shift target</button>
           <button type="button" onClick={() => setActiveView("production")}>View supervisor production entries</button>
         </section>
+        <SupervisorDemoOee key={`demo:${selectedKey}`} machine={selected.machine} occurrence={selected.occurrence} />
         <h2>Shift OEE performance</h2>
         <button type="button" onClick={() => exportShiftOeeCsv(overview, selected.machine, selected.occurrence)}>Export exact-shift OEE evidence (CSV)</button>
         <p>The export contains reported values, statuses and reasons only. Missing metrics remain blank, not zero.</p>
