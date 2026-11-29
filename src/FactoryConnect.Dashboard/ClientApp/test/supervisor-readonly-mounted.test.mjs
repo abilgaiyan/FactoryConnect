@@ -415,3 +415,56 @@ test('production list opens a dedicated new entry and cancel returns without wri
   assert.equal(button(h, 'Save production entry'), undefined);
   assert.equal(writes, 0);
 });
+
+
+for (const failure of ['none', 'network', 'refresh']) {
+  test('production save returns to list safely: ' + failure, async t => {
+    const { SupervisorLocalEntryForm } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalEntryForm.tsx');
+    const previous = globalThis.fetch;
+    const writes = [];
+    let saved = false;
+    globalThis.fetch = async (url, options) => {
+      if (String(url).endsWith('/entries') && options?.method === 'POST') {
+        writes.push(JSON.parse(options.body));
+        if (failure === 'network' && writes.length === 1) throw Error('Connection lost');
+        saved = true;
+        return Response.json({});
+      }
+      if (saved && failure === 'refresh' && String(url).includes('/entries?'))
+        return new Response('', {status:503});
+      return Response.json([]);
+    };
+    t.after(() => { globalThis.fetch = previous; });
+    const h = await mountInDom(React.createElement(SupervisorLocalEntryForm, {
+      scope: { machineId: source.machineId, shiftScheduleAssignmentId: first.shiftScheduleAssignmentId,
+        shiftId: first.shiftId, startsAtUtc: first.startsAtUtc, endsAtUtc: first.endsAtUtc }
+    }));
+    t.after(() => h.dispose());
+    await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+    await h.click(button(h, 'New entry'));
+    for (const [label, value] of [['Production order','ORDER-1'], ['Part number','PART-1'],
+      ['Operation','OP-1'], ['Good quantity','118'], ['Rejected quantity','2']])
+      await h.changeInput(control(h, label, 'input'), value);
+    await h.click(button(h, 'Save production entry'));
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].goodQuantity, 118);
+    assert.equal(writes[0].rejectedQuantity, 2);
+    assert.equal(writes[0].shiftScheduleAssignmentId, first.shiftScheduleAssignmentId);
+    if (failure === 'network') {
+      assert.equal(button(h, 'Cancel').disabled, true);
+      assert.equal(h.document.querySelector('form fieldset').disabled, true);
+      assert.equal(button(h, 'New entry'), undefined);
+      await h.click(button(h, 'Retry same entry'));
+      assert.equal(writes.length, 2);
+      assert.deepEqual(writes[1], writes[0]);
+    }
+    assert.ok(button(h, 'New entry'));
+    assert.equal(button(h, 'Retry same entry'), undefined);
+    assert.equal(button(h, 'Save production entry'), undefined);
+    assert.match(text(h), /Entry saved to SQL/);
+    if (failure === 'refresh') {
+      assert.equal(button(h, 'New entry').disabled, true);
+      assert.match(text(h), /saved-entry list could not be refreshed/);
+    }
+  });
+}
