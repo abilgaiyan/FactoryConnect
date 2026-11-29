@@ -98,7 +98,8 @@ test('real mode reuses canonical reporting and exact overnight activity; inspect
   assert.ok([...h.document.querySelectorAll('time')].some(el=>el.dateTime==='2026-10-29T05:00:00Z')); assert.match(text(h),/Unrepresented coverage/);
   assert.match(text(h),/2026-10-28T18:29:00.000Z/);
   assert.match(text(h),/not a replacement exact-event key/);
-  assert.equal(h.document.querySelectorAll('textarea').length,1);
+  assert.equal(h.document.querySelectorAll('textarea').length,0); // List-first: entry fields are not mounted until New entry.
+  assert.equal(button(h,'Save production entry'),undefined);
   assert.equal(button(h,'Production Details'),undefined);
   await selectOccurrence(h,2);
   assert.deepEqual(JSON.parse(requests[1].options.body),{fromInclusive:second.startsAtUtc,toExclusive:second.endsAtUtc});
@@ -189,7 +190,8 @@ test('missing metrics and empty activity retain unavailable coverage without inv
   const kpis=h.document.querySelector('.performance-kpis');assert.equal(kpis.querySelectorAll('article').length,5);
   assert.doesNotMatch(kpis.textContent, /0%|100%/);assert.equal((kpis.textContent.match(/—/g)??[]).length,5);
   assert.match(text(h),/No closed stored intervals returned/);assert.match(text(h),/Unrepresented coverage/);
-  assert.equal(h.document.querySelectorAll('textarea').length,1);
+  assert.equal(h.document.querySelectorAll('textarea').length,0); // List-first: entry fields are not mounted until New entry.
+  assert.equal(button(h,'Save production entry'),undefined);
 });
 
 test('mismatched activity machine never discloses its returned evidence in the selected scope',async t=>{
@@ -383,4 +385,179 @@ test('production authority restores persisted receipt across sessions and hides 
     assert.doesNotMatch(text(publisher),new RegExp(receiptId));
   } finally { await publisher.dispose(); }
   assert.ok(requests.every(request => !request.options?.method || request.options.method === 'GET'));
+});
+
+
+test('production list opens a dedicated new entry and cancel returns without writing', async t => {
+  const { SupervisorLocalEntryForm } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalEntryForm.tsx');
+  const previous = globalThis.fetch;
+  let writes = 0;
+  globalThis.fetch = async (url, options) => {
+    if (options?.method === 'POST') writes++;
+    return Response.json([]);
+  };
+  t.after(() => { globalThis.fetch = previous; });
+  const h = await mountInDom(React.createElement(SupervisorLocalEntryForm, {
+    scope: { machineId: source.machineId, shiftScheduleAssignmentId: first.shiftScheduleAssignmentId,
+      shiftId: first.shiftId, startsAtUtc: first.startsAtUtc, endsAtUtc: first.endsAtUtc }
+  }));
+  t.after(() => h.dispose());
+  await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+  assert.ok(button(h, 'New entry'));
+  assert.equal(button(h, 'Save production entry'), undefined);
+  await h.click(button(h, 'New entry'));
+  assert.ok(button(h, 'Save production entry'));
+  assert.equal(h.document.querySelectorAll('textarea').length, 1);
+  assert.equal(button(h, 'New entry'), undefined);
+  assert.doesNotMatch(text(h), /Saved entries/);
+  await h.click(button(h, 'Cancel'));
+  assert.ok(button(h, 'New entry'));
+  assert.equal(button(h, 'Save production entry'), undefined);
+  assert.equal(writes, 0);
+});
+
+
+for (const failure of ['none', 'network', 'refresh', 'rejection']) {
+  test('production save returns to list safely: ' + failure, async t => {
+    const { SupervisorLocalEntryForm } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalEntryForm.tsx');
+    const previous = globalThis.fetch;
+    const writes = [];
+    let saved = false;
+    globalThis.fetch = async (url, options) => {
+      if (String(url).endsWith('/entries') && options?.method === 'POST') {
+        writes.push(JSON.parse(options.body));
+        if (failure === 'network' && writes.length === 1) throw Error('Connection lost');
+        if (failure === 'rejection' && writes.length === 1) return new Response('', {status:409});
+        saved = true;
+        return Response.json({});
+      }
+      if (saved && failure === 'refresh' && String(url).includes('/entries?'))
+        return new Response('', {status:503});
+      return Response.json([]);
+    };
+    t.after(() => { globalThis.fetch = previous; });
+    const h = await mountInDom(React.createElement(SupervisorLocalEntryForm, {
+      scope: { machineId: source.machineId, shiftScheduleAssignmentId: first.shiftScheduleAssignmentId,
+        shiftId: first.shiftId, startsAtUtc: first.startsAtUtc, endsAtUtc: first.endsAtUtc }
+    }));
+    t.after(() => h.dispose());
+    await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+    await h.click(button(h, 'New entry'));
+    for (const [label, value] of [['Production order','ORDER-1'], ['Part number','PART-1'],
+      ['Operation','OP-1'], ['Good quantity','118'], ['Rejected quantity','2']])
+      await h.changeInput(control(h, label, 'input'), value);
+    await h.click(button(h, 'Save production entry'));
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].goodQuantity, 118);
+    assert.equal(writes[0].rejectedQuantity, 2);
+    assert.equal(writes[0].shiftScheduleAssignmentId, first.shiftScheduleAssignmentId);
+    if (failure === 'network' || failure === 'rejection') {
+      if (failure === 'rejection') assert.match(text(h), /Save not confirmed \(HTTP 409\)/);
+      assert.equal(button(h, 'Cancel').disabled, true);
+      assert.equal(h.document.querySelector('form fieldset').disabled, true);
+      assert.equal(button(h, 'New entry'), undefined);
+      await h.click(button(h, 'Retry same entry'));
+      assert.equal(writes.length, 2);
+      assert.deepEqual(writes[1], writes[0]);
+    }
+    assert.ok(button(h, 'New entry'));
+    assert.equal(button(h, 'Retry same entry'), undefined);
+    assert.equal(button(h, 'Save production entry'), undefined);
+    assert.match(text(h), /Entry saved to SQL/);
+    if (failure === 'refresh') {
+      assert.equal(button(h, 'New entry').disabled, true);
+      assert.match(text(h), /saved-entry list could not be refreshed/);
+    }
+  });
+}
+
+
+test('unresolved production submission survives leaving and returning to its exact scope', async t => {
+  const { SupervisorLocalEntryForm } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalEntryForm.tsx');
+  const previous = globalThis.fetch;
+  const writes = [];
+  globalThis.fetch = async (url, options) => {
+    if (String(url).endsWith('/entries') && options?.method === 'POST') {
+      writes.push(JSON.parse(options.body));
+      if (writes.length === 1) throw Error('Connection lost');
+      return Response.json({});
+    }
+    return Response.json([]);
+  };
+  t.after(() => { globalThis.fetch = previous; });
+  const element = shift => React.createElement(SupervisorLocalEntryForm, {
+    scope: { machineId: source.machineId, shiftScheduleAssignmentId: shift.shiftScheduleAssignmentId,
+      shiftId: shift.shiftId, startsAtUtc: shift.startsAtUtc, endsAtUtc: shift.endsAtUtc }
+  });
+  const original = await mountInDom(element(first));
+  try {
+    await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+    await original.click(button(original, 'New entry'));
+    for (const [label, value] of [['Production order','ORDER-RESTORE'], ['Part number','PART-1'],
+      ['Operation','OP-1'], ['Good quantity','118'], ['Rejected quantity','2']])
+      await original.changeInput(control(original, label, 'input'), value);
+    await original.click(button(original, 'Save production entry'));
+    assert.equal(writes.length, 1);
+    assert.ok(button(original, 'Retry same entry'));
+  } finally { await original.dispose(); }
+  const other = await mountInDom(element(second));
+  try {
+    assert.ok(button(other, 'New entry'));
+    assert.equal(button(other, 'Retry same entry'), undefined);
+  } finally { await other.dispose(); }
+  const restored = await mountInDom(element(first));
+  try {
+    assert.match(text(restored), /An unresolved submission exists/);
+    assert.equal(control(restored, 'Production order', 'input').value, 'ORDER-RESTORE');
+    assert.equal(button(restored, 'Cancel').disabled, true);
+    await restored.click(button(restored, 'Retry same entry'));
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes[1], writes[0]);
+    assert.ok(button(restored, 'New entry'));
+  } finally { await restored.dispose(); }
+  const confirmed = await mountInDom(element(first));
+  try {
+    assert.ok(button(confirmed, 'New entry'));
+    assert.equal(button(confirmed, 'Retry same entry'), undefined);
+  } finally { await confirmed.dispose(); }
+});
+
+
+test('returning during an active production save cannot send a concurrent POST', async t => {
+  const { SupervisorLocalEntryForm } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalEntryForm.tsx');
+  const previous = globalThis.fetch;
+  const pending = deferred();
+  let writes = 0;
+  globalThis.fetch = async (url, options) => {
+    if (String(url).endsWith('/entries') && options?.method === 'POST') {
+      writes++;
+      return pending.promise;
+    }
+    return Response.json([]);
+  };
+  t.after(() => { globalThis.fetch = previous; });
+  const element = () => React.createElement(SupervisorLocalEntryForm, {
+    scope: { machineId: source.machineId, shiftScheduleAssignmentId: first.shiftScheduleAssignmentId,
+      shiftId: first.shiftId, startsAtUtc: first.startsAtUtc, endsAtUtc: first.endsAtUtc }
+  });
+  const original = await mountInDom(element());
+  try {
+    await original.click(button(original, 'New entry'));
+    for (const [label, value] of [['Production order','ORDER-ACTIVE'], ['Part number','PART-1'],
+      ['Operation','OP-1'], ['Good quantity','118'], ['Rejected quantity','2']])
+      await original.changeInput(control(original, label, 'input'), value);
+    await original.click(button(original, 'Save production entry'));
+    assert.equal(writes, 1);
+  } finally { await original.dispose(); }
+  const restored = await mountInDom(element());
+  try {
+    await restored.click(button(restored, 'Retry same entry'));
+    assert.equal(writes, 1);
+    assert.match(text(restored), /original save is still in progress/);
+    await act(async () => { pending.resolve(Response.json({})); await new Promise(resolve => setImmediate(resolve)); });
+    await restored.click(button(restored, 'Retry same entry'));
+    assert.equal(writes, 1);
+    assert.ok(button(restored, 'New entry'));
+    assert.match(text(restored), /original save was confirmed/);
+  } finally { await restored.dispose(); }
 });
