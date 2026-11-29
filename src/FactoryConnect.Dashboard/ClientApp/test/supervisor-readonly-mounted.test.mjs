@@ -468,3 +468,54 @@ for (const failure of ['none', 'network', 'refresh']) {
     }
   });
 }
+
+
+test('unresolved production submission survives leaving and returning to its exact scope', async t => {
+  const { SupervisorLocalEntryForm } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalEntryForm.tsx');
+  const previous = globalThis.fetch;
+  const writes = [];
+  globalThis.fetch = async (url, options) => {
+    if (String(url).endsWith('/entries') && options?.method === 'POST') {
+      writes.push(JSON.parse(options.body));
+      if (writes.length === 1) throw Error('Connection lost');
+      return Response.json({});
+    }
+    return Response.json([]);
+  };
+  t.after(() => { globalThis.fetch = previous; });
+  const element = shift => React.createElement(SupervisorLocalEntryForm, {
+    scope: { machineId: source.machineId, shiftScheduleAssignmentId: shift.shiftScheduleAssignmentId,
+      shiftId: shift.shiftId, startsAtUtc: shift.startsAtUtc, endsAtUtc: shift.endsAtUtc }
+  });
+  const original = await mountInDom(element(first));
+  try {
+    await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+    await original.click(button(original, 'New entry'));
+    for (const [label, value] of [['Production order','ORDER-RESTORE'], ['Part number','PART-1'],
+      ['Operation','OP-1'], ['Good quantity','118'], ['Rejected quantity','2']])
+      await original.changeInput(control(original, label, 'input'), value);
+    await original.click(button(original, 'Save production entry'));
+    assert.equal(writes.length, 1);
+    assert.ok(button(original, 'Retry same entry'));
+  } finally { await original.dispose(); }
+  const other = await mountInDom(element(second));
+  try {
+    assert.ok(button(other, 'New entry'));
+    assert.equal(button(other, 'Retry same entry'), undefined);
+  } finally { await other.dispose(); }
+  const restored = await mountInDom(element(first));
+  try {
+    assert.match(text(restored), /An unresolved submission exists/);
+    assert.equal(control(restored, 'Production order', 'input').value, 'ORDER-RESTORE');
+    assert.equal(button(restored, 'Cancel').disabled, true);
+    await restored.click(button(restored, 'Retry same entry'));
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes[1], writes[0]);
+    assert.ok(button(restored, 'New entry'));
+  } finally { await restored.dispose(); }
+  const confirmed = await mountInDom(element(first));
+  try {
+    assert.ok(button(confirmed, 'New entry'));
+    assert.equal(button(confirmed, 'Retry same entry'), undefined);
+  } finally { await confirmed.dispose(); }
+});
