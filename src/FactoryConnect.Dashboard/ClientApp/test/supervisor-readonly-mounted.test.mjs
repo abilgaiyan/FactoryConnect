@@ -561,3 +561,38 @@ test('returning during an active production save cannot send a concurrent POST',
     assert.match(text(restored), /original save was confirmed/);
   } finally { await restored.dispose(); }
 });
+
+
+test('production review paginates, isolates selected detail and cancels without writing', async t => {
+  const { SupervisorLocalReviewPanel } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalReviewPanel.tsx');
+  const previous = globalThis.fetch;
+  let writes = 0;
+  globalThis.fetch = async (url, options) => {
+    if (options?.method === 'POST') writes++;
+    return Response.json([]);
+  };
+  t.after(() => { globalThis.fetch = previous; });
+  const entries = Array.from({length: 26}, (_, i) => ({
+    entryId: 'review-entry-' + i, productionOrder: 'REVIEW-ORDER-' + String(i).padStart(2,'0'),
+    partNumber: 'PART', operation: 'OP', enteredBy: 'supervisor', goodQuantity: 10, rejectedQuantity: 1
+  }));
+  const h = await mountInDom(React.createElement(SupervisorLocalReviewPanel, {
+    scope: {machineId: source.machineId, startsAtUtc: first.startsAtUtc, endsAtUtc: first.endsAtUtc}, entries
+  }));
+  t.after(() => h.dispose());
+  await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+  assert.match(text(h), /Page 1 of 2/);
+  assert.match(text(h), /REVIEW-ORDER-00/);
+  assert.doesNotMatch(text(h), /REVIEW-ORDER-25/);
+  await h.click(button(h, 'Next reviews'));
+  assert.match(text(h), /Page 2 of 2/);
+  assert.doesNotMatch(text(h), /REVIEW-ORDER-00/);
+  await h.click(button(h, 'Review entry'));
+  assert.match(text(h), /Review production entry/);
+  assert.match(text(h), /REVIEW-ORDER-25/);
+  assert.equal(button(h, 'Next reviews'), undefined);
+  assert.equal(button(h, 'Approve locally').disabled, true);
+  await h.click(button(h, 'Cancel'));
+  assert.match(text(h), /Page 2 of 2/);
+  assert.equal(writes, 0);
+});
