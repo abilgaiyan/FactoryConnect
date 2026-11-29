@@ -374,19 +374,10 @@ public static class SupervisorProductionEntryEndpoints
                 new ShiftId(shiftId), shiftStartsAtUtc, shiftEndsAtUtc);
             var key = new OperationalMetricEvaluationKey(machine, new OperationalMetricPeriodId.Shift(shift),
                 BuiltInOperationalMetricDefinitions.AvailabilityId, OperationalMetricEvaluationContextKey.Unpartitioned);
-            var store = new SqlServerMetricAggregationStore(connectionString);
-            var operands = BuiltInOperationalMetricDefinitions.All.Single(d => d.Id == BuiltInOperationalMetricDefinitions.AvailabilityId).Operands;
-            var snapshot = await store.ReadAtRevisionAsync(new OperationalMetricComponentSnapshotRequest(key, processor, operands,
-                includeAvailabilityScopeConflictEvidence: true), revision, cancellationToken);
-            var apt = snapshot.Components.SingleOrDefault(c => c.SourceIdentity.ComponentKey == MetricInputFactKeys.RunningDuration);
-            var pot = snapshot.Components.SingleOrDefault(c => c.SourceIdentity.ComponentKey == MetricInputFactKeys.PlannedProductionDuration);
-            var valid = snapshot.Revision == revision && snapshot.AvailabilityScopeConflictEvidence is null &&
-                apt is not null && pot is not null && apt.Aggregate.Value >= 0 && pot.Aggregate.Value > 0 &&
-                apt.Aggregate.Value <= pot.Aggregate.Value &&
-                apt.Aggregate.Unit == MetricInputFactUnits.Seconds && pot.Aggregate.Unit == MetricInputFactUnits.Seconds;
+            var time = await new SqlServerSupervisorDemoTimeReader(connectionString)
+                .ReadAsync(key, processor, revision, cancellationToken);
             return Results.Ok(new { status = "supervisor-approved-demo-evidence", evidence = result,
-                actualProductionSeconds = valid ? apt!.Aggregate.Value : (decimal?)null,
-                plannedOperatingSeconds = valid ? pot!.Aggregate.Value : (decimal?)null });
+                time.ActualProductionSeconds, time.PlannedOperatingSeconds });
         }
         catch (ArgumentException)
         {
