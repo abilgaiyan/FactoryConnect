@@ -20,7 +20,7 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
   const [good, setGood] = useState(entry.goodQuantity?.toString() ?? "");
   const [rejected, setRejected] = useState(entry.rejectedQuantity?.toString() ?? "");
   const [reason, setReason] = useState("");
-  const [retry, setRetry] = useState<string | null>(null);
+  const [retry, setRetry] = useState<(Omit<Revision, "revisedBy" | "revisedAtUtc"> & { expectedRevisionId: string | null }) | null>(null);
   const [page, setPage] = useState(0);
   const url = `/api/supervisor/v1/machines/${encodeURIComponent(machineId)}/entries/${encodeURIComponent(entry.entryId)}/revisions`;
 
@@ -82,15 +82,14 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
     if ((good === "") !== (rejected === "") || (good !== "" && (!/^\d+$/.test(good) || !/^\d+$/.test(rejected) || !Number.isSafeInteger(Number(good)) || !Number.isSafeInteger(Number(rejected))))) {
       setStatus("Enter both nonnegative quantities or leave both blank."); return;
     }
-    const revisionId = retry ?? crypto.randomUUID();
-    setRetry(revisionId); setBusy(true); setStatus("");
-    try {
-      const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ revisionId, expectedRevisionId: head?.revisionId ?? null,
+    const attempt = retry ?? { revisionId: crypto.randomUUID(), expectedRevisionId: head?.revisionId ?? null,
           revisionNumber: (head?.revisionNumber ?? 0) + 1, productionOrder: order.trim(),
           partNumber: part.trim(), operation: operation.trim(), note: note || null,
           goodQuantity: good === "" ? null : Number(good), rejectedQuantity: rejected === "" ? null : Number(rejected),
-          correctionReason: reason.trim() }) });
+          correctionReason: reason.trim() };
+    setRetry(attempt); setBusy(true); setStatus("");
+    try {
+      const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(attempt) });
       if (!response.ok) throw new Error(`Correction not confirmed (HTTP ${response.status}). Refresh history before changing values.`);
       setRetry(null); setEditing(false);
       try { await refresh(); setStatus("Correction recorded as a new unreviewed revision. No OEE evidence published."); }
@@ -102,7 +101,11 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
   return <div aria-label="Declaration correction history">
     {readState !== "ready" && <p role={readState === "error" ? "alert" : "status"}>Correction and review history {readState === "error" ? "unavailable" : "loading"}. No Pending or Approved status is inferred until both reads succeed.</p>}
     {readState === "ready" && <p>Corrections: {history.length}. Original review decisions apply only to the original declaration, never to corrections. Corrections require their own independent review.</p>}
-    <button type="button" disabled={busy || retry !== null} onClick={() => { setReadState("loading"); void refresh().then(() => { setStatus("Revision history refreshed."); }, error => { setReadState("error"); setStatus(String(error)); }); }}>Refresh corrections</button>
+    <button type="button" disabled={busy || readState === "loading"} onClick={() => { setReadState("loading"); void refresh().then(loaded => {
+      const match = retry && loaded.find(item => item.revisionId === retry.revisionId && item.revisionNumber === retry.revisionNumber && item.productionOrder === retry.productionOrder && item.partNumber === retry.partNumber && item.operation === retry.operation && item.note === retry.note && item.goodQuantity === retry.goodQuantity && item.rejectedQuantity === retry.rejectedQuantity && item.correctionReason === retry.correctionReason);
+      if (match) { setRetry(null); setEditing(false); setStatus("Original correction confirmed. No OEE evidence published."); }
+      else { setStatus(retry ? "Correction remains unconfirmed. Retry the original payload." : "Revision history refreshed."); }
+    }, error => { setReadState("error"); setStatus(String(error)); }); }}>Refresh corrections</button>
     {!editing && <button type="button" disabled={busy || readState !== "ready"} onClick={begin}>Correct declaration</button>}
     {status && <p role="status">{status}</p>}
     {readState === "ready" && editing && <div>
