@@ -30,8 +30,10 @@ public sealed class SqlServerAcceptedProductionWriterTests
             "SELECT COUNT_BIG(*) FROM dbo.SupervisorAcceptedShiftProduction", connection);
         Assert.Equal(0L, (long)(await verify.ExecuteScalarAsync())!);
     }
-    [Fact]
-    public async Task VerifiedPublicationWritesQuantityAndAncestryAtomicallyAndRejectsReplay()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task VerifiedPublicationWritesQuantityAndAncestryAtomicallyAndRejectsReplay(bool sameAuthority)
     {
         await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
         await using var connection = new SqlConnection(database.ConnectionString);
@@ -59,7 +61,7 @@ public sealed class SqlServerAcceptedProductionWriterTests
             INSERT dbo.SupervisorAcceptedProductionVerification
                 (VerificationId, ReceiptId, VerifiedProducedQuantity, Coverage,
                  AuthorityReference, VerifiedAtUtc)
-            VALUES (@verification, @receipt, 11, N'Complete', N'test-only',
+            VALUES (@verification, @receipt, 11, N'Complete', N'independent-test-verifier',
                     '2026-11-17T11:01:00+00:00');
             """, connection))
         {
@@ -82,6 +84,17 @@ public sealed class SqlServerAcceptedProductionWriterTests
             await command.ExecuteNonQueryAsync();
         }
 
+        if (sameAuthority)
+        {
+            await using var change = new SqlCommand("UPDATE dbo.SupervisorAcceptedProductionVerification SET AuthorityReference = N'TEST-ONLY' WHERE ReceiptId = @receipt", connection);
+            change.Parameters.Add("@receipt", System.Data.SqlDbType.UniqueIdentifier).Value = receipt;
+            await change.ExecuteNonQueryAsync();
+            var error = await Assert.ThrowsAsync<SqlException>(() => ExecutePublicationAsync(publication));
+            Assert.Equal(51038, error.Number);
+            await using var empty = new SqlCommand("SELECT COUNT_BIG(*) FROM dbo.SupervisorAcceptedShiftProduction", connection);
+            Assert.Equal(0L, (long)(await empty.ExecuteScalarAsync())!);
+            return;
+        }
         await ExecutePublicationAsync(publication);
         await using (var verify = new SqlCommand("""
             SELECT COUNT_BIG(*)
@@ -153,7 +166,7 @@ public sealed class SqlServerAcceptedProductionWriterTests
             INSERT dbo.SupervisorAcceptedProductionVerification
                 (VerificationId, ReceiptId, VerifiedProducedQuantity, Coverage,
                  AuthorityReference, VerifiedAtUtc)
-            VALUES (@verification, @receipt, 12, N'Complete', N'test-only',
+            VALUES (@verification, @receipt, 12, N'Complete', N'independent-test-verifier',
                     '2026-11-18T11:01:00+00:00');
             """, connection))
         {
@@ -211,7 +224,7 @@ public sealed class SqlServerAcceptedProductionWriterTests
             INSERT dbo.SupervisorAcceptedProductionVerification
                 (VerificationId, ReceiptId, VerifiedProducedQuantity, Coverage,
                  AuthorityReference, VerifiedAtUtc)
-            VALUES (@verification, @receipt, 11, N'Complete', N'test-only',
+            VALUES (@verification, @receipt, 11, N'Complete', N'independent-test-verifier',
                     '2026-11-19T11:01:00+00:00');
             """, setupConnection))
         {
@@ -284,7 +297,7 @@ public sealed class SqlServerAcceptedProductionWriterTests
             INSERT dbo.SupervisorAcceptedProductionVerification
                 (VerificationId, ReceiptId, VerifiedProducedQuantity, Coverage,
                  AuthorityReference, VerifiedAtUtc)
-            VALUES (@verification, @receipt, 11, N'Complete', N'test-only',
+            VALUES (@verification, @receipt, 11, N'Complete', N'independent-test-verifier',
                     '2026-11-20T11:01:00+00:00');
             """, connection))
         {
