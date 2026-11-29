@@ -255,7 +255,7 @@ function machineKey(machine: ShiftPerformanceMachine): string {
 }
 
 // Presentation guard only: retain the reported value as evidence, never clamp or recalculate.
-function performanceText(metric: PresentedMetric, shift: ShiftPerformanceShift) {
+export function performanceText(metric: PresentedMetric, shift: ShiftPerformanceShift) {
   const availability = shift.availability;
   const invalidAvailability = availability.state === "calculated" && availability.unit.toLowerCase() === "ratio"
     && ratioAboveOne(String(availability.value));
