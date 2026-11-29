@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using FactoryConnect.Abstractions;
 using FactoryConnect.Core.Machines;
+using FactoryConnect.Core.Metrics;
 using FactoryConnect.Api.Commissioning;
 using FactoryConnect.Persistence.SqlServer;
 
@@ -346,11 +347,12 @@ public static class SupervisorProductionEntryEndpoints
     private static async Task<IResult> ReadApprovedDemoEvidenceAsync(
         Guid machineId, string assignmentId, string shiftId,
         DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
+        string siteId, string processorId, ulong position,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
         if (!CommissioningAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
-        if (machineId == Guid.Empty || string.IsNullOrWhiteSpace(assignmentId) || assignmentId.Length > 200 ||
+        if (string.IsNullOrWhiteSpace(siteId) || string.IsNullOrWhiteSpace(processorId) || position == 0 || machineId == Guid.Empty || string.IsNullOrWhiteSpace(assignmentId) || assignmentId.Length > 200 ||
             string.IsNullOrWhiteSpace(shiftId) || shiftId.Length > 200 ||
             shiftStartsAtUtc.Offset != TimeSpan.Zero || shiftEndsAtUtc.Offset != TimeSpan.Zero ||
             shiftStartsAtUtc >= shiftEndsAtUtc || shiftEndsAtUtc - shiftStartsAtUtc > TimeSpan.FromDays(1))
@@ -364,7 +366,18 @@ public static class SupervisorProductionEntryEndpoints
         {
             var result = await new SqlServerSupervisorApprovedDemoEvidenceReader(connectionString)
                 .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken);
-            return result is null ? Results.Ok(new { status = "approved-demo-evidence-unavailable" }) : Results.Ok(new { status = "supervisor-approved-demo-evidence", evidence = result });
+            if (result is null) return Results.Ok(new { status = "approved-demo-evidence-unavailable" });
+            var machine = new MachineId(machineId);
+            var processor = new MetricAggregationProcessorId(processorId);
+            var revision = new MetricAggregationCheckpoint(processor, MetricInputStreamId.ForMachine(machine), new MetricInputPosition(position));
+            var shift = new ShiftOccurrenceId(new SiteId(siteId), new ShiftScheduleAssignmentId(assignmentId),
+                new ShiftId(shiftId), shiftStartsAtUtc, shiftEndsAtUtc);
+            var key = new OperationalMetricEvaluationKey(machine, new OperationalMetricPeriodId.Shift(shift),
+                BuiltInOperationalMetricDefinitions.AvailabilityId, OperationalMetricEvaluationContextKey.Unpartitioned);
+            var time = await new SqlServerSupervisorDemoTimeReader(connectionString)
+                .ReadAsync(key, processor, revision, cancellationToken);
+            return Results.Ok(new { status = "supervisor-approved-demo-evidence", evidence = result,
+                time.ActualProductionSeconds, time.PlannedOperatingSeconds });
         }
         catch (ArgumentException)
         {
