@@ -6,7 +6,7 @@ import { isProductionDayIdentity } from "../application/production-day-shift-rep
 import { useShiftPerformanceOverview } from "../application/use-shift-performance-overview.ts";
 import { formatActivityDuration, loadActivityReport, type ActivityReport } from "../application/machine-activity-report.ts";
 import { ShiftPerformancePageStateView } from "./ShiftPerformancePageStateView.tsx";
-import { ShiftPerformanceOverviewView } from "./ShiftPerformanceOverviewView.tsx";
+import { ShiftPerformanceOverviewView, performanceText } from "./ShiftPerformanceOverviewView.tsx";
 import type { ShiftPerformanceMachine, ShiftPerformanceOverview, ShiftPerformanceShift } from "./shift-performance-model.ts";
 import { MachineActivityEvidence } from "./MachineActivityEvidence.tsx";
 import { SupervisorLocalEntryForm } from "./SupervisorLocalEntryForm.tsx";
@@ -158,7 +158,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
       </nav>
       <div hidden={activeView !== "overview"}>
         <h2>Shift performance</h2>
-        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit, minmax(130px, 1fr))",gap:"12px",marginBottom:"16px"}}>{([["Availability", selected.occurrence.availability], ["Performance", selected.occurrence.performance], ["Quality", selected.occurrence.quality], ["OEE", selected.occurrence.oee]] as const).map(([name, metric]) => <section key={name} className="supervisor-detail"><h3>{name}</h3><strong style={{fontSize:"1.6rem"}}>{metric.state === "calculated" && metric.unit === "Ratio" ? `${(Number(metric.value)*100).toFixed(2)}%` : "—"}</strong><p>{metric.state === "calculated" && metric.unit === "Ratio" ? "Reported" : "Not available"}</p></section>)}</div>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit, minmax(130px, 1fr))",gap:"12px",marginBottom:"16px"}}>{([["Availability", selected.occurrence.availability], ["Performance", selected.occurrence.performance], ["Quality", selected.occurrence.quality], ["OEE", selected.occurrence.oee]] as const).map(([name, metric]) => { const display = performanceText(metric, selected.occurrence); const ratio = metric.state === "calculated" && metric.unit.toLowerCase() === "ratio" && !display.conflict; return <section key={name} className="supervisor-detail" style={{minWidth:0,overflowWrap:"anywhere"}}><h3>{name}</h3><strong style={{fontSize:"1.6rem"}}>{ratio && Number.isFinite(Number(metric.value)) ? `${(Number(metric.value)*100).toFixed(2)}%` : display.primary}</strong><p>{display.conflict ? display.evidence : metric.state === "calculated" ? "Reported" : display.evidence ?? "Not returned"}</p></section>; })}</div>
         <div className="supervisor-workspace-tabs"><button type="button" onClick={() => setActiveView("production")}>Production entries</button><button type="button" onClick={() => setActiveView("cycle")}>Configure cycle time</button><button type="button" onClick={() => setActiveView("targets")}>Shift targets</button></div>
         <SupervisorDemoOee key={`demo:${selectedKey}`} machine={selected.machine} occurrence={selected.occurrence} />
         <details><summary>Detailed shift reporting and evidence</summary>
