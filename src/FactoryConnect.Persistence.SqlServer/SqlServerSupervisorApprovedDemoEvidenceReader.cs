@@ -4,9 +4,11 @@ using Microsoft.Data.SqlClient;
 namespace FactoryConnect.Persistence.SqlServer;
 
 public sealed record SupervisorApprovedDemoEvidence(Guid EntryId, Guid EvidenceId, Guid DecisionId,
-    string ProductionOrder, string PartNumber, string Operation, long GoodQuantity, long RejectedQuantity)
+    string ProductionOrder, string PartNumber, string Operation, long GoodQuantity, long RejectedQuantity, decimal? IdealCycleSeconds = null, string? CycleSource = null)
+
 {
     public long ProducedQuantity => checked(GoodQuantity + RejectedQuantity);
+    public decimal? IdealProductionSeconds => IdealCycleSeconds * ProducedQuantity;
     public decimal? QualityRatio => ProducedQuantity == 0 ? null : (decimal)GoodQuantity / ProducedQuantity;
 }
 
@@ -69,6 +71,24 @@ public sealed class SqlServerSupervisorApprovedDemoEvidenceReader(string connect
                 if (await reader.ReadAsync(cancellationToken))
                     result = null;
             }
+        }
+        if (result is not null)
+        {
+            var cut = DateTimeOffset.UtcNow;
+            var context = new SupervisorCycleContext(machineId, assignmentId, shiftId, startsAtUtc, endsAtUtc,
+                result.ProductionOrder, result.PartNumber, result.Operation);
+            SqlServerSupervisorCycleDefaultStore.Validate(context);
+            var cycles = await SqlServerSupervisorShiftIdealCycleStore.ListCoreAsync(connection, transaction,
+                machineId, assignmentId, startsAtUtc, endsAtUtc, cancellationToken);
+            var reviews = await SqlServerSupervisorCycleReviewStore.ListCoreAsync(connection, transaction,
+                machineId, assignmentId, shiftId, startsAtUtc, endsAtUtc, cut, cancellationToken);
+            var snapshot = await SqlServerSupervisorCycleDefaultStore.ReadCoreAsync(connection, transaction,
+                context, cancellationToken);
+            var cycleContext = new SupervisorShiftIdealCycleRevision(Guid.Empty, machineId, assignmentId,
+                shiftId, startsAtUtc, endsAtUtc, 0, 0m, result.ProductionOrder, result.PartNumber,
+                result.Operation, null, "", cut);
+            var effective = SupervisorEffectiveCycleSelection.Select(cycleContext, cycles, reviews, snapshot, cut);
+            result = result with { IdealCycleSeconds = effective.Seconds, CycleSource = effective.Source };
         }
         await transaction.CommitAsync(cancellationToken);
         return result;
