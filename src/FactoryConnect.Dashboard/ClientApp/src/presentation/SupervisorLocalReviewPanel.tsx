@@ -24,8 +24,10 @@ export function SupervisorLocalReviewPanel({ scope, entries }: { readonly scope:
     if (!response.ok) throw new Error(`Review read unavailable (HTTP ${response.status})`);
     const data: unknown = await response.json();
     if (!Array.isArray(data)) throw new Error("Invalid review response");
-    setReviews(data as Review[]);
+    const loaded = data as Review[];
+    setReviews(loaded);
     setReviewReadState("ready");
+    return loaded;
   }
 
   useEffect(() => {
@@ -75,7 +77,13 @@ export function SupervisorLocalReviewPanel({ scope, entries }: { readonly scope:
     {reviewReadState === "ready" ? <p>Pending: {pendingCount} · Approved: {approvedCount} · Rejected: {rejectedCount}. Decisions are immutable local review records, not authenticated factory approvals or qualified OEE evidence.</p> : <p role={reviewReadState === "error" ? "alert" : "status"}>Review decisions {reviewReadState === "error" ? "unavailable" : "loading"}; approval status cannot be inferred as Pending. Refresh reviews to retry.</p>}
     <button type="button" disabled={busy} onClick={() => {
       setReviewReadState("loading");
-      void refresh().then(() => { setStatus("Review decisions refreshed."); }, error => { setReviewReadState("error"); setStatus(String(error)); });
+      void refresh().then(loaded => {
+        const confirmed = pending && loaded.find(review => review.entryId === pending.entryId && review.decisionId === pending.decisionId && review.decision === pending.decision && review.reason === pending.reason);
+        if (confirmed) {
+          setPending(null); setSelected(""); setReason("");
+          setStatus("Original review decision confirmed. No production quantity or OEE was published.");
+        } else { setStatus("Review decisions refreshed."); }
+      }, error => { setReviewReadState("error"); setStatus(String(error)); });
     }}>Refresh reviews</button>
     {status && <p role="status">{status}</p>}
     {reviewReadState === "ready" && <>{!selected && <><label>Filter review decisions<select aria-label="Filter review decisions" value={decisionFilter} onChange={event => { setDecisionFilter(event.target.value as typeof decisionFilter); setPage(0); }}>
