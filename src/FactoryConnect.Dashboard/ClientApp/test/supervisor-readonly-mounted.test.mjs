@@ -280,7 +280,7 @@ test('accepted production publication requires valid context and publication tim
 });
 
 
-test('production workspace exposes CNC preview for the selected occurrence without technical inputs', async t => {
+test('technical details exposes CNC preview for the selected occurrence without technical inputs', async t => {
   const r = runtime();
   const previews = [];
   mockFetch(t, async (url, options) => {
@@ -295,6 +295,8 @@ test('production workspace exposes CNC preview for the selected occurrence witho
   await load(h); await selectOccurrence(h);
   assert.equal(button(h,'Inspect CNC evidence'),undefined);
   await h.click(button(h,'Production entry'));
+  assert.equal(button(h,'Inspect CNC evidence'),undefined);
+  await h.click(button(h,'Technical details'));
   assert.ok(button(h,'Inspect CNC evidence'));
   await h.click(button(h,'Inspect CNC evidence'));
   assert.equal(previews.length,1);
@@ -305,7 +307,7 @@ test('production workspace exposes CNC preview for the selected occurrence witho
   assert.equal(previews[0].endsAtUtc,first.endsAtUtc);
   assert.equal('counterAddress' in previews[0],false);
   assert.equal('streamKeyHex' in previews[0],false);
-  await h.click(button(h,'Technical details'));
+  await h.click(button(h,'Production entry'));
   assert.equal(button(h,'Inspect CNC evidence'),undefined);
 });
 
