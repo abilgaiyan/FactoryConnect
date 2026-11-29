@@ -209,8 +209,8 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     }
   }
   return <section aria-label="Local supervisor production entry">
-    <h2>Supervisor production entry · local commissioning</h2>
-    <p>Saving requires an explicitly enabled loopback-only API. This entry records supervisor-declared quantities, not accepted CNC quantity or OEE. A failed save may be ambiguous; verify entries before trying again.</p>
+    <h2>Production entry</h2>
+    <p>Enter production for the selected shift, then review the saved entry. If saving fails, refresh entries before retrying.</p>
     <form onSubmit={event => { void save(event); }}>
       <label>Production order<input placeholder="e.g. WO-2026-001" required maxLength={200} value={order} onChange={event => { setOrder(event.target.value); setPendingId(null); }} /></label>
       <fieldset disabled={loading || Boolean(pendingId)}>
@@ -248,6 +248,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     <h3>Saved entries {entriesReadState === "ready" ? `(${filteredEntries.length} of ${entries.length})` : "(unverified)"}</h3>
     {entriesReadState === "loading" && <p role="status">Loading saved entries for this shift…</p>}
     {entriesReadState === "error" && <p role="alert">Saved-entry history is unavailable. An empty list cannot be interpreted as no production. Refresh entries to retry.</p>}
+    <details><summary>Search, filters and production breakdown</summary>
     <p>Review entries for this exact machine and shift. Filters affect only the display, not saved records or OEE.</p>
     <label>Filter production order<select value={reviewOrder} onChange={event => { setReviewOrder(event.target.value); setReviewOperation(""); }}>
       <option value="">All production orders</option>
@@ -288,9 +289,12 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
         </tr>)}</tbody>
       </table>
     </section>}
+    </details>
+    {entriesReadState === "ready" && <SupervisorLocalReviewPanel scope={scope} entries={entries} />}
+    <details><summary>Advanced production evidence</summary>
     <SupervisorAcceptedIdealTime scope={scope} />
     {entriesReadState === "ready" && entries.length > 0 && <SupervisorDeclaredIdealTime scope={scope} entries={entries} />}
-    {entriesReadState === "ready" && <SupervisorLocalReviewPanel scope={scope} entries={entries} />}
+    </details>
     {entriesReadState !== "ready" ? null : entries.length === 0 ? <p>No saved entries returned for this exact shift. This does not prove zero production.</p> :
       filteredEntries.length === 0 ? <p>No saved entries match the review filters. Clear the filters to see all entries for this shift.</p> :
       <ul>{filteredEntries.map(entry => <li key={entry.entryId}>
