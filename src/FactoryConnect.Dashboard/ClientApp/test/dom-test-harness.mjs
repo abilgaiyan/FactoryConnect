@@ -44,7 +44,10 @@ export async function mountInDom(element, initialUrl = "http://factory-dashboard
     },
     async changeInput(input, value) {
       await act(async () => {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+        const prototype = input instanceof window.HTMLTextAreaElement
+          ? window.HTMLTextAreaElement.prototype
+          : window.HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(prototype, "value").set;
         setter.call(input, value);
         input.dispatchEvent(new window.Event("input", { bubbles: true, composed: true }));
         input.dispatchEvent(new window.Event("change", { bubbles: true, composed: true }));
