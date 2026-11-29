@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { loadActivityReport } from "../application/machine-activity-report.ts";
 import type { ShiftPerformanceMachine, ShiftPerformanceShift } from "./shift-performance-model.ts";
 
 export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: ShiftPerformanceMachine; readonly occurrence: ShiftPerformanceShift }) {
@@ -26,14 +25,12 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
       const total = e.goodQuantity + e.rejectedQuantity;
       const quality = total > 0 ? e.goodQuantity / total : null;
       const a = occurrence.availability;
-      const av = a.state === "calculated" && a.unit === "Ratio" ? Number(a.value) : NaN;
+      const av = a.state === "calculated" && a.unit.toLowerCase() === "ratio" ? Number(a.value) : NaN;
       const availability = Number.isFinite(av) && av >= 0 && av <= 1 ? av : null;
-      const activity = await loadActivityReport(machine.machineId, { fromInclusive: shift.startsAtUtc, toExclusive: shift.endsAtUtc }, controller.signal);
-      const running = (activity.totals.find(t => t.state === "running")?.durationTicks ?? 0) / 10000000;
-      const complete = activity.unrepresentedTicks === 0 && activity.totals.every(t => t.state !== "unknown" && t.state !== "offline" || t.durationTicks === 0);
-      const ideal = e.idealProductionSeconds;
-      const performance = complete && running > 0 && typeof ideal === "number" && Number.isFinite(ideal) && ideal >= 0 ? ideal / running : null;
-      const oee = availability !== null && performance !== null && quality !== null ? availability * performance * quality : null;
+      // Until exact reporting operands are exposed, do not substitute raw activity
+      // duration for planned-production-scoped APT.
+      const performance = null;
+      const oee = null;
       if (!controller.signal.aborted) { setResult({ availability, performance, quality, oee }); setMessage(""); }
     }
     void load().catch((error: unknown) => { if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "Demo evidence unavailable."); });
@@ -41,7 +38,7 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
   }, [machine.machineId, occurrence, refresh]);
   return <section className="supervisor-detail" aria-label="Supervisor approved demo OEE">
     <h2>Supervisor-approved OEE demonstration</h2>
-    <p>Preview only: uses reported Availability, full-shift running time and supervisor-approved quantities. Planned breaks are not separately removed from running time. Independent reads are not a canonical OEE publication.</p>
+    <p>Preview only: reported Availability and supervisor-approved Quality. Performance and OEE remain unavailable until authoritative production-time operands are connected. Independent reads are not a canonical OEE publication.</p>
     <button type="button" onClick={() => setRefresh(n => n + 1)}>Calculate demo OEE</button>
     {message && <p role="status">{message}</p>}
     {result && <dl>{(["availability", "performance", "quality", "oee"] as const).map(key =>
