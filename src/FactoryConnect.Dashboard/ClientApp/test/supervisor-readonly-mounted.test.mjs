@@ -714,3 +714,57 @@ for (const scenario of ['Save', 'Retry', 'Cancel', 'LostResponse']) {
     assert.match(text(h), /No OEE evidence published/);
   });
 }
+
+
+for (const scenario of ['Approved', 'Rejected', 'Retry', 'LostResponse']) {
+  test('correction review retains exact decision identity: ' + scenario, async t => {
+    const { SupervisorLocalRevisionPanel } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalRevisionPanel.tsx');
+    const previous = globalThis.fetch;
+    const writes = [];
+    const entry = {entryId:'review-correction-entry', productionOrder:'ORDER', partNumber:'PART', operation:'OP', goodQuantity:118, rejectedQuantity:2};
+    const revision = {...entry, revisionId:'revision-one', revisionNumber:1, goodQuantity:117, note:null, correctionReason:'Count verified', revisedBy:'supervisor', revisedAtUtc:first.endsAtUtc};
+    let saved = null;
+    globalThis.fetch = async (url, options) => {
+      if (String(url).endsWith('/review') && options?.method === 'POST') {
+        const body = JSON.parse(options.body);
+        writes.push(body);
+        if (scenario === 'Retry' && writes.length === 1) throw Error('Connection lost');
+        saved = {...body, revisionId:revision.revisionId, reviewedBy:'reviewer', reviewedAtUtc:first.endsAtUtc};
+        if (scenario === 'LostResponse') throw Error('Response lost after commit');
+        return Response.json(saved);
+      }
+      if (String(url).includes('/revision-reviews?')) return Response.json(saved ? [saved] : []);
+      return Response.json(String(url).endsWith('/revisions') ? [revision] : []);
+    };
+    t.after(() => { globalThis.fetch = previous; });
+    const h = await mountInDom(React.createElement(SupervisorLocalRevisionPanel, {
+      machineId:source.machineId, entry, startsAtUtc:first.startsAtUtc, endsAtUtc:first.endsAtUtc
+    }));
+    t.after(() => h.dispose());
+    await h.click(button(h,'Review correction'));
+    await h.changeInput(control(h,'Review reason','textarea'),'Verified corrected count');
+    const decision = scenario === 'Rejected' ? 'Rejected' : 'Approved';
+    const action = decision === 'Approved' ? 'Approve correction' : 'Reject correction';
+    await h.click(button(h,action));
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].decision,decision);
+    assert.equal(writes[0].reason,'Verified corrected count');
+    if (scenario === 'Retry' || scenario === 'LostResponse') {
+      assert.equal(control(h,'Review reason','textarea').disabled,true);
+      assert.equal(button(h,'Reject correction').disabled,true);
+      assert.equal(button(h,'Correct declaration').disabled,true);
+      await h.click(button(h,'Refresh corrections'));
+      if (scenario === 'Retry') {
+        await h.click(button(h,action));
+        assert.equal(writes.length,2);
+        assert.deepEqual(writes[1],writes[0]);
+      } else assert.equal(writes.length,1);
+    }
+    assert.equal(button(h,action),undefined);
+    assert.equal(button(h,'Correct declaration').disabled,false);
+    assert.match(text(h), new RegExp('Revision 1 · ' + decision));
+    assert.match(text(h), /Reviewer: reviewer/);
+    assert.match(text(h), /No OEE evidence published/);
+    assert.equal(entry.goodQuantity,118);
+  });
+}
