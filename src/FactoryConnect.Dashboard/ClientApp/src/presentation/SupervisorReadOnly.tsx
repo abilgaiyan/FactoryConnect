@@ -113,10 +113,16 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
     }
   }
   return <>
+    <label>Exact shift occurrence<select value={selectedKey} onChange={event => { setSelectedKey(event.target.value); setActiveView("overview"); }}>
+      <option value="">Select an exact occurrence</option>
+      {occurrences.map(({ machine, occurrence }) => <option key={occurrenceKey(machine, occurrence)} value={occurrenceKey(machine, occurrence)}>
+        {occurrence.shift.shiftId} · {formatReportTimestamp(occurrence.shift.startsAtUtc)} – {formatReportTimestamp(occurrence.shift.endsAtUtc)}
+      </option>)}
+    </select></label>
     <p role="status">{occurrences.length} recorded shift occurrence(s) returned for {overview.productionDay}. Select one to inspect its metrics and activity.</p>
-    {occurrences.length > 0 && <button type="button" onClick={() => exportOeeCsv(overview, occurrences, "supervisor-production-day-oee.csv")}>Export production-day OEE evidence (CSV)</button>}
-    {occurrences.length > 0 && <p>The production-day export includes all returned machine/shift occurrences, their metric statuses and evidence reasons. Missing values are blank, never zero.</p>}
-    {occurrences.length > 0 && <section aria-label="Shift OEE evidence coverage" className="supervisor-detail">
+    {occurrences.length > 0 && <details><summary>Production-day reporting and evidence</summary><button type="button" onClick={() => exportOeeCsv(overview, occurrences, "supervisor-production-day-oee.csv")}>Export production-day OEE evidence (CSV)</button>
+    <p>The production-day export includes all returned machine/shift occurrences, their metric statuses and evidence reasons. Missing values are blank, never zero.</p>
+    <section aria-label="Shift OEE evidence coverage" className="supervisor-detail">
       <h2>OEE readiness for this production day</h2>
       <p><strong>{occurrences.filter(({ occurrence }) => occurrence.oee.state === "calculated").length}</strong> of <strong>{occurrences.length}</strong> shift occurrences have a reported calculated OEE.</p>
       <p>{occurrences.filter(({ occurrence }) => occurrence.oee.state === "insufficient-evidence").length} insufficient evidence · {occurrences.filter(({ occurrence }) => occurrence.oee.state === "unavailable").length} unavailable · {occurrences.filter(({ occurrence }) => occurrence.oee.state === "missing").length} not returned.</p>
@@ -129,8 +135,8 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
         <p>Select a reason to inspect one affected shift. A shift may have more than one evidence gap. These are reporting reason codes, not inferred production quantities.</p>
       </div>}
       <p>Counts are per exact shift, not an average or a production total. Select a shift to inspect its evidence and reasons.</p>
-    </section>}
-    {occurrences.length > 0 && <div className="supervisor-shift-choices" aria-label="Available shift occurrences">
+    </section>
+    <div className="supervisor-shift-choices" aria-label="Available shift occurrences">
       {occurrences.map(({ machine, occurrence }) => {
         const key = occurrenceKey(machine, occurrence);
         return <button type="button" key={key} aria-pressed={selectedKey === key} onClick={() => { setSelectedKey(key); setActiveView("overview"); }}>
@@ -138,13 +144,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
           {" · OEE: "}{occurrence.oee.state === "calculated" ? "Calculated" : occurrence.oee.state === "insufficient-evidence" ? "Insufficient evidence" : occurrence.oee.state === "unavailable" ? "Unavailable" : "Missing"}
         </button>;
       })}
-    </div>}
-    <label>Exact shift occurrence<select value={selectedKey} onChange={event => { setSelectedKey(event.target.value); setActiveView("overview"); }}>
-      <option value="">Select an exact occurrence</option>
-      {occurrences.map(({ machine, occurrence }) => <option key={occurrenceKey(machine, occurrence)} value={occurrenceKey(machine, occurrence)}>
-        {occurrence.shift.shiftId} · {formatReportTimestamp(occurrence.shift.startsAtUtc)} – {formatReportTimestamp(occurrence.shift.endsAtUtc)}
-      </option>)}
-    </select></label>
+    </div></details>}
     {!occurrences.length && <p>No authoritative shift occurrences returned. This does not establish zero production.</p>}
     {selected && <section className="supervisor-selected-shift" aria-label="Selected shift workspace">
       <p className="supervisor-shift-summary">Production business date <strong>{formatReportDate(overview.productionDay)}</strong> · Shift <strong>{selected.occurrence.shift.shiftId}</strong> · {formatReportTimestamp(selected.occurrence.shift.startsAtUtc)} – {formatReportTimestamp(selected.occurrence.shift.endsAtUtc)}</p>
@@ -157,7 +157,68 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
         <button type="button" aria-pressed={activeView === "diagnostics"} onClick={() => setActiveView("diagnostics")}>Technical details</button>
       </nav>
       <div hidden={activeView !== "overview"}>
-        <section aria-label="Shift target navigation" className="supervisor-detail">
+        <h2>Shift performance</h2>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit, minmax(130px, 1fr))",gap:"12px",marginBottom:"16px"}}>{([["Availability", selected.occurrence.availability], ["Performance", selected.occurrence.performance], ["Quality", selected.occurrence.quality], ["OEE", selected.occurrence.oee]] as const).map(([name, metric]) => <section key={name} className="supervisor-detail"><h3>{name}</h3><strong style={{fontSize:"1.6rem"}}>{metric.state === "calculated" && metric.unit === "Ratio" ? `${(Number(metric.value)*100).toFixed(2)}%` : "—"}</strong><p>{metric.state === "calculated" && metric.unit === "Ratio" ? "Reported" : "Not available"}</p></section>)}</div>
+        <div className="supervisor-workspace-tabs"><button type="button" onClick={() => setActiveView("production")}>Production entries</button><button type="button" onClick={() => setActiveView("cycle")}>Configure cycle time</button><button type="button" onClick={() => setActiveView("targets")}>Shift targets</button></div>
+        <SupervisorDemoOee key={`demo:${selectedKey}`} machine={selected.machine} occurrence={selected.occurrence} />
+        <details><summary>Detailed shift reporting and evidence</summary>
+        <h2>Shift OEE performance</h2>
+        <button type="button" onClick={() => exportShiftOeeCsv(overview, selected.machine, selected.occurrence)}>Export exact-shift OEE evidence (CSV)</button>
+        <p>The export contains reported values, statuses and reasons only. Missing metrics remain blank, not zero.</p>
+        <ShiftPerformanceOverviewView key={`metrics:${selectedKey}`} showFilters={false} overview={{ productionDay: overview.productionDay, groups: [{ groupName: null, machines: [{ ...selected.machine, shifts: [selected.occurrence] }] }] }} />
+        <p>Only qualified metrics are numeric. Missing production quantities, reference time, or quality evidence remain explicitly unavailable.</p>
+        <section aria-label="OEE evidence checklist">
+          <h3>OEE evidence checklist</h3>
+          <p>These are the reporting service's current evidence states for this exact shift, not a request to enter estimated production.</p>
+          <ul>
+            {([["Availability", selected.occurrence.availability], ["Performance", selected.occurrence.performance], ["Quality", selected.occurrence.quality], ["OEE", selected.occurrence.oee]] as const).map(([name, metric]) => (
+              <li key={name}><strong>{name}:</strong> {metric.state === "calculated" ? "Qualified numeric result" : metric.state === "missing" ? "Not returned by reporting" : metric.state === "insufficient-evidence" ? "Insufficient evidence" : "Unavailable"}
+                {metric.state !== "calculated" && metric.state !== "missing" && metric.reasonCode && <> — {metric.reasonCode}{metric.reasonOperandName ? ` (${metric.reasonOperandName})` : ""}</>}
+              </li>
+            ))}
+          </ul>
+          <details>
+            <summary>How OEE is calculated and what evidence is required</summary>
+            <dl>
+              <dt>Availability</dt><dd>Actual production time ÷ planned operating time. Requires qualified activity and planned-time evidence.</dd>
+              <dt>Performance</dt><dd>Ideal production duration ÷ actual production time. Requires qualified production quantity and applicable production reference time.</dd>
+              <dt>Quality</dt><dd>Good quantity ÷ total quantity. Requires qualified good and total counts with a consistent production population.</dd>
+              <dt>OEE</dt><dd>Availability × Performance × Quality. The report must establish all three components before numeric OEE is shown.</dd>
+            </dl>
+            <p>These are formula explanations, not recomputed values. Missing evidence is not zero, and a calculated status alone does not establish complete historical coverage.</p>
+          </details>
+          <p>Production entry is a local commissioning workflow. Saved or locally approved declarations do not automatically become accepted CNC quantities or qualify OEE. Resolve missing reference-time, production quantity and quality evidence through the separate qualification process.</p>
+        </section></details>
+      </div>
+      <div hidden={activeView !== "production"}><SupervisorLocalEntryForm key={`entries:${selectedKey}`} scope={{ machineId: selected.machine.machineId,
+        shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
+        shiftId: selected.occurrence.shift.shiftId,
+        startsAtUtc: selected.occurrence.shift.startsAtUtc,
+        endsAtUtc: selected.occurrence.shift.endsAtUtc }} /></div>
+      <div hidden={activeView !== "cycle"}>{(activeView === "cycle" || cycleVisited) && <SupervisorIdealCycle key={`cycle:${selectedKey}`} scope={{
+        machineId: selected.machine.machineId,
+        shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
+        shiftId: selected.occurrence.shift.shiftId,
+        startsAtUtc: selected.occurrence.shift.startsAtUtc,
+        endsAtUtc: selected.occurrence.shift.endsAtUtc
+      }} />}</div>
+      {activeView === "diagnostics" && <CncShiftEvidencePreview key={`cnc:${selectedKey}`} scope={{
+        machineId: selected.machine.machineId,
+        shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
+        shiftId: selected.occurrence.shift.shiftId,
+        startsAtUtc: selected.occurrence.shift.startsAtUtc,
+        endsAtUtc: selected.occurrence.shift.endsAtUtc
+      }} />}
+      {activeView === "targets" && <div><SupervisorLocalShiftTargets key={`targets:${selectedKey}`} scope={{
+        machineId: selected.machine.machineId,
+        shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
+        shiftId: selected.occurrence.shift.shiftId,
+        startsAtUtc: selected.occurrence.shift.startsAtUtc,
+        endsAtUtc: selected.occurrence.shift.endsAtUtc
+      }} /></div>}
+      <div hidden={activeView !== "activity"}><ExactActivity key={`activity:${selectedKey}`} machine={selected.machine} occurrence={selected.occurrence} timeoutMilliseconds={runtime.configuration.requestTimeoutMilliseconds} /></div>
+
+      <div hidden={activeView !== "diagnostics"}>        <section aria-label="Shift target navigation" className="supervisor-detail">
           <h2>Production plan and actual evidence</h2>
           <SupervisorLocalShiftTargets key={`overview-target:${selectedKey}`} summaryOnly scope={{
             machineId: selected.machine.machineId,
@@ -191,64 +252,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
           <button type="button" onClick={() => setActiveView("targets")}>View current shift target</button>
           <button type="button" onClick={() => setActiveView("production")}>View supervisor production entries</button>
         </section>
-        <SupervisorDemoOee key={`demo:${selectedKey}`} machine={selected.machine} occurrence={selected.occurrence} />
-        <h2>Shift OEE performance</h2>
-        <button type="button" onClick={() => exportShiftOeeCsv(overview, selected.machine, selected.occurrence)}>Export exact-shift OEE evidence (CSV)</button>
-        <p>The export contains reported values, statuses and reasons only. Missing metrics remain blank, not zero.</p>
-        <ShiftPerformanceOverviewView key={`metrics:${selectedKey}`} showFilters={false} overview={{ productionDay: overview.productionDay, groups: [{ groupName: null, machines: [{ ...selected.machine, shifts: [selected.occurrence] }] }] }} />
-        <p>Only qualified metrics are numeric. Missing production quantities, reference time, or quality evidence remain explicitly unavailable.</p>
-        <section aria-label="OEE evidence checklist">
-          <h3>OEE evidence checklist</h3>
-          <p>These are the reporting service's current evidence states for this exact shift, not a request to enter estimated production.</p>
-          <ul>
-            {([["Availability", selected.occurrence.availability], ["Performance", selected.occurrence.performance], ["Quality", selected.occurrence.quality], ["OEE", selected.occurrence.oee]] as const).map(([name, metric]) => (
-              <li key={name}><strong>{name}:</strong> {metric.state === "calculated" ? "Qualified numeric result" : metric.state === "missing" ? "Not returned by reporting" : metric.state === "insufficient-evidence" ? "Insufficient evidence" : "Unavailable"}
-                {metric.state !== "calculated" && metric.state !== "missing" && metric.reasonCode && <> — {metric.reasonCode}{metric.reasonOperandName ? ` (${metric.reasonOperandName})` : ""}</>}
-              </li>
-            ))}
-          </ul>
-          <details>
-            <summary>How OEE is calculated and what evidence is required</summary>
-            <dl>
-              <dt>Availability</dt><dd>Actual production time ÷ planned operating time. Requires qualified activity and planned-time evidence.</dd>
-              <dt>Performance</dt><dd>Ideal production duration ÷ actual production time. Requires qualified production quantity and applicable production reference time.</dd>
-              <dt>Quality</dt><dd>Good quantity ÷ total quantity. Requires qualified good and total counts with a consistent production population.</dd>
-              <dt>OEE</dt><dd>Availability × Performance × Quality. The report must establish all three components before numeric OEE is shown.</dd>
-            </dl>
-            <p>These are formula explanations, not recomputed values. Missing evidence is not zero, and a calculated status alone does not establish complete historical coverage.</p>
-          </details>
-          <p>Production entry is a local commissioning workflow. Saved or locally approved declarations do not automatically become accepted CNC quantities or qualify OEE. Resolve missing reference-time, production quantity and quality evidence through the separate qualification process.</p>
-        </section>
-      </div>
-      <div hidden={activeView !== "production"}><SupervisorLocalEntryForm key={`entries:${selectedKey}`} scope={{ machineId: selected.machine.machineId,
-        shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
-        shiftId: selected.occurrence.shift.shiftId,
-        startsAtUtc: selected.occurrence.shift.startsAtUtc,
-        endsAtUtc: selected.occurrence.shift.endsAtUtc }} /></div>
-      <div hidden={activeView !== "cycle"}>{(activeView === "cycle" || cycleVisited) && <SupervisorIdealCycle key={`cycle:${selectedKey}`} scope={{
-        machineId: selected.machine.machineId,
-        shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
-        shiftId: selected.occurrence.shift.shiftId,
-        startsAtUtc: selected.occurrence.shift.startsAtUtc,
-        endsAtUtc: selected.occurrence.shift.endsAtUtc
-      }} />}</div>
-      {activeView === "diagnostics" && <CncShiftEvidencePreview key={`cnc:${selectedKey}`} scope={{
-        machineId: selected.machine.machineId,
-        shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
-        shiftId: selected.occurrence.shift.shiftId,
-        startsAtUtc: selected.occurrence.shift.startsAtUtc,
-        endsAtUtc: selected.occurrence.shift.endsAtUtc
-      }} />}
-      {activeView === "targets" && <div><SupervisorLocalShiftTargets key={`targets:${selectedKey}`} scope={{
-        machineId: selected.machine.machineId,
-        shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
-        shiftId: selected.occurrence.shift.shiftId,
-        startsAtUtc: selected.occurrence.shift.startsAtUtc,
-        endsAtUtc: selected.occurrence.shift.endsAtUtc
-      }} /></div>}
-      <div hidden={activeView !== "activity"}><ExactActivity key={`activity:${selectedKey}`} machine={selected.machine} occurrence={selected.occurrence} timeoutMilliseconds={runtime.configuration.requestTimeoutMilliseconds} /></div>
-
-      <div hidden={activeView !== "diagnostics"}><section aria-label="Reporting evidence provenance">
+<section aria-label="Reporting evidence provenance">
         <h2>Reporting evidence provenance</h2>
         <p>Site {selected.machine.siteId} · Line {selected.machine.productionLineId}</p>
         <p>Assignment {selected.occurrence.shift.shiftScheduleAssignmentId}</p>
