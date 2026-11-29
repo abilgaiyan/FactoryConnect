@@ -651,3 +651,59 @@ for (const scenario of ['Approved', 'Rejected', 'Retry', 'LostResponse']) {
     assert.match(text(h), /No production quantity or OEE was published/);
   });
 }
+
+
+for (const scenario of ['Save', 'Retry', 'Cancel']) {
+  test('dedicated correction preserves original declaration: ' + scenario, async t => {
+    const { SupervisorLocalRevisionPanel } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalRevisionPanel.tsx');
+    const previous = globalThis.fetch;
+    const writes = [];
+    const entry = {entryId:'correction-entry', productionOrder:'ORDER', partNumber:'PART', operation:'OP', goodQuantity:118, rejectedQuantity:2};
+    let history = [];
+    globalThis.fetch = async (url, options) => {
+      if (String(url).endsWith('/revisions') && options?.method === 'POST') {
+        const body = JSON.parse(options.body);
+        writes.push(body);
+        if (scenario === 'Retry' && writes.length === 1) throw Error('Connection lost');
+        history = [{...body, revisedBy:'supervisor', revisedAtUtc:first.endsAtUtc}];
+        return Response.json(history[0]);
+      }
+      return Response.json(String(url).endsWith('/revisions') ? history : []);
+    };
+    t.after(() => { globalThis.fetch = previous; });
+    const h = await mountInDom(React.createElement(SupervisorLocalRevisionPanel, {
+      machineId:source.machineId, entry, startsAtUtc:first.startsAtUtc, endsAtUtc:first.endsAtUtc
+    }));
+    t.after(() => h.dispose());
+    await h.click(button(h,'Correct declaration'));
+    assert.equal(button(h,'Next corrections'),undefined);
+    assert.equal(control(h,'Good quantity','input').value,'118');
+    assert.equal(button(h,'Save pending correction').disabled,true);
+    await h.changeInput(control(h,'Good quantity','input'),'117');
+    await h.changeInput(control(h,'Correction reason','textarea'),'Verified count');
+    if (scenario === 'Cancel') {
+      await h.click(button(h,'Cancel'));
+      assert.equal(writes.length,0);
+      assert.ok(button(h,'Next corrections'));
+      return;
+    }
+    await h.click(button(h,'Save pending correction'));
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].goodQuantity,117);
+    assert.equal(writes[0].expectedRevisionId,null);
+    assert.equal(writes[0].revisionNumber,1);
+    assert.equal(writes[0].correctionReason,'Verified count');
+    if (scenario === 'Retry') {
+      assert.ok(control(h,'Good quantity','input').closest('fieldset').disabled);
+      assert.equal(button(h,'Cancel').disabled,true);
+      assert.equal(button(h,'Refresh corrections').disabled,true);
+      await h.click(button(h,'Retry same correction'));
+      assert.equal(writes.length,2);
+      assert.deepEqual(writes[1],writes[0]);
+    }
+    assert.equal(entry.goodQuantity,118);
+    assert.ok(button(h,'Next corrections'));
+    assert.match(text(h), /Revision 1 · Pending/);
+    assert.match(text(h), /No OEE evidence published/);
+  });
+}
