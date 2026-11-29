@@ -21,6 +21,7 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
   const [rejected, setRejected] = useState(entry.rejectedQuantity?.toString() ?? "");
   const [reason, setReason] = useState("");
   const [retry, setRetry] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
   const url = `/api/supervisor/v1/machines/${encodeURIComponent(machineId)}/entries/${encodeURIComponent(entry.entryId)}/revisions`;
 
   async function refresh(signal?: AbortSignal) {
@@ -36,6 +37,7 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
     if (!Array.isArray(reviewBody)) throw new Error("Invalid revision review history");
     setReviews(reviewBody as RevisionReview[]);
     setReadState("ready");
+    return value as Revision[];
   }
 
   useEffect(() => {
@@ -46,6 +48,8 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
   }, [url, startsAtUtc, endsAtUtc]);
 
   const head = history.at(-1);
+  const lastPage = Math.max(0, Math.ceil(history.length / 25) - 1);
+  const currentPage = Math.min(page, lastPage);
   const reviewById = new Map(reviews.map(review => [review.revisionId, review]));
   async function decide(revisionId: string, decision: "Approved" | "Rejected") {
     if (busy || readState !== "ready" || !reviewReason.trim()) return;
@@ -65,13 +69,13 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
     setPart(head?.partNumber ?? entry.partNumber);
     setOperation(head?.operation ?? entry.operation);
     setNote(head?.note ?? "");
-    setGood((head?.goodQuantity ?? entry.goodQuantity)?.toString() ?? "");
-    setRejected((head?.rejectedQuantity ?? entry.rejectedQuantity)?.toString() ?? "");
+    setGood((head ? head.goodQuantity : entry.goodQuantity)?.toString() ?? "");
+    setRejected((head ? head.rejectedQuantity : entry.rejectedQuantity)?.toString() ?? "");
     setReason(""); setRetry(null); setEditing(true);
   }
 
   async function submit() {
-    if (busy) return;
+    if (busy || readState !== "ready") return;
     if (!order.trim() || !part.trim() || !operation.trim() || !reason.trim()) {
       setStatus("Production details and correction reason are required."); return;
     }
@@ -89,7 +93,8 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
           correctionReason: reason.trim() }) });
       if (!response.ok) throw new Error(`Correction not confirmed (HTTP ${response.status}). Refresh history before changing values.`);
       setRetry(null); setEditing(false);
-      await refresh(); setStatus("Correction recorded as a new unreviewed revision. No OEE evidence published.");
+      try { await refresh(); setStatus("Correction recorded as a new unreviewed revision. No OEE evidence published."); }
+      catch { setReadState("error"); setStatus("Correction saved, but history refresh failed. Refresh corrections."); }
     } catch (error) { setStatus(String(error)); }
     finally { setBusy(false); }
   }
@@ -97,10 +102,13 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
   return <div aria-label="Declaration correction history">
     {readState !== "ready" && <p role={readState === "error" ? "alert" : "status"}>Correction and review history {readState === "error" ? "unavailable" : "loading"}. No Pending or Approved status is inferred until both reads succeed.</p>}
     {readState === "ready" && <p>Corrections: {history.length}. Original review decisions apply only to the original declaration, never to corrections. Corrections require their own independent review.</p>}
-    <button type="button" disabled={busy} onClick={() => { setReadState("loading"); void refresh().then(() => { setRetry(null); setStatus("Revision history refreshed."); }, error => { setReadState("error"); setStatus(String(error)); }); }}>Refresh corrections</button>
+    <button type="button" disabled={busy || retry !== null} onClick={() => { setReadState("loading"); void refresh().then(() => { setStatus("Revision history refreshed."); }, error => { setReadState("error"); setStatus(String(error)); }); }}>Refresh corrections</button>
     {!editing && <button type="button" disabled={busy || readState !== "ready"} onClick={begin}>Correct declaration</button>}
     {status && <p role="status">{status}</p>}
     {readState === "ready" && editing && <div>
+      <h4>New production correction</h4>
+      {retry && <p role="status">Correction not confirmed. Retry the same correction without changing its values.</p>}
+      <fieldset disabled={busy || retry !== null}>
       <label>Production order<input maxLength={200} value={order} onChange={event => setOrder(event.target.value)} /></label>
       <label>Part number<input maxLength={200} value={part} onChange={event => setPart(event.target.value)} /></label>
       <label>Operation<input maxLength={200} value={operation} onChange={event => setOperation(event.target.value)} /></label>
@@ -108,10 +116,11 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
       <label>Good quantity<input inputMode="numeric" value={good} onChange={event => setGood(event.target.value)} /></label>
       <label>Rejected quantity<input inputMode="numeric" value={rejected} onChange={event => setRejected(event.target.value)} /></label>
       <label>Correction reason<textarea required maxLength={2000} value={reason} onChange={event => setReason(event.target.value)} /></label>
-      <button type="button" disabled={busy || !reason.trim() || retry !== null && busy} onClick={() => { void submit(); }}>Save pending correction</button>
+      </fieldset>
+      <button type="button" disabled={busy || !reason.trim()} onClick={() => { void submit(); }}>{retry ? "Retry same correction" : "Save pending correction"}</button>
       <button type="button" disabled={busy || retry !== null} onClick={() => setEditing(false)}>Cancel</button>
     </div>}
-    {readState === "ready" && <ol>{history.map(item => <li key={item.revisionId}>
+    {readState === "ready" && !editing && <><ol>{history.slice(currentPage * 25, (currentPage + 1) * 25).map(item => <li key={item.revisionId}>
       Revision {item.revisionNumber} · {reviewById.get(item.revisionId)?.decision ?? "Pending"} · {item.productionOrder} · {item.partNumber} · {item.operation}
       · Good {item.goodQuantity ?? "Missing"} · Rejected {item.rejectedQuantity ?? "Missing"}
       · {item.revisedBy} · {item.revisedAtUtc} · Reason: {item.correctionReason}
@@ -122,6 +131,7 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
               <button type="button" disabled={busy || !reviewReason.trim()} onClick={() => { void decide(item.revisionId, "Approved"); }}>Approve correction</button>
               <button type="button" disabled={busy || !reviewReason.trim()} onClick={() => { void decide(item.revisionId, "Rejected"); }}>Reject correction</button></div>
           : <button type="button" disabled={busy} onClick={() => { setReviewTarget(item.revisionId); setReviewReason(""); }}>Review correction</button>}
-    </li>)}</ol>}
+    </li>)}</ol>
+    <nav aria-label="Correction pagination"><button type="button" disabled={busy || currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous corrections</button><span>Page {currentPage + 1} of {lastPage + 1}</span><button type="button" disabled={busy || currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}>Next corrections</button></nav></>}
   </div>;
 }
