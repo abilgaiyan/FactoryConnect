@@ -283,9 +283,9 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     {entriesReadState === "error" && <p role="alert">Saved-entry history is unavailable. An empty list cannot be interpreted as no production. Refresh entries to retry.</p>}
     {entriesReadState === "ready" && <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:"12px",margin:"12px 0"}}>{[["Declared total",declaredGood+declaredRejected],["Declared good",declaredGood],["Declared rejected",declaredRejected]].map(([label,value]) => <section key={String(label)} className="supervisor-detail"><h3>{String(label)}</h3><strong style={{fontSize:"1.6rem"}}>{quantifiedEntries.length ? String(value) : "—"}</strong></section>)}</div>}
     {entriesReadState === "ready" && <p>Filtered declaration totals · {quantifiedEntries.length} of {filteredEntries.length} entries quantified. Not reconciled production or OEE.</p>}
-    <details><summary>Search, filters and production breakdown</summary>
+    <section aria-label="Production entry filters" style={{margin:"12px 0"}}>
     <p>Review entries for this exact machine and shift. Filters affect only the display, not saved records or OEE.</p>
-    <label>Filter production order<select value={reviewOrder} onChange={event => { setReviewOrder(event.target.value); setReviewOperation(""); }}>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:"12px",alignItems:"end"}}><label>Filter production order<select value={reviewOrder} onChange={event => { setReviewOrder(event.target.value); setReviewOperation(""); }}>
       <option value="">All production orders</option>
       {orders.map(value => <option key={value} value={value}>{value}</option>)}
     </select></label>
@@ -298,9 +298,10 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
       <option value="complete">Entries with valid quantities</option>
       <option value="missing">Entries missing or with invalid quantities</option>
     </select></label>
-    <button type="button" disabled={!reviewOrder && !reviewOperation && !reviewFilter && reviewQuantityStatus === "all"} onClick={() => { setReviewOrder(""); setReviewOperation(""); setReviewFilter(""); setReviewQuantityStatus("all"); }}>Clear review filters</button>
-    <label>Search part, operation, order or supervisor<input type="search" value={reviewFilter} onChange={event => setReviewFilter(event.target.value)} /></label>
-    <button type="button" disabled={entriesReadState !== "ready" || filteredEntries.length === 0} onClick={exportFilteredEntries}>Export filtered entries (CSV)</button>
+    <label>Search part, operation, order or supervisor<input type="search" value={reviewFilter} onChange={event => setReviewFilter(event.target.value)} /></label></div>
+    <div style={{display:"flex",flexWrap:"wrap",gap:"8px",margin:"8px 0"}}><button type="button" disabled={!reviewOrder && !reviewOperation && !reviewFilter && reviewQuantityStatus === "all"} onClick={() => { setReviewOrder(""); setReviewOperation(""); setReviewFilter(""); setReviewQuantityStatus("all"); }}>Clear review filters</button>
+    <button type="button" disabled={entriesReadState !== "ready" || filteredEntries.length === 0} onClick={exportFilteredEntries}>Export filtered entries (CSV)</button></div></section>
+    <details><summary>Production breakdown</summary>
     {entriesReadState === "ready" && <p aria-label="Filtered supervisor declaration totals">Declared good: {declaredGood.toString()} · Declared rejected: {declaredRejected.toString()} · Quantified entries: {quantifiedEntries.length} of {filteredEntries.length}. These are sums of declarations, not reconciled unique production or OEE.</p>}
     {entriesReadState === "ready" && orderBreakdown.length > 0 && <section aria-label="Declared quantities by production order">
       <h4>Production order breakdown</h4>
@@ -332,9 +333,9 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     </details>
     {entriesReadState !== "ready" ? null : entries.length === 0 ? <p>No saved entries returned for this exact shift. This does not prove zero production.</p> :
       filteredEntries.length === 0 ? <p>No saved entries match the review filters. Clear the filters to see all entries for this shift.</p> :
-      <div style={{overflowX:"auto"}}><table><thead><tr><th scope="col">Production order</th><th scope="col">Part</th><th scope="col">Operation</th><th scope="col">Good</th><th scope="col">Rejected</th><th scope="col">Details</th></tr></thead><tbody>{visibleEntries.map(entry => <tr key={entry.entryId}><td>{entry.productionOrder}</td><td>{entry.partNumber}</td><td>{entry.operation}</td><td>{entry.goodQuantity ?? "Not declared"}</td><td>{entry.rejectedQuantity ?? "Not declared"}</td><td>
+      <div style={{overflowX:"auto"}}><table style={{minWidth:"720px",tableLayout:"fixed"}}><colgroup><col style={{width:"24%"}}/><col style={{width:"18%"}}/><col style={{width:"15%"}}/><col style={{width:"12%"}}/><col style={{width:"13%"}}/><col style={{width:"18%"}}/></colgroup><thead><tr><th scope="col">Production order</th><th scope="col">Part</th><th scope="col">Operation</th><th scope="col">Good</th><th scope="col">Rejected</th><th scope="col">Details</th></tr></thead><tbody>{visibleEntries.map(entry => <tr key={entry.entryId}><td>{entry.productionOrder}</td><td>{entry.partNumber}</td><td>{entry.operation}</td><td>{entry.goodQuantity ?? "Not declared"}</td><td>{entry.rejectedQuantity ?? "Not declared"}</td><td>
         <details>
-          <summary>{entry.productionOrder} · {entry.partNumber} · {entry.operation} · Good {entry.goodQuantity ?? "Not declared"} · Rejected {entry.rejectedQuantity ?? "Not declared"} · {entry.enteredBy} · {entry.recordedAtUtc}</summary>
+          <summary>View details</summary>
           <dl>
             <dt>Entry ID</dt><dd>{entry.entryId}</dd>
             <dt>Machine ID</dt><dd>{entry.machineId}</dd>
