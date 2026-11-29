@@ -11,8 +11,11 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
     setResult(null);
     setMessage("Loading demonstration evidence…");
     const shift = occurrence.shift;
+    const revision = occurrence.sourceRevision;
+    if (!revision) { setMessage("No reporting revision for this shift."); return; }
     const params = new URLSearchParams({ assignmentId: shift.shiftScheduleAssignmentId, shiftId: shift.shiftId,
-      shiftStartsAtUtc: shift.startsAtUtc, shiftEndsAtUtc: shift.endsAtUtc });
+      shiftStartsAtUtc: shift.startsAtUtc, shiftEndsAtUtc: shift.endsAtUtc,
+      siteId: machine.siteId, processorId: machine.processorId, position: String(revision.position) });
     async function load() {
       const response = await fetch(`/api/supervisor/v1/machines/${encodeURIComponent(machine.machineId)}/approved-demo-evidence?${params}`, { signal: controller.signal, cache: "no-store" });
       if (!response.ok) throw new Error("Demo evidence unavailable or disabled.");
@@ -27,18 +30,25 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
       const a = occurrence.availability;
       const av = a.state === "calculated" && a.unit.toLowerCase() === "ratio" ? Number(a.value) : NaN;
       const availability = Number.isFinite(av) && av >= 0 && av <= 1 ? av : null;
-      // Until exact reporting operands are exposed, do not substitute raw activity
-      // duration for planned-production-scoped APT.
-      const performance = null;
-      const oee = null;
+      const apt = body.actualProductionSeconds;
+      const pot = body.plannedOperatingSeconds;
+      const ideal = e.idealProductionSeconds;
+      const validTime = typeof apt === "number" && typeof pot === "number" &&
+        Number.isFinite(apt) && Number.isFinite(pot) && apt >= 0 && pot > 0 && apt <= pot &&
+        availability !== null && Math.abs(apt / pot - availability) <= 0.00000001;
+      const performance = validTime && apt > 0 && typeof ideal === "number" &&
+        Number.isFinite(ideal) && ideal >= 0 ? ideal / apt : null;
+      const product = availability !== null && performance !== null && quality !== null
+        ? availability * performance * quality : null;
+      const oee = product !== null && Number.isFinite(product) && product <= 1 ? product : null;
       if (!controller.signal.aborted) { setResult({ availability, performance, quality, oee }); setMessage(""); }
     }
     void load().catch((error: unknown) => { if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "Demo evidence unavailable."); });
     return () => controller.abort();
-  }, [machine.machineId, occurrence, refresh]);
+  }, [machine.machineId, machine.siteId, machine.processorId, occurrence, refresh]);
   return <section className="supervisor-detail" aria-label="Supervisor approved demo OEE">
     <h2>Supervisor-approved OEE demonstration</h2>
-    <p>Preview only: reported Availability and supervisor-approved Quality. Performance and OEE remain unavailable until authoritative production-time operands are connected. Independent reads are not a canonical OEE publication.</p>
+    <p>Preview only: reported Availability, revision-pinned production time and supervisor-approved quantities. Missing or conflicting evidence remains unavailable. Independent reads are not a canonical OEE publication.</p>
     <button type="button" onClick={() => setRefresh(n => n + 1)}>Calculate demo OEE</button>
     {message && <p role="status">{message}</p>}
     {result && <dl>{(["availability", "performance", "quality", "oee"] as const).map(key =>
