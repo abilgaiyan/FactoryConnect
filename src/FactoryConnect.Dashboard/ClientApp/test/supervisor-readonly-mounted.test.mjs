@@ -384,3 +384,31 @@ test('production authority restores persisted receipt across sessions and hides 
   } finally { await publisher.dispose(); }
   assert.ok(requests.every(request => !request.options?.method || request.options.method === 'GET'));
 });
+
+
+test('production list opens a dedicated new entry and cancel returns without writing', async t => {
+  const { SupervisorLocalEntryForm } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalEntryForm.tsx');
+  const previous = globalThis.fetch;
+  let writes = 0;
+  globalThis.fetch = async (url, options) => {
+    if (options?.method === 'POST') writes++;
+    return Response.json([]);
+  };
+  t.after(() => { globalThis.fetch = previous; });
+  const h = await mountInDom(React.createElement(SupervisorLocalEntryForm, {
+    scope: { machineId: source.machineId, shiftScheduleAssignmentId: first.shiftScheduleAssignmentId,
+      shiftId: first.shiftId, startsAtUtc: first.startsAtUtc, endsAtUtc: first.endsAtUtc }
+  }));
+  t.after(() => h.dispose());
+  await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+  assert.ok(button(h, 'New entry'));
+  assert.equal(button(h, 'Save production entry'), undefined);
+  await h.click(button(h, 'New entry'));
+  assert.ok(button(h, 'Save production entry'));
+  assert.equal(button(h, 'New entry'), undefined);
+  assert.doesNotMatch(text(h), /Saved entries/);
+  await h.click(button(h, 'Cancel'));
+  assert.ok(button(h, 'New entry'));
+  assert.equal(button(h, 'Save production entry'), undefined);
+  assert.equal(writes, 0);
+});
