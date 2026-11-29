@@ -281,6 +281,8 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     <h3>Saved entries {entriesReadState === "ready" ? `(${filteredEntries.length} of ${entries.length})` : "(unverified)"}</h3>
     {entriesReadState === "loading" && <p role="status">Loading saved entries for this shift…</p>}
     {entriesReadState === "error" && <p role="alert">Saved-entry history is unavailable. An empty list cannot be interpreted as no production. Refresh entries to retry.</p>}
+    {entriesReadState === "ready" && <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:"12px",margin:"12px 0"}}>{[["Declared total",declaredGood+declaredRejected],["Declared good",declaredGood],["Declared rejected",declaredRejected]].map(([label,value]) => <section key={String(label)} className="supervisor-detail"><h3>{String(label)}</h3><strong style={{fontSize:"1.6rem"}}>{quantifiedEntries.length ? String(value) : "—"}</strong></section>)}</div>}
+    {entriesReadState === "ready" && <p>Filtered declaration totals · {quantifiedEntries.length} of {filteredEntries.length} entries quantified. Not reconciled production or OEE.</p>}
     <details><summary>Search, filters and production breakdown</summary>
     <p>Review entries for this exact machine and shift. Filters affect only the display, not saved records or OEE.</p>
     <label>Filter production order<select value={reviewOrder} onChange={event => { setReviewOrder(event.target.value); setReviewOperation(""); }}>
@@ -330,7 +332,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     </details>
     {entriesReadState !== "ready" ? null : entries.length === 0 ? <p>No saved entries returned for this exact shift. This does not prove zero production.</p> :
       filteredEntries.length === 0 ? <p>No saved entries match the review filters. Clear the filters to see all entries for this shift.</p> :
-      <ul>{visibleEntries.map(entry => <li key={entry.entryId}>
+      <div style={{overflowX:"auto"}}><table><thead><tr><th scope="col">Production order</th><th scope="col">Part</th><th scope="col">Operation</th><th scope="col">Good</th><th scope="col">Rejected</th><th scope="col">Details</th></tr></thead><tbody>{visibleEntries.map(entry => <tr key={entry.entryId}><td>{entry.productionOrder}</td><td>{entry.partNumber}</td><td>{entry.operation}</td><td>{entry.goodQuantity ?? "Not declared"}</td><td>{entry.rejectedQuantity ?? "Not declared"}</td><td>
         <details>
           <summary>{entry.productionOrder} · {entry.partNumber} · {entry.operation} · Good {entry.goodQuantity ?? "Not declared"} · Rejected {entry.rejectedQuantity ?? "Not declared"} · {entry.enteredBy} · {entry.recordedAtUtc}</summary>
           <dl>
@@ -348,7 +350,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
           <SupervisorEntryReadiness machineId={scope.machineId} entryId={entry.entryId} />
           <SupervisorProductionAuthority machineId={scope.machineId} entryId={entry.entryId} />
         </details>
-      </li>)}</ul>}
+      </td></tr>)}</tbody></table></div>}
     {entriesReadState === "ready" && filteredEntries.length > 0 && <nav aria-label="Production entry pages">
       <button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous entries</button>
       <span>Page {currentPage + 1} of {lastPage + 1}</span>
