@@ -12,6 +12,7 @@ export function SupervisorLocalReviewPanel({ scope, entries }: { readonly scope:
   const [status, setStatus] = useState("");
   const [reason, setReason] = useState("");
   const [selected, setSelected] = useState("");
+  const [page, setPage] = useState(0);
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
   const [decisionFilter, setDecisionFilter] = useState<"All" | "Pending" | "Approved" | "Rejected">("All");
@@ -42,6 +43,10 @@ export function SupervisorLocalReviewPanel({ scope, entries }: { readonly scope:
   const rejectedCount = entries.filter(entry => byEntry.get(entry.entryId)?.decision === "Rejected").length;
   const visibleEntries = entries.filter(entry => decisionFilter === "All" || (byEntry.get(entry.entryId)?.decision ?? "Pending") === decisionFilter);
 
+  const lastPage = Math.max(0, Math.ceil(visibleEntries.length / 25) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const displayedEntries = selected ? entries.filter(entry => entry.entryId === selected) : visibleEntries.slice(currentPage * 25, (currentPage + 1) * 25);
+
   async function decide(entryId: string, decision: "Approved" | "Rejected") {
     if (busy || reviewReadState !== "ready") return;
     const trimmed = reason.trim();
@@ -66,32 +71,36 @@ export function SupervisorLocalReviewPanel({ scope, entries }: { readonly scope:
   }
 
   return <section aria-label="Local declaration review">
-    <h3>Declaration review · local commissioning only</h3>
+    <h3>{selected ? "Review production entry" : "Declaration review"} · local commissioning only</h3>
     {reviewReadState === "ready" ? <p>Pending: {pendingCount} · Approved: {approvedCount} · Rejected: {rejectedCount}. Decisions are immutable local review records, not authenticated factory approvals or qualified OEE evidence.</p> : <p role={reviewReadState === "error" ? "alert" : "status"}>Review decisions {reviewReadState === "error" ? "unavailable" : "loading"}; approval status cannot be inferred as Pending. Refresh reviews to retry.</p>}
     <button type="button" disabled={busy} onClick={() => {
       setReviewReadState("loading");
-      void refresh().then(() => { setPending(null); setStatus("Review decisions refreshed."); }, error => { setReviewReadState("error"); setStatus(String(error)); });
+      void refresh().then(() => { setStatus("Review decisions refreshed."); }, error => { setReviewReadState("error"); setStatus(String(error)); });
     }}>Refresh reviews</button>
     {status && <p role="status">{status}</p>}
-    {reviewReadState === "ready" && <><label>Filter review decisions<select aria-label="Filter review decisions" value={decisionFilter} onChange={event => setDecisionFilter(event.target.value as typeof decisionFilter)}>
+    {reviewReadState === "ready" && <>{!selected && <><label>Filter review decisions<select aria-label="Filter review decisions" value={decisionFilter} onChange={event => { setDecisionFilter(event.target.value as typeof decisionFilter); setPage(0); }}>
       <option value="All">All decisions</option><option value="Pending">Pending</option><option value="Approved">Approved locally</option><option value="Rejected">Rejected locally</option>
     </select></label>
     <p role="status">Showing {visibleEntries.length} of {entries.length} declarations. Review status is local commissioning evidence only, not qualified OEE.</p>
     {visibleEntries.length === 0 && <p>No declarations match the selected review decision.</p>}
-    <ul>{visibleEntries.map(entry => {
+    </>}
+    <ul>{displayedEntries.map(entry => {
       const review = byEntry.get(entry.entryId);
       const decision = review?.decision ?? "Pending";
       return <li key={entry.entryId}>
         <p>{entry.productionOrder} · {entry.partNumber} · {entry.operation} · {entry.enteredBy} · Good {entry.goodQuantity ?? "Missing"} · Rejected {entry.rejectedQuantity ?? "Missing"} · <strong>{decision}</strong></p>
         {review?.decisionId ? <p>Reviewer: {review.reviewedBy} · UTC: {review.reviewedAtUtc} · Reason: {review.reason} · Decision ID: {review.decisionId}</p> :
           selected === entry.entryId ? <div>
-            <label>Review reason<textarea required maxLength={2000} value={reason} onChange={event => setReason(event.target.value)} /></label>
+            <label>Review reason<textarea required maxLength={2000} value={reason} disabled={busy || pending !== null} onChange={event => setReason(event.target.value)} /></label>
             <button type="button" disabled={busy || !reason.trim() || (pending !== null && (pending.entryId !== entry.entryId || pending.decision !== "Approved"))} onClick={() => { void decide(entry.entryId, "Approved"); }}>Approve locally</button>
             <button type="button" disabled={busy || !reason.trim() || (pending !== null && (pending.entryId !== entry.entryId || pending.decision !== "Rejected"))} onClick={() => { void decide(entry.entryId, "Rejected"); }}>Reject locally</button>
             <button type="button" disabled={busy || pending !== null} onClick={() => { setSelected(""); setReason(""); }}>Cancel</button>
           </div> : <button type="button" disabled={busy || pending !== null} onClick={() => { setSelected(entry.entryId); setReason(""); }}>Review entry</button>}
         <SupervisorLocalRevisionPanel machineId={scope.machineId} entry={entry} startsAtUtc={scope.startsAtUtc} endsAtUtc={scope.endsAtUtc} />
       </li>;
-    })}</ul></>}
+    })}</ul>
+    {!selected && <nav aria-label="Review pagination"><button type="button" disabled={currentPage === 0 || busy} onClick={() => setPage(currentPage - 1)}>Previous reviews</button><span>Page {currentPage + 1} of {lastPage + 1}</span><button type="button" disabled={currentPage >= lastPage || busy} onClick={() => setPage(currentPage + 1)}>Next reviews</button></nav>}
+    {selected && byEntry.get(selected)?.decisionId && <button type="button" disabled={busy || pending !== null} onClick={() => { setSelected(""); setReason(""); }}>Return to reviews</button>}
+    </>}
   </section>;
 }
