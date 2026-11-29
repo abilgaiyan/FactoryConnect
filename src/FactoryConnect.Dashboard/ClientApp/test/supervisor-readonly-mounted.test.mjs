@@ -561,3 +561,93 @@ test('returning during an active production save cannot send a concurrent POST',
     assert.match(text(restored), /original save was confirmed/);
   } finally { await restored.dispose(); }
 });
+
+
+test('production review paginates, isolates selected detail and cancels without writing', async t => {
+  const { SupervisorLocalReviewPanel } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalReviewPanel.tsx');
+  const previous = globalThis.fetch;
+  let writes = 0;
+  globalThis.fetch = async (url, options) => {
+    if (options?.method === 'POST') writes++;
+    return Response.json([]);
+  };
+  t.after(() => { globalThis.fetch = previous; });
+  const entries = Array.from({length: 26}, (_, i) => ({
+    entryId: 'review-entry-' + i, productionOrder: 'REVIEW-ORDER-' + String(i).padStart(2,'0'),
+    partNumber: 'PART', operation: 'OP', enteredBy: 'supervisor', goodQuantity: 10, rejectedQuantity: 1
+  }));
+  const h = await mountInDom(React.createElement(SupervisorLocalReviewPanel, {
+    scope: {machineId: source.machineId, startsAtUtc: first.startsAtUtc, endsAtUtc: first.endsAtUtc}, entries
+  }));
+  t.after(() => h.dispose());
+  await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+  assert.match(text(h), /Page 1 of 2/);
+  assert.match(text(h), /REVIEW-ORDER-00/);
+  assert.doesNotMatch(text(h), /REVIEW-ORDER-25/);
+  await h.click(button(h, 'Next reviews'));
+  assert.match(text(h), /Page 2 of 2/);
+  assert.doesNotMatch(text(h), /REVIEW-ORDER-00/);
+  await h.click(button(h, 'Review entry'));
+  assert.match(text(h), /Review production entry/);
+  assert.match(text(h), /REVIEW-ORDER-25/);
+  assert.equal(button(h, 'Next reviews'), undefined);
+  assert.equal(button(h, 'Approve locally').disabled, true);
+  await h.click(button(h, 'Cancel'));
+  assert.match(text(h), /Page 2 of 2/);
+  assert.equal(writes, 0);
+});
+
+
+for (const scenario of ['Approved', 'Rejected', 'Retry', 'LostResponse']) {
+  test('production review submits a reason and returns to list: ' + scenario, async t => {
+    const { SupervisorLocalReviewPanel } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalReviewPanel.tsx');
+    const previous = globalThis.fetch;
+    const writes = [];
+    let saved = null;
+    const entry = {entryId:'review-decision-entry', productionOrder:'REVIEW-ORDER', partNumber:'PART',
+      operation:'OP', enteredBy:'supervisor', goodQuantity:118, rejectedQuantity:2};
+    globalThis.fetch = async (url, options) => {
+      if (String(url).endsWith('/review') && options?.method === 'POST') {
+        const body = JSON.parse(options.body);
+        writes.push(body);
+        if (scenario === 'Retry' && writes.length === 1) throw Error('Connection lost');
+        saved = {...body, entryId:entry.entryId, reviewedBy:'reviewer', reviewedAtUtc:first.endsAtUtc};
+        if (scenario === 'LostResponse') throw Error('Response lost after commit');
+        return Response.json(saved);
+      }
+      if (String(url).includes('/reviews?')) return Response.json(saved ? [saved] : []);
+      return Response.json([]);
+    };
+    t.after(() => { globalThis.fetch = previous; });
+    const h = await mountInDom(React.createElement(SupervisorLocalReviewPanel, {
+      scope:{machineId:source.machineId, startsAtUtc:first.startsAtUtc, endsAtUtc:first.endsAtUtc}, entries:[entry]
+    }));
+    t.after(() => h.dispose());
+    await h.click(button(h,'Review entry'));
+    await h.changeInput(control(h,'Review reason','textarea'),'Checked shift declaration');
+    const decision = scenario === 'Rejected' ? 'Rejected' : 'Approved';
+    const action = decision === 'Approved' ? 'Approve locally' : 'Reject locally';
+    await h.click(button(h,action));
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].decision,decision);
+    assert.equal(writes[0].reason,'Checked shift declaration');
+    if (scenario === 'Retry') {
+      assert.equal(control(h,'Review reason','textarea').disabled,true);
+      assert.equal(button(h,'Cancel').disabled,true);
+      await h.click(button(h,'Refresh reviews'));
+      await h.click(button(h,action));
+      assert.equal(writes.length,2);
+      assert.deepEqual(writes[1],writes[0]);
+    }
+    if (scenario === 'LostResponse') {
+      assert.equal(button(h,'Cancel').disabled,true);
+      await h.click(button(h,'Refresh reviews'));
+      assert.equal(writes.length,1);
+    }
+    assert.ok(button(h,'Next reviews'));
+    assert.equal(button(h,action),undefined);
+    assert.match(text(h), scenario === 'LostResponse' ? /Original review decision confirmed/ : /Local review decision saved/);
+    assert.match(text(h),new RegExp('Reviewer: reviewer'));
+    assert.match(text(h), /No production quantity or OEE was published/);
+  });
+}
