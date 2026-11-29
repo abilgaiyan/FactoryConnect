@@ -217,25 +217,25 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
           <p>Production entry is a local commissioning workflow. Saved or locally approved declarations do not automatically become accepted CNC quantities or qualify OEE. Resolve missing reference-time, production quantity and quality evidence through the separate qualification process.</p>
         </section>
       </div>
-      {activeView === "production" && <CncShiftEvidencePreview key={`cnc:${selectedKey}`} scope={{
-        machineId: selected.machine.machineId,
-        shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
-        shiftId: selected.occurrence.shift.shiftId,
-        startsAtUtc: selected.occurrence.shift.startsAtUtc,
-        endsAtUtc: selected.occurrence.shift.endsAtUtc
-      }} />}
-      {activeView === "production" && <SupervisorIdealCycle key={`cycle:${selectedKey}`} scope={{
-        machineId: selected.machine.machineId,
-        shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
-        shiftId: selected.occurrence.shift.shiftId,
-        startsAtUtc: selected.occurrence.shift.startsAtUtc,
-        endsAtUtc: selected.occurrence.shift.endsAtUtc
-      }} />}
       <div hidden={activeView !== "production"}><SupervisorLocalEntryForm key={`entries:${selectedKey}`} scope={{ machineId: selected.machine.machineId,
         shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
         shiftId: selected.occurrence.shift.shiftId,
         startsAtUtc: selected.occurrence.shift.startsAtUtc,
         endsAtUtc: selected.occurrence.shift.endsAtUtc }} /></div>
+      {activeView === "production" && <details><summary>Ideal cycle time and review</summary><SupervisorIdealCycle key={`cycle:${selectedKey}`} scope={{
+        machineId: selected.machine.machineId,
+        shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
+        shiftId: selected.occurrence.shift.shiftId,
+        startsAtUtc: selected.occurrence.shift.startsAtUtc,
+        endsAtUtc: selected.occurrence.shift.endsAtUtc
+      }} /></details>}
+      {activeView === "diagnostics" && <CncShiftEvidencePreview key={`cnc:${selectedKey}`} scope={{
+        machineId: selected.machine.machineId,
+        shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
+        shiftId: selected.occurrence.shift.shiftId,
+        startsAtUtc: selected.occurrence.shift.startsAtUtc,
+        endsAtUtc: selected.occurrence.shift.endsAtUtc
+      }} />}
       {activeView === "targets" && <div><SupervisorLocalShiftTargets key={`targets:${selectedKey}`} scope={{
         machineId: selected.machine.machineId,
         shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
