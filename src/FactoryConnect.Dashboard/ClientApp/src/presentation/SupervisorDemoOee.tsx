@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { calculateDemoPerformance } from "./supervisor-demo-calculation.ts";
 import type { ShiftPerformanceMachine, ShiftPerformanceShift } from "./shift-performance-model.ts";
 
 export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: ShiftPerformanceMachine; readonly occurrence: ShiftPerformanceShift }) {
@@ -30,17 +31,8 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
       const a = occurrence.availability;
       const av = a.state === "calculated" && a.unit.toLowerCase() === "ratio" ? Number(a.value) : NaN;
       const availability = Number.isFinite(av) && av >= 0 && av <= 1 ? av : null;
-      const apt = body.actualProductionSeconds;
-      const pot = body.plannedOperatingSeconds;
-      const ideal = e.idealProductionSeconds;
-      const validTime = typeof apt === "number" && typeof pot === "number" &&
-        Number.isFinite(apt) && Number.isFinite(pot) && apt >= 0 && pot > 0 && apt <= pot &&
-        availability !== null && Math.abs(apt / pot - availability) <= 0.00000001;
-      const performance = validTime && apt > 0 && typeof ideal === "number" &&
-        Number.isFinite(ideal) && ideal >= 0 ? ideal / apt : null;
-      const product = availability !== null && performance !== null && quality !== null
-        ? availability * performance * quality : null;
-      const oee = product !== null && Number.isFinite(product) && product <= 1 ? product : null;
+      const { performance, oee } = calculateDemoPerformance(availability, quality,
+        body.actualProductionSeconds, body.plannedOperatingSeconds, e.idealProductionSeconds);
       if (!controller.signal.aborted) { setResult({ availability, performance, quality, oee }); setMessage(""); }
     }
     void load().catch((error: unknown) => { if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "Demo evidence unavailable."); });
