@@ -417,7 +417,7 @@ test('production list opens a dedicated new entry and cancel returns without wri
 });
 
 
-for (const failure of ['none', 'network', 'refresh']) {
+for (const failure of ['none', 'network', 'refresh', 'rejection']) {
   test('production save returns to list safely: ' + failure, async t => {
     const { SupervisorLocalEntryForm } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalEntryForm.tsx');
     const previous = globalThis.fetch;
@@ -427,6 +427,7 @@ for (const failure of ['none', 'network', 'refresh']) {
       if (String(url).endsWith('/entries') && options?.method === 'POST') {
         writes.push(JSON.parse(options.body));
         if (failure === 'network' && writes.length === 1) throw Error('Connection lost');
+        if (failure === 'rejection' && writes.length === 1) return new Response('', {status:409});
         saved = true;
         return Response.json({});
       }
@@ -450,7 +451,8 @@ for (const failure of ['none', 'network', 'refresh']) {
     assert.equal(writes[0].goodQuantity, 118);
     assert.equal(writes[0].rejectedQuantity, 2);
     assert.equal(writes[0].shiftScheduleAssignmentId, first.shiftScheduleAssignmentId);
-    if (failure === 'network') {
+    if (failure === 'network' || failure === 'rejection') {
+      if (failure === 'rejection') assert.match(text(h), /Save not confirmed \(HTTP 409\)/);
       assert.equal(button(h, 'Cancel').disabled, true);
       assert.equal(h.document.querySelector('form fieldset').disabled, true);
       assert.equal(button(h, 'New entry'), undefined);
