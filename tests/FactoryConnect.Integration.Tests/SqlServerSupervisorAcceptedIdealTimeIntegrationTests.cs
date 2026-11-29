@@ -38,7 +38,7 @@ public sealed class SqlServerSupervisorAcceptedIdealTimeIntegrationTests
                     N'pieces', 120, 114, 6, N'Qualified', N'test-only', @end);
             INSERT dbo.SupervisorAcceptedProductionVerification
                 (VerificationId, ReceiptId, VerifiedProducedQuantity, Coverage, AuthorityReference, VerifiedAtUtc)
-            VALUES (@verification, @receipt, 120, N'Complete', N'test-only', @end);
+            VALUES (@verification, @receipt, 120, N'Complete', N'independent-test-verifier', @end);
             EXEC dbo.PublishSupervisorAcceptedProduction @publication, @receipt, @verification;
             INSERT dbo.SupervisorCycleDefaultSnapshot
                 (SnapshotId, MachineId, ShiftScheduleAssignmentId, ShiftId,
