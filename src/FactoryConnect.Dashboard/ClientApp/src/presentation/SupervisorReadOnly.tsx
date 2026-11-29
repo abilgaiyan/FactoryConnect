@@ -95,7 +95,9 @@ function ShiftRead({ runtime, sourceIndex, day }: { readonly runtime: DashboardA
 
 function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerformanceOverview; readonly runtime: DashboardApplicationRuntime }) {
   const [selectedKey, setSelectedKey] = useState("");
-  const [activeView, setActiveView] = useState<"overview" | "production" | "targets" | "activity" | "diagnostics">("overview");
+  const [activeView, setActiveView] = useState<"overview" | "production" | "cycle" | "targets" | "activity" | "diagnostics">("overview");
+  const [cycleVisited, setCycleVisited] = useState(false);
+  useEffect(() => { if (activeView === "cycle") setCycleVisited(true); }, [activeView]);
   const occurrences = overview.groups.flatMap(group => group.machines.flatMap(machine => machine.shifts.map(occurrence => ({ machine, occurrence }))));
   const selected = occurrences.find(({ machine, occurrence }) => occurrenceKey(machine, occurrence) === selectedKey);
   const oeeBlockers = new Map<string, { count: number; firstOccurrenceKey: string }>();
@@ -149,6 +151,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
       <nav className="supervisor-workspace-tabs" aria-label="Selected shift sections">
         <button type="button" aria-pressed={activeView === "overview"} onClick={() => setActiveView("overview")}>OEE overview</button>
         <button type="button" aria-pressed={activeView === "production"} onClick={() => setActiveView("production")}>Production entry</button>
+        <button type="button" aria-pressed={activeView === "cycle"} onClick={() => setActiveView("cycle")}>Ideal cycle time</button>
         <button type="button" aria-pressed={activeView === "targets"} onClick={() => setActiveView("targets")}>Shift targets</button>
         <button type="button" aria-pressed={activeView === "activity"} onClick={() => setActiveView("activity")}>Machine activity</button>
         <button type="button" aria-pressed={activeView === "diagnostics"} onClick={() => setActiveView("diagnostics")}>Technical details</button>
@@ -222,13 +225,13 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
         shiftId: selected.occurrence.shift.shiftId,
         startsAtUtc: selected.occurrence.shift.startsAtUtc,
         endsAtUtc: selected.occurrence.shift.endsAtUtc }} /></div>
-      {activeView === "production" && <details><summary>Ideal cycle time and review</summary><SupervisorIdealCycle key={`cycle:${selectedKey}`} scope={{
+      <div hidden={activeView !== "cycle"}>{(activeView === "cycle" || cycleVisited) && <SupervisorIdealCycle key={`cycle:${selectedKey}`} scope={{
         machineId: selected.machine.machineId,
         shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
         shiftId: selected.occurrence.shift.shiftId,
         startsAtUtc: selected.occurrence.shift.startsAtUtc,
         endsAtUtc: selected.occurrence.shift.endsAtUtc
-      }} /></details>}
+      }} />}</div>
       {activeView === "diagnostics" && <CncShiftEvidencePreview key={`cnc:${selectedKey}`} scope={{
         machineId: selected.machine.machineId,
         shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
