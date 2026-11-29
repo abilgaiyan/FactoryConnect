@@ -598,7 +598,7 @@ test('production review paginates, isolates selected detail and cancels without 
 });
 
 
-for (const scenario of ['Approved', 'Rejected', 'Retry']) {
+for (const scenario of ['Approved', 'Rejected', 'Retry', 'LostResponse']) {
   test('production review submits a reason and returns to list: ' + scenario, async t => {
     const { SupervisorLocalReviewPanel } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalReviewPanel.tsx');
     const previous = globalThis.fetch;
@@ -612,6 +612,7 @@ for (const scenario of ['Approved', 'Rejected', 'Retry']) {
         writes.push(body);
         if (scenario === 'Retry' && writes.length === 1) throw Error('Connection lost');
         saved = {...body, entryId:entry.entryId, reviewedBy:'reviewer', reviewedAtUtc:first.endsAtUtc};
+        if (scenario === 'LostResponse') throw Error('Response lost after commit');
         return Response.json(saved);
       }
       if (String(url).includes('/reviews?')) return Response.json(saved ? [saved] : []);
@@ -638,9 +639,14 @@ for (const scenario of ['Approved', 'Rejected', 'Retry']) {
       assert.equal(writes.length,2);
       assert.deepEqual(writes[1],writes[0]);
     }
+    if (scenario === 'LostResponse') {
+      assert.equal(button(h,'Cancel').disabled,true);
+      await h.click(button(h,'Refresh reviews'));
+      assert.equal(writes.length,1);
+    }
     assert.ok(button(h,'Next reviews'));
     assert.equal(button(h,action),undefined);
-    assert.match(text(h), /Local review decision saved/);
+    assert.match(text(h), scenario === 'LostResponse' ? /Original review decision confirmed/ : /Local review decision saved/);
     assert.match(text(h),new RegExp('Reviewer: reviewer'));
     assert.match(text(h), /No production quantity or OEE was published/);
   });
