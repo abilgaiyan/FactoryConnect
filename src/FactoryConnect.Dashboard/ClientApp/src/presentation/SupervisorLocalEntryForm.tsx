@@ -14,6 +14,7 @@ type Entry = {
 type Scope = { machineId: string; shiftScheduleAssignmentId: string; shiftId: string; startsAtUtc: string; endsAtUtc: string };
 
 // Retain unresolved submissions across workspace navigation in this browser runtime.
+const activeSubmissions = new Set<string>();
 const unresolvedEntries = new Map<string, { id: string; order: string; part: string; operation: string; note: string; good: string; rejected: string }>();
 
 export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
@@ -182,6 +183,16 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
   async function save(event: FormEvent) {
     event.preventDefault();
     if (loading) return;
+    if (activeSubmissions.has(scopeKey)) {
+      setStatus("The original save is still in progress. Wait for it to finish before retrying."); return;
+    }
+    if (pendingId && !unresolvedEntries.has(scopeKey)) {
+      setPendingId(null); setView("list"); setPage(0);
+      setEntriesReadState("loading");
+      try { await refresh(); setStatus("The original save was confirmed. Entries refreshed."); }
+      catch { setEntriesReadState("error"); setStatus("The original save was confirmed, but the list could not be refreshed."); }
+      return;
+    }
     if (!/^\d+$/.test(good) || !/^\d+$/.test(rejected) ||
         !Number.isSafeInteger(Number(good)) || !Number.isSafeInteger(Number(rejected))) {
       setStatus("Enter nonnegative whole-number good and rejected quantities."); return;
@@ -191,6 +202,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     const id = pendingId ?? crypto.randomUUID();
     setPendingId(id);
     unresolvedEntries.set(scopeKey, { id, order, part, operation, note, good, rejected });
+    activeSubmissions.add(scopeKey);
     try {
       const response = await fetch(url, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -218,6 +230,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     } catch (error) {
       setStatus(String(error));
     } finally {
+      activeSubmissions.delete(scopeKey);
       setLoading(false);
     }
   }
