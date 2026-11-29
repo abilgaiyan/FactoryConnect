@@ -596,3 +596,52 @@ test('production review paginates, isolates selected detail and cancels without 
   assert.match(text(h), /Page 2 of 2/);
   assert.equal(writes, 0);
 });
+
+
+for (const scenario of ['Approved', 'Rejected', 'Retry']) {
+  test('production review submits a reason and returns to list: ' + scenario, async t => {
+    const { SupervisorLocalReviewPanel } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalReviewPanel.tsx');
+    const previous = globalThis.fetch;
+    const writes = [];
+    let saved = null;
+    const entry = {entryId:'review-decision-entry', productionOrder:'REVIEW-ORDER', partNumber:'PART',
+      operation:'OP', enteredBy:'supervisor', goodQuantity:118, rejectedQuantity:2};
+    globalThis.fetch = async (url, options) => {
+      if (String(url).endsWith('/review') && options?.method === 'POST') {
+        const body = JSON.parse(options.body);
+        writes.push(body);
+        if (scenario === 'Retry' && writes.length === 1) throw Error('Connection lost');
+        saved = {...body, entryId:entry.entryId, reviewedBy:'reviewer', reviewedAtUtc:first.endsAtUtc};
+        return Response.json(saved);
+      }
+      if (String(url).includes('/reviews?')) return Response.json(saved ? [saved] : []);
+      return Response.json([]);
+    };
+    t.after(() => { globalThis.fetch = previous; });
+    const h = await mountInDom(React.createElement(SupervisorLocalReviewPanel, {
+      scope:{machineId:source.machineId, startsAtUtc:first.startsAtUtc, endsAtUtc:first.endsAtUtc}, entries:[entry]
+    }));
+    t.after(() => h.dispose());
+    await h.click(button(h,'Review entry'));
+    await h.changeInput(control(h,'Review reason','textarea'),'Checked shift declaration');
+    const decision = scenario === 'Rejected' ? 'Rejected' : 'Approved';
+    const action = decision === 'Approved' ? 'Approve locally' : 'Reject locally';
+    await h.click(button(h,action));
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].decision,decision);
+    assert.equal(writes[0].reason,'Checked shift declaration');
+    if (scenario === 'Retry') {
+      assert.equal(control(h,'Review reason','textarea').disabled,true);
+      assert.equal(button(h,'Cancel').disabled,true);
+      await h.click(button(h,'Refresh reviews'));
+      await h.click(button(h,action));
+      assert.equal(writes.length,2);
+      assert.deepEqual(writes[1],writes[0]);
+    }
+    assert.ok(button(h,'Next reviews'));
+    assert.equal(button(h,action),undefined);
+    assert.match(text(h), /Local review decision saved/);
+    assert.match(text(h),new RegExp('Reviewer: reviewer'));
+    assert.match(text(h), /No production quantity or OEE was published/);
+  });
+}
