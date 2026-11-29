@@ -98,7 +98,8 @@ test('real mode reuses canonical reporting and exact overnight activity; inspect
   assert.ok([...h.document.querySelectorAll('time')].some(el=>el.dateTime==='2026-10-29T05:00:00Z')); assert.match(text(h),/Unrepresented coverage/);
   assert.match(text(h),/2026-10-28T18:29:00.000Z/);
   assert.match(text(h),/not a replacement exact-event key/);
-  assert.equal(h.document.querySelectorAll('textarea').length,1);
+  assert.equal(h.document.querySelectorAll('textarea').length,0); // List-first: entry fields are not mounted until New entry.
+  assert.equal(button(h,'Save production entry'),undefined);
   assert.equal(button(h,'Production Details'),undefined);
   await selectOccurrence(h,2);
   assert.deepEqual(JSON.parse(requests[1].options.body),{fromInclusive:second.startsAtUtc,toExclusive:second.endsAtUtc});
@@ -189,7 +190,8 @@ test('missing metrics and empty activity retain unavailable coverage without inv
   const kpis=h.document.querySelector('.performance-kpis');assert.equal(kpis.querySelectorAll('article').length,5);
   assert.doesNotMatch(kpis.textContent, /0%|100%/);assert.equal((kpis.textContent.match(/—/g)??[]).length,5);
   assert.match(text(h),/No closed stored intervals returned/);assert.match(text(h),/Unrepresented coverage/);
-  assert.equal(h.document.querySelectorAll('textarea').length,1);
+  assert.equal(h.document.querySelectorAll('textarea').length,0); // List-first: entry fields are not mounted until New entry.
+  assert.equal(button(h,'Save production entry'),undefined);
 });
 
 test('mismatched activity machine never discloses its returned evidence in the selected scope',async t=>{
@@ -405,6 +407,7 @@ test('production list opens a dedicated new entry and cancel returns without wri
   assert.equal(button(h, 'Save production entry'), undefined);
   await h.click(button(h, 'New entry'));
   assert.ok(button(h, 'Save production entry'));
+  assert.equal(h.document.querySelectorAll('textarea').length, 1);
   assert.equal(button(h, 'New entry'), undefined);
   assert.doesNotMatch(text(h), /Saved entries/);
   await h.click(button(h, 'Cancel'));
