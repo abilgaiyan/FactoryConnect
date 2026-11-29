@@ -519,3 +519,43 @@ test('unresolved production submission survives leaving and returning to its exa
     assert.equal(button(confirmed, 'Retry same entry'), undefined);
   } finally { await confirmed.dispose(); }
 });
+
+
+test('returning during an active production save cannot send a concurrent POST', async t => {
+  const { SupervisorLocalEntryForm } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalEntryForm.tsx');
+  const previous = globalThis.fetch;
+  const pending = deferred();
+  let writes = 0;
+  globalThis.fetch = async (url, options) => {
+    if (String(url).endsWith('/entries') && options?.method === 'POST') {
+      writes++;
+      return pending.promise;
+    }
+    return Response.json([]);
+  };
+  t.after(() => { globalThis.fetch = previous; });
+  const element = () => React.createElement(SupervisorLocalEntryForm, {
+    scope: { machineId: source.machineId, shiftScheduleAssignmentId: first.shiftScheduleAssignmentId,
+      shiftId: first.shiftId, startsAtUtc: first.startsAtUtc, endsAtUtc: first.endsAtUtc }
+  });
+  const original = await mountInDom(element());
+  try {
+    await original.click(button(original, 'New entry'));
+    for (const [label, value] of [['Production order','ORDER-ACTIVE'], ['Part number','PART-1'],
+      ['Operation','OP-1'], ['Good quantity','118'], ['Rejected quantity','2']])
+      await original.changeInput(control(original, label, 'input'), value);
+    await original.click(button(original, 'Save production entry'));
+    assert.equal(writes, 1);
+  } finally { await original.dispose(); }
+  const restored = await mountInDom(element());
+  try {
+    await restored.click(button(restored, 'Retry same entry'));
+    assert.equal(writes, 1);
+    assert.match(text(restored), /original save is still in progress/);
+    await act(async () => { pending.resolve(Response.json({})); await new Promise(resolve => setImmediate(resolve)); });
+    await restored.click(button(restored, 'Retry same entry'));
+    assert.equal(writes, 1);
+    assert.ok(button(restored, 'New entry'));
+    assert.match(text(restored), /original save was confirmed/);
+  } finally { await restored.dispose(); }
+});
