@@ -14,6 +14,8 @@ type Entry = {
 type Scope = { machineId: string; shiftScheduleAssignmentId: string; shiftId: string; startsAtUtc: string; endsAtUtc: string };
 
 export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
+  const [view, setView] = useState<"list" | "new">("list");
+  const [page, setPage] = useState(0);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [entriesReadState, setEntriesReadState] = useState<"loading" | "ready" | "error">("loading");
   const [order, setOrder] = useState("");
@@ -76,6 +78,9 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     (!reviewOperation || entry.operation === reviewOperation) &&
     (!reviewFilter || [entry.partNumber, entry.operation, entry.productionOrder, entry.enteredBy]
       .some(value => value.toLocaleLowerCase().includes(reviewFilter.toLocaleLowerCase()))));
+  const lastPage = Math.max(0, Math.ceil(filteredEntries.length / 25) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const visibleEntries = filteredEntries.slice(currentPage * 25, (currentPage + 1) * 25);
   const orders = [...new Set(entries.map(entry => entry.productionOrder))].sort();
   const operations = [...new Set(entries.filter(entry => !reviewOrder || entry.productionOrder === reviewOrder)
     .map(entry => entry.operation))].sort();
@@ -194,6 +199,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
       if (!response.ok) throw new Error(`Save not confirmed (HTTP ${response.status}). Do not submit a new entry until reconciled.`);
       // A successful POST is durable even if the subsequent list refresh fails.
       // Never present a read failure as a failed write or offer a duplicate retry.
+      setView("list"); setPage(0);
       setPendingId(null); setOrder(""); setPart(""); setOperation(""); setMasterPart(""); setMasterOperations([]); setOperationPage(0); setNote(""); setGood(""); setRejected("");
       try {
         await refresh();
@@ -209,9 +215,11 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     }
   }
   return <section aria-label="Local supervisor production entry">
-    <h2>Production entry</h2>
-    <p>Enter production for the selected shift, then review the saved entry. If saving fails, refresh entries before retrying.</p>
+    <h2>{view === "new" ? "New production entry" : "Production entries"}</h2>
+    {view === "new" && <>
+    <p>Enter production for the selected shift. If saving fails, retry the same entry.</p>
     <form onSubmit={event => { void save(event); }}>
+      <fieldset disabled={loading || Boolean(pendingId)}>
       <label>Production order<input placeholder="e.g. WO-2026-001" required maxLength={200} value={order} onChange={event => { setOrder(event.target.value); setPendingId(null); }} /></label>
       <fieldset disabled={loading || Boolean(pendingId)}>
         <legend>Choose from masters (optional)</legend>
@@ -241,10 +249,14 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
       <label>Rejected quantity<input placeholder="e.g. 2" required type="number" min="0" step="1" value={rejected} onChange={event => { setRejected(event.target.value); setPendingId(null); }} /></label>
       <label>Note<textarea placeholder="e.g. First-piece inspection completed" maxLength={2000} value={note} onChange={event => { setNote(event.target.value); setPendingId(null); }} /></label>
       { /^\d+$/.test(good) && /^\d+$/.test(rejected) && Number.isSafeInteger(Number(good)) && Number.isSafeInteger(Number(rejected)) && <p>Declared total: {(BigInt(good) + BigInt(rejected)).toString()} pieces</p>}
+      </fieldset>
       <button type="submit" disabled={loading}>{loading ? "Saving…" : pendingId ? "Retry same entry" : "Save production entry"}</button>
-      <button type="button" disabled={loading} onClick={() => { setEntriesReadState("loading"); void refresh().then(() => setStatus("Entries refreshed."), error => { setEntriesReadState("error"); setStatus(String(error)); }); }}>Refresh entries</button>
-    </form>
+      <button type="button" disabled={loading || Boolean(pendingId)} onClick={() => { setOrder(""); setPart(""); setOperation(""); setMasterPart(""); setMasterOperations([]); setOperationPage(0); setNote(""); setGood(""); setRejected(""); setStatus(""); setView("list"); }}>Cancel</button>
+    </form></>}
     {status && <p role="status">{status}</p>}
+    {view === "list" && <>
+      <button type="button" disabled={loading || entriesReadState !== "ready"} onClick={() => { setStatus(""); setView("new"); }}>New entry</button>
+      <button type="button" disabled={loading} onClick={() => { setEntriesReadState("loading"); void refresh().then(() => setStatus("Entries refreshed."), error => { setEntriesReadState("error"); setStatus(String(error)); }); }}>Refresh entries</button>
     <h3>Saved entries {entriesReadState === "ready" ? `(${filteredEntries.length} of ${entries.length})` : "(unverified)"}</h3>
     {entriesReadState === "loading" && <p role="status">Loading saved entries for this shift…</p>}
     {entriesReadState === "error" && <p role="alert">Saved-entry history is unavailable. An empty list cannot be interpreted as no production. Refresh entries to retry.</p>}
@@ -297,7 +309,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     </details>
     {entriesReadState !== "ready" ? null : entries.length === 0 ? <p>No saved entries returned for this exact shift. This does not prove zero production.</p> :
       filteredEntries.length === 0 ? <p>No saved entries match the review filters. Clear the filters to see all entries for this shift.</p> :
-      <ul>{filteredEntries.map(entry => <li key={entry.entryId}>
+      <ul>{visibleEntries.map(entry => <li key={entry.entryId}>
         <details>
           <summary>{entry.productionOrder} · {entry.partNumber} · {entry.operation} · Good {entry.goodQuantity ?? "Not declared"} · Rejected {entry.rejectedQuantity ?? "Not declared"} · {entry.enteredBy} · {entry.recordedAtUtc}</summary>
           <dl>
@@ -316,5 +328,11 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
           <SupervisorProductionAuthority machineId={scope.machineId} entryId={entry.entryId} />
         </details>
       </li>)}</ul>}
+    {entriesReadState === "ready" && filteredEntries.length > 0 && <nav aria-label="Production entry pages">
+      <button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous entries</button>
+      <span>Page {currentPage + 1} of {lastPage + 1}</span>
+      <button type="button" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Next entries</button>
+    </nav>}
+    </>}
   </section>;
 }
