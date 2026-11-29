@@ -74,7 +74,7 @@ export function SupervisorReadOnly({ runtime }: { readonly runtime: DashboardApp
     <form onSubmit={submit} className="supervisor-controls">
       <label>Machine / reporting processor<select value={sourceIndex} onChange={event => { setSourceIndex(event.target.value); setRequest(null); setError(""); }}>
         <option value="">Select a configured source</option>
-        {runtime.configuration.sources.map((source, index) => <option key={index} value={index}>{source.displayName} · {source.siteId} · {source.productionLineId} · {source.processorId}</option>)}
+        {runtime.configuration.sources.map((source, index) => <option key={index} value={index}>{source.displayName}{runtime.configuration.sources.filter(item => item.displayName === source.displayName).length > 1 ? ` · Source ${index + 1}` : ""}</option>)}
       </select></label>
       <label>Production business date<input type="date" value={day} onChange={event => { setDay(event.target.value); setRequest(null); setError(""); }} /></label>
       <button type="submit">Load shift occurrences</button>
@@ -142,7 +142,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
     <label>Exact shift occurrence<select value={selectedKey} onChange={event => { setSelectedKey(event.target.value); setActiveView("overview"); }}>
       <option value="">Select an exact occurrence</option>
       {occurrences.map(({ machine, occurrence }) => <option key={occurrenceKey(machine, occurrence)} value={occurrenceKey(machine, occurrence)}>
-        {occurrence.shift.shiftId} · {occurrence.shift.shiftScheduleAssignmentId} · {formatReportTimestamp(occurrence.shift.startsAtUtc)} – {formatReportTimestamp(occurrence.shift.endsAtUtc)}
+        {occurrence.shift.shiftId} · {formatReportTimestamp(occurrence.shift.startsAtUtc)} – {formatReportTimestamp(occurrence.shift.endsAtUtc)}
       </option>)}
     </select></label>
     {!occurrences.length && <p>No authoritative shift occurrences returned. This does not establish zero production.</p>}
