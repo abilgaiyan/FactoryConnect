@@ -653,7 +653,7 @@ for (const scenario of ['Approved', 'Rejected', 'Retry', 'LostResponse']) {
 }
 
 
-for (const scenario of ['Save', 'Retry', 'Cancel']) {
+for (const scenario of ['Save', 'Retry', 'Cancel', 'LostResponse']) {
   test('dedicated correction preserves original declaration: ' + scenario, async t => {
     const { SupervisorLocalRevisionPanel } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalRevisionPanel.tsx');
     const previous = globalThis.fetch;
@@ -666,6 +666,7 @@ for (const scenario of ['Save', 'Retry', 'Cancel']) {
         writes.push(body);
         if (scenario === 'Retry' && writes.length === 1) throw Error('Connection lost');
         history = [{...body, revisedBy:'supervisor', revisedAtUtc:first.endsAtUtc}];
+        if (scenario === 'LostResponse') throw Error('Response lost after commit');
         return Response.json(history[0]);
       }
       return Response.json(String(url).endsWith('/revisions') ? history : []);
@@ -696,10 +697,16 @@ for (const scenario of ['Save', 'Retry', 'Cancel']) {
     if (scenario === 'Retry') {
       assert.ok(control(h,'Good quantity','input').closest('fieldset').disabled);
       assert.equal(button(h,'Cancel').disabled,true);
-      assert.equal(button(h,'Refresh corrections').disabled,true);
+      assert.equal(button(h,'Refresh corrections').disabled,false);
+      await h.click(button(h,'Refresh corrections'));
       await h.click(button(h,'Retry same correction'));
       assert.equal(writes.length,2);
       assert.deepEqual(writes[1],writes[0]);
+    }
+    if (scenario === 'LostResponse') {
+      await h.click(button(h,'Refresh corrections'));
+      assert.equal(writes.length,1);
+      assert.match(text(h), /Original correction confirmed/);
     }
     assert.equal(entry.goodQuantity,118);
     assert.ok(button(h,'Next corrections'));
