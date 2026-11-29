@@ -113,13 +113,13 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
     }
   }
   return <>
-    <label>Exact shift occurrence<select value={selectedKey} onChange={event => { setSelectedKey(event.target.value); setActiveView("overview"); }}>
+    <div style={{display:"flex",flexWrap:"wrap",alignItems:"end",gap:"12px",marginTop:"12px"}}><label style={{flex:"1 1 320px",maxWidth:"620px"}}>Exact shift occurrence<select value={selectedKey} onChange={event => { setSelectedKey(event.target.value); setActiveView("overview"); }}>
       <option value="">Select an exact occurrence</option>
       {occurrences.map(({ machine, occurrence }) => <option key={occurrenceKey(machine, occurrence)} value={occurrenceKey(machine, occurrence)}>
         {occurrence.shift.shiftId} · {formatReportTimestamp(occurrence.shift.startsAtUtc)} – {formatReportTimestamp(occurrence.shift.endsAtUtc)}
       </option>)}
-    </select></label>
-    <p role="status">{occurrences.length} recorded shift occurrence(s) returned for {overview.productionDay}. Select one to inspect its metrics and activity.</p>
+    </select></label></div>
+    <p role="status">{occurrences.length} recorded shift occurrence(s) returned for {overview.productionDay}.{!selected && " Select one to inspect its metrics and activity."}</p>
     {occurrences.length > 0 && <details><summary>Production-day reporting and evidence</summary><button type="button" onClick={() => exportOeeCsv(overview, occurrences, "supervisor-production-day-oee.csv")}>Export production-day OEE evidence (CSV)</button>
     <p>The production-day export includes all returned machine/shift occurrences, their metric statuses and evidence reasons. Missing values are blank, never zero.</p>
     <section aria-label="Shift OEE evidence coverage" className="supervisor-detail">
@@ -159,7 +159,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
       <div hidden={activeView !== "overview"}>
         <h2>Shift performance</h2>
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit, minmax(130px, 1fr))",gap:"12px",marginBottom:"16px"}}>{([["Availability", selected.occurrence.availability], ["Performance", selected.occurrence.performance], ["Quality", selected.occurrence.quality], ["OEE", selected.occurrence.oee]] as const).map(([name, metric]) => { const display = performanceText(metric, selected.occurrence); const ratio = metric.state === "calculated" && metric.unit.toLowerCase() === "ratio" && !display.conflict; return <section key={name} className="supervisor-detail" style={{minWidth:0,overflowWrap:"anywhere"}}><h3>{name}</h3><strong style={{fontSize:"1.6rem"}}>{ratio && Number.isFinite(Number(metric.value)) ? `${(Number(metric.value)*100).toFixed(2)}%` : display.primary}</strong><p>{display.conflict ? display.evidence : metric.state === "calculated" ? "Reported" : display.evidence ?? "Not returned"}</p></section>; })}</div>
-        <div className="supervisor-workspace-tabs"><button type="button" onClick={() => setActiveView("production")}>Production entries</button><button type="button" onClick={() => setActiveView("cycle")}>Configure cycle time</button><button type="button" onClick={() => setActiveView("targets")}>Shift targets</button></div>
+
         <SupervisorDemoOee key={`demo:${selectedKey}`} machine={selected.machine} occurrence={selected.occurrence} />
         <details><summary>Detailed shift reporting and evidence</summary>
         <h2>Shift OEE performance</h2>
