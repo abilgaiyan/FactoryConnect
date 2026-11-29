@@ -10,6 +10,7 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
   const [readState, setReadState] = useState<"loading" | "ready" | "error">("loading");
   const [reviewReason, setReviewReason] = useState("");
   const [reviewTarget, setReviewTarget] = useState("");
+  const [pendingReview, setPendingReview] = useState<{ revisionId: string; decisionId: string; decision: "Approved" | "Rejected"; reason: string } | null>(null);
   const [status, setStatus] = useState("");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,12 +38,12 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
     if (!Array.isArray(reviewBody)) throw new Error("Invalid revision review history");
     setReviews(reviewBody as RevisionReview[]);
     setReadState("ready");
-    return value as Revision[];
+    return { revisions: value as Revision[], reviews: reviewBody as RevisionReview[] };
   }
 
   useEffect(() => {
     const controller = new AbortController();
-    setHistory([]); setReviews([]); setReadState("loading"); setEditing(false); setStatus(""); setRetry(null);
+    setHistory([]); setReviews([]); setReadState("loading"); setEditing(false); setStatus(""); setRetry(null); setPendingReview(null); setReviewTarget(""); setReviewReason("");
     void refresh(controller.signal).catch(error => { if (!controller.signal.aborted) { setReadState("error"); setStatus(String(error)); } });
     return () => controller.abort();
   }, [url, startsAtUtc, endsAtUtc]);
@@ -53,14 +54,18 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
   const reviewById = new Map(reviews.map(review => [review.revisionId, review]));
   async function decide(revisionId: string, decision: "Approved" | "Rejected") {
     if (busy || readState !== "ready" || !reviewReason.trim()) return;
-    setBusy(true); setStatus("");
+    if (pendingReview && (pendingReview.revisionId !== revisionId || pendingReview.decision !== decision || pendingReview.reason !== reviewReason.trim())) return;
+    const attempt = pendingReview ?? { revisionId, decisionId: crypto.randomUUID(), decision, reason: reviewReason.trim() };
+    setPendingReview(attempt); setBusy(true); setStatus("");
     try {
       const response = await fetch(`/api/supervisor/v1/machines/${encodeURIComponent(machineId)}/revisions/${encodeURIComponent(revisionId)}/review`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decisionId: crypto.randomUUID(), decision, reason: reviewReason.trim() })
+        body: JSON.stringify({ decisionId: attempt.decisionId, decision: attempt.decision, reason: attempt.reason })
       });
       if (!response.ok) throw new Error(`Review not confirmed (HTTP ${response.status}). Refresh before retrying.`);
-      setReviewTarget(""); setReviewReason(""); await refresh(); setStatus("Revision review saved. No OEE evidence published.");
+      setPendingReview(null); setReviewTarget(""); setReviewReason("");
+      try { await refresh(); setStatus("Revision review saved. No OEE evidence published."); }
+      catch { setReadState("error"); setStatus("Revision review saved, but history refresh failed. Refresh corrections."); }
     } catch (error) { setStatus(String(error)); }
     finally { setBusy(false); }
   }
@@ -102,11 +107,14 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
     {readState !== "ready" && <p role={readState === "error" ? "alert" : "status"}>Correction and review history {readState === "error" ? "unavailable" : "loading"}. No Pending or Approved status is inferred until both reads succeed.</p>}
     {readState === "ready" && <p>Corrections: {history.length}. Original review decisions apply only to the original declaration, never to corrections. Corrections require their own independent review.</p>}
     <button type="button" disabled={busy || readState === "loading"} onClick={() => { setReadState("loading"); void refresh().then(loaded => {
-      const match = retry && loaded.find(item => item.revisionId === retry.revisionId && item.revisionNumber === retry.revisionNumber && item.productionOrder === retry.productionOrder && item.partNumber === retry.partNumber && item.operation === retry.operation && item.note === retry.note && item.goodQuantity === retry.goodQuantity && item.rejectedQuantity === retry.rejectedQuantity && item.correctionReason === retry.correctionReason);
+      const match = retry && loaded.revisions.find(item => item.revisionId === retry.revisionId && item.revisionNumber === retry.revisionNumber && item.productionOrder === retry.productionOrder && item.partNumber === retry.partNumber && item.operation === retry.operation && item.note === retry.note && item.goodQuantity === retry.goodQuantity && item.rejectedQuantity === retry.rejectedQuantity && item.correctionReason === retry.correctionReason);
       if (match) { setRetry(null); setEditing(false); setStatus("Original correction confirmed. No OEE evidence published."); }
+      else if (pendingReview && loaded.reviews.some(item => item.revisionId === pendingReview.revisionId && item.decisionId === pendingReview.decisionId && item.decision === pendingReview.decision && item.reason === pendingReview.reason)) {
+        setPendingReview(null); setReviewTarget(""); setReviewReason(""); setStatus("Original correction review confirmed. No OEE evidence published.");
+      } else if (pendingReview) { setStatus("Correction review remains unconfirmed. Retry the original decision if available."); }
       else { setStatus(retry ? "Correction remains unconfirmed. Retry the original payload." : "Revision history refreshed."); }
     }, error => { setReadState("error"); setStatus(String(error)); }); }}>Refresh corrections</button>
-    {!editing && <button type="button" disabled={busy || readState !== "ready"} onClick={begin}>Correct declaration</button>}
+    {!editing && <button type="button" disabled={busy || pendingReview !== null || readState !== "ready"} onClick={begin}>Correct declaration</button>}
     {status && <p role="status">{status}</p>}
     {readState === "ready" && editing && <div>
       <h4>New production correction</h4>
@@ -130,11 +138,11 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
       {reviewById.get(item.revisionId)?.decisionId
         ? <p>Reviewer: {reviewById.get(item.revisionId)?.reviewedBy} · Reason: {reviewById.get(item.revisionId)?.reason}</p>
         : reviewTarget === item.revisionId
-          ? <div><label>Review reason<textarea maxLength={2000} value={reviewReason} onChange={event => setReviewReason(event.target.value)} /></label>
-              <button type="button" disabled={busy || !reviewReason.trim()} onClick={() => { void decide(item.revisionId, "Approved"); }}>Approve correction</button>
-              <button type="button" disabled={busy || !reviewReason.trim()} onClick={() => { void decide(item.revisionId, "Rejected"); }}>Reject correction</button></div>
-          : <button type="button" disabled={busy} onClick={() => { setReviewTarget(item.revisionId); setReviewReason(""); }}>Review correction</button>}
+          ? <div><label>Review reason<textarea maxLength={2000} value={reviewReason} disabled={busy || pendingReview !== null} onChange={event => setReviewReason(event.target.value)} /></label>
+              <button type="button" disabled={busy || !reviewReason.trim() || (pendingReview !== null && pendingReview.decision !== "Approved")} onClick={() => { void decide(item.revisionId, "Approved"); }}>Approve correction</button>
+              <button type="button" disabled={busy || !reviewReason.trim() || (pendingReview !== null && pendingReview.decision !== "Rejected")} onClick={() => { void decide(item.revisionId, "Rejected"); }}>Reject correction</button></div>
+          : <button type="button" disabled={busy || pendingReview !== null} onClick={() => { setReviewTarget(item.revisionId); setReviewReason(""); }}>Review correction</button>}
     </li>)}</ol>
-    <nav aria-label="Correction pagination"><button type="button" disabled={busy || currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous corrections</button><span>Page {currentPage + 1} of {lastPage + 1}</span><button type="button" disabled={busy || currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}>Next corrections</button></nav></>}
+    <nav aria-label="Correction pagination"><button type="button" disabled={busy || pendingReview !== null || currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous corrections</button><span>Page {currentPage + 1} of {lastPage + 1}</span><button type="button" disabled={busy || pendingReview !== null || currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}>Next corrections</button></nav></>}
   </div>;
 }
