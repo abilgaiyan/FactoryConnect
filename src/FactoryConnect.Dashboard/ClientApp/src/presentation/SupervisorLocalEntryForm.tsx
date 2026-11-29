@@ -13,14 +13,19 @@ type Entry = {
 };
 type Scope = { machineId: string; shiftScheduleAssignmentId: string; shiftId: string; startsAtUtc: string; endsAtUtc: string };
 
+// Retain unresolved submissions across workspace navigation in this browser runtime.
+const unresolvedEntries = new Map<string, { id: string; order: string; part: string; operation: string; note: string; good: string; rejected: string }>();
+
 export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
-  const [view, setView] = useState<"list" | "new">("list");
+  const scopeKey = JSON.stringify([scope.machineId, scope.shiftScheduleAssignmentId, scope.shiftId, scope.startsAtUtc, scope.endsAtUtc]);
+  const unresolved = unresolvedEntries.get(scopeKey);
+  const [view, setView] = useState<"list" | "new">(unresolved ? "new" : "list");
   const [page, setPage] = useState(0);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [entriesReadState, setEntriesReadState] = useState<"loading" | "ready" | "error">("loading");
-  const [order, setOrder] = useState("");
-  const [part, setPart] = useState("");
-  const [operation, setOperation] = useState("");
+  const [order, setOrder] = useState(unresolved?.order ?? "");
+  const [part, setPart] = useState(unresolved?.part ?? "");
+  const [operation, setOperation] = useState(unresolved?.operation ?? "");
   const [masterParts, setMasterParts] = useState<{partNumber: string; displayName: string}[]>([]);
   const [masterOperations, setMasterOperations] = useState<{operationCode: string; displayName: string}[]>([]);
   const [partPage, setPartPage] = useState(0);
@@ -57,10 +62,10 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
       .finally(() => { if (!controller.signal.aborted) setOperationLoading(false); });
     return () => controller.abort();
   }, [masterPart, operationPage]);
-  const [note, setNote] = useState("");
-  const [good, setGood] = useState("");
-  const [rejected, setRejected] = useState("");
-  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [note, setNote] = useState(unresolved?.note ?? "");
+  const [good, setGood] = useState(unresolved?.good ?? "");
+  const [rejected, setRejected] = useState(unresolved?.rejected ?? "");
+  const [pendingId, setPendingId] = useState<string | null>(unresolved?.id ?? null);
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
   const [reviewFilter, setReviewFilter] = useState("");
@@ -185,6 +190,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     // Retain the same ID after an ambiguous network failure; never silently create a second declaration.
     const id = pendingId ?? crypto.randomUUID();
     setPendingId(id);
+    unresolvedEntries.set(scopeKey, { id, order, part, operation, note, good, rejected });
     try {
       const response = await fetch(url, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -199,6 +205,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
       if (!response.ok) throw new Error(`Save not confirmed (HTTP ${response.status}). Do not submit a new entry until reconciled.`);
       // A successful POST is durable even if the subsequent list refresh fails.
       // Never present a read failure as a failed write or offer a duplicate retry.
+      unresolvedEntries.delete(scopeKey);
       setView("list"); setPage(0);
       setPendingId(null); setOrder(""); setPart(""); setOperation(""); setMasterPart(""); setMasterOperations([]); setOperationPage(0); setNote(""); setGood(""); setRejected("");
       try {
@@ -218,6 +225,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     <h2>{view === "new" ? "New production entry" : "Production entries"}</h2>
     {view === "new" && <>
     <p>Enter production for the selected shift. If saving fails, retry the same entry.</p>
+    {pendingId && <p role="alert">An unresolved submission exists for this shift. Retry the same entry to confirm its outcome.</p>}
     <form onSubmit={event => { void save(event); }}>
       <fieldset disabled={loading || Boolean(pendingId)}>
       <label>Production order<input placeholder="e.g. WO-2026-001" required maxLength={200} value={order} onChange={event => { setOrder(event.target.value); setPendingId(null); }} /></label>
