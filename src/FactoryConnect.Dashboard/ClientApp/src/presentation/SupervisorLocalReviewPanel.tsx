@@ -16,6 +16,17 @@ export function SupervisorLocalReviewPanel({ scope, entries }: { readonly scope:
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
   const [decisionFilter, setDecisionFilter] = useState<"All" | "Pending" | "Approved" | "Rejected">("All");
+  useEffect(() => {
+    function openEntry(event: Event) {
+      const id = (event as CustomEvent<string>).detail;
+      if (!busy && !pending && reviewReadState === "ready" && entries.some(entry => entry.entryId === id)) {
+        setSelected(id); setReason("");
+      }
+    }
+    const panel = document.getElementById("local-declaration-review");
+    panel?.addEventListener("open-declaration-review", openEntry);
+    return () => panel?.removeEventListener("open-declaration-review", openEntry);
+  }, [entries, busy, pending, reviewReadState]);
   const base = `/api/supervisor/v1/machines/${encodeURIComponent(scope.machineId)}`;
   const query = new URLSearchParams({ shiftStartsAtUtc: scope.startsAtUtc, shiftEndsAtUtc: scope.endsAtUtc });
 
