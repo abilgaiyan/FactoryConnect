@@ -24,7 +24,7 @@ public static class SupervisorShiftTargetEndpoints
             ReadAsync).RequireAuthorization("OperationalRead").WithName("ReadLocalSupervisorShiftTargets")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/shift-targets",
-            CreateAsync).RequireAuthorization("AdministratorWrite").WithName("CreateLocalSupervisorShiftTargetRevision")
+            CreateAsync).RequireAuthorization("SupervisorWrite").WithName("CreateLocalSupervisorShiftTargetRevision")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/quantity-source-cut",
             ReadQuantitySourceCutAsync).RequireAuthorization("OperationalRead").WithName("ReadLocalSupervisorQuantitySourceCut")
