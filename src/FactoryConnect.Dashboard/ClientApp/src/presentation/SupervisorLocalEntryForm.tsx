@@ -17,7 +17,7 @@ type Scope = { machineId: string; shiftScheduleAssignmentId: string; shiftId: st
 const activeSubmissions = new Set<string>();
 const unresolvedEntries = new Map<string, { id: string; order: string; part: string; operation: string; note: string; good: string; rejected: string }>();
 
-export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
+export function SupervisorLocalEntryForm({ scope, workspaceView, onOpenReviews }: { readonly scope: Scope; readonly workspaceView?: "production" | "reviews" | "hidden"; readonly onOpenReviews?: () => void }) {
   const scopeKey = JSON.stringify([scope.machineId, scope.shiftScheduleAssignmentId, scope.shiftId, scope.startsAtUtc, scope.endsAtUtc]);
   const unresolved = unresolvedEntries.get(scopeKey);
   const [view, setView] = useState<"list" | "new">(unresolved ? "new" : "list");
@@ -236,6 +236,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     }
   }
   return <section aria-label="Local supervisor production entry">
+    <div hidden={workspaceView !== undefined && workspaceView !== "production"}>
     <h2>{view === "new" ? "New production entry" : "Production entries"}</h2>
     {view === "new" && <>
     <p>Enter production for the selected shift. If saving fails, retry the same entry.</p>
@@ -277,7 +278,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     </form></>}
     {status && <p role="status">{status}</p>}
     {view === "list" && <>
-      <div hidden={reviewSelected}>
+      <div hidden={workspaceView === undefined && reviewSelected}>
       <div style={{display:"flex",flexWrap:"wrap",gap:"8px"}}><button type="button" disabled={loading || entriesReadState !== "ready"} onClick={() => { setStatus(""); setView("new"); }}>New entry</button>
       <button type="button" disabled={loading} onClick={() => { setEntriesReadState("loading"); void refresh().then(() => setStatus("Entries refreshed."), error => { setEntriesReadState("error"); setStatus(String(error)); }); }}>Refresh entries</button></div>
     <h3>Saved entries {entriesReadState === "ready" ? `(${filteredEntries.length} of ${entries.length})` : "(unverified)"}</h3>
@@ -336,7 +337,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     {entriesReadState !== "ready" ? null : entries.length === 0 ? <p>No saved entries returned for this exact shift. This does not prove zero production.</p> :
       filteredEntries.length === 0 ? <p>No saved entries match the review filters. Clear the filters to see all entries for this shift.</p> :
       <div style={{overflowX:"auto"}}><table style={{minWidth:"720px",tableLayout:"fixed"}}><colgroup><col style={{width:"24%"}}/><col style={{width:"18%"}}/><col style={{width:"15%"}}/><col style={{width:"12%"}}/><col style={{width:"13%"}}/><col style={{width:"18%"}}/></colgroup><thead><tr><th scope="col">Production order</th><th scope="col">Part</th><th scope="col">Operation</th><th scope="col">Good</th><th scope="col">Rejected</th><th scope="col">Details</th></tr></thead><tbody>{visibleEntries.map(entry => <tr key={entry.entryId}><td>{entry.productionOrder}</td><td>{entry.partNumber}</td><td>{entry.operation}</td><td>{entry.goodQuantity ?? "Not declared"}</td><td>{entry.rejectedQuantity ?? "Not declared"}</td><td>
-        <button type="button" onClick={() => { const panel = document.getElementById("local-declaration-review"); if (panel) { panel.dispatchEvent(new window.CustomEvent("open-declaration-review", { detail: entry.entryId })); panel.scrollIntoView?.({ block: "start" }); } }}>Open review</button>
+        <button type="button" onClick={() => { const panel = document.getElementById("local-declaration-review"); if (panel) { onOpenReviews?.(); panel.dispatchEvent(new window.CustomEvent("open-declaration-review", { detail: entry.entryId })); panel.scrollIntoView?.({ block: "start" }); } }}>Open review</button>
         <details>
           <summary>View details</summary>
           <dl>
@@ -361,7 +362,12 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
       <button type="button" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Next entries</button>
     </nav>}
     </div>
-    {entriesReadState === "ready" && <SupervisorLocalReviewPanel scope={scope} entries={entries} onSelectionChange={setReviewSelected} />}
     </>}
+    </div>
+    <div hidden={workspaceView !== undefined && workspaceView !== "reviews"}>
+    {workspaceView === "reviews" && <><h2>Reviews &amp; Corrections</h2><p>Production declarations and corrections for the selected shift.</p></>}
+    {entriesReadState === "ready" && (workspaceView !== undefined || view === "list") && <SupervisorLocalReviewPanel scope={scope} entries={entries} onSelectionChange={setReviewSelected} />}
+    {workspaceView === "reviews" && entriesReadState !== "ready" && <p role="status">Production declarations {entriesReadState === "loading" ? "loading" : "unavailable"}. Refresh entries in Production entry.</p>}
+    </div>
   </section>;
 }
