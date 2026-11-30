@@ -241,10 +241,10 @@ export function SupervisorLocalEntryForm({ scope, workspaceView, onOpenReviews }
     {view === "new" && <>
     <p>Enter production for the selected shift. If saving fails, retry the same entry.</p>
     {pendingId && <p role="alert">An unresolved submission exists for this shift. Retry the same entry to confirm its outcome.</p>}
-    <form onSubmit={event => { void save(event); }}>
-      <fieldset disabled={loading || Boolean(pendingId)}>
+    <form style={{display:"block",maxWidth:"900px"}} onSubmit={event => { void save(event); }}>
+      <fieldset style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,260px),1fr))",gap:"12px",minWidth:0,border:0,padding:0,margin:0}} disabled={loading || Boolean(pendingId)}>
       <label>Production order<input placeholder="e.g. WO-2026-001" required maxLength={200} value={order} onChange={event => { setOrder(event.target.value); setPendingId(null); }} /></label>
-      <fieldset disabled={loading || Boolean(pendingId)}>
+      <fieldset style={{gridColumn:"1 / -1",minWidth:0}} disabled={loading || Boolean(pendingId)}>
         <legend>Choose from masters (optional)</legend>
         {partError && <p role="alert">{partError}</p>}
         <label>Master part<select value={masterPart} disabled={partLoading} onChange={e => {
@@ -270,11 +270,11 @@ export function SupervisorLocalEntryForm({ scope, workspaceView, onOpenReviews }
       <label>Operation<input placeholder="e.g. OP-10" required maxLength={200} value={operation} onChange={event => { setOperation(event.target.value); setPendingId(null); }} /></label>
       <label>Good quantity<input placeholder="e.g. 118" required type="number" min="0" step="1" value={good} onChange={event => { setGood(event.target.value); setPendingId(null); }} /></label>
       <label>Rejected quantity<input placeholder="e.g. 2" required type="number" min="0" step="1" value={rejected} onChange={event => { setRejected(event.target.value); setPendingId(null); }} /></label>
-      <label>Note<textarea placeholder="e.g. First-piece inspection completed" maxLength={2000} value={note} onChange={event => { setNote(event.target.value); setPendingId(null); }} /></label>
-      { /^\d+$/.test(good) && /^\d+$/.test(rejected) && Number.isSafeInteger(Number(good)) && Number.isSafeInteger(Number(rejected)) && <p>Declared total: {(BigInt(good) + BigInt(rejected)).toString()} pieces</p>}
+      <label style={{gridColumn:"1 / -1"}}>Note<textarea placeholder="e.g. First-piece inspection completed" maxLength={2000} value={note} onChange={event => { setNote(event.target.value); setPendingId(null); }} /></label>
+      { /^\d+$/.test(good) && /^\d+$/.test(rejected) && Number.isSafeInteger(Number(good)) && Number.isSafeInteger(Number(rejected)) && <p style={{gridColumn:"1 / -1"}}>Declared total: {(BigInt(good) + BigInt(rejected)).toString()} pieces</p>}
       </fieldset>
-      <button type="submit" disabled={loading}>{loading ? "Saving…" : pendingId ? "Retry same entry" : "Save production entry"}</button>
-      <button type="button" disabled={loading || Boolean(pendingId)} onClick={() => { setOrder(""); setPart(""); setOperation(""); setMasterPart(""); setMasterOperations([]); setOperationPage(0); setNote(""); setGood(""); setRejected(""); setStatus(""); setView("list"); }}>Cancel</button>
+      <div style={{display:"flex",flexWrap:"wrap",gap:"8px",marginTop:"16px"}}><button type="submit" disabled={loading}>{loading ? "Saving…" : pendingId ? "Retry same entry" : "Save production entry"}</button>
+      <button type="button" disabled={loading || Boolean(pendingId)} onClick={() => { setOrder(""); setPart(""); setOperation(""); setMasterPart(""); setMasterOperations([]); setOperationPage(0); setNote(""); setGood(""); setRejected(""); setStatus(""); setView("list"); }}>Cancel</button></div>
     </form></>}
     {status && <p role="status">{status}</p>}
     {view === "list" && <>
