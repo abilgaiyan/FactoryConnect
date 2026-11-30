@@ -8,7 +8,7 @@ type Operation = { partNumber: string; operationCode: string; displayName: strin
 const pageSize = 25;
 type Revision = { cycleRevisionId: string; revisionNumber: number; idealCycleSeconds: number; enteredBy: string; recordedAtUtc: string; revisionReason: string | null; productionOrder: string | null; partNumber: string | null; operation: string | null };
 
-export function SupervisorIdealCycle({ scope }: { readonly scope: Scope }) {
+export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readonly scope: Scope; workspaceView?: "both" | "cycle" | "reviews" | "hidden" }) {
   const [contextKey, setContextKey] = useState("");
   const [history, setHistory] = useState<Revision[]>([]);
   const [seconds, setSeconds] = useState("");
@@ -104,7 +104,7 @@ export function SupervisorIdealCycle({ scope }: { readonly scope: Scope }) {
       setPending(null); setContextKey(contextKey || newKey); setSeconds(""); setReason(""); setStatus("Ideal cycle revision saved."); setRefresh(n => n + 1);
     } catch(e) { setStatus(String(e)); } finally { setSaving(false); }
   }
-  return <section className="supervisor-editor" aria-label="Shift ideal cycle time">
+  return <><section hidden={workspaceView === "reviews" || workspaceView === "hidden"} className="supervisor-editor" aria-label="Shift ideal cycle time">
     <h2>Ideal cycle time</h2>
     <p>Seconds per piece for this shift. Declaration only; not qualified OEE evidence.</p>
     <button type="button" disabled={loading || saving} onClick={() => setRefresh(n => n + 1)}>Reload ideal cycle history</button>
@@ -155,7 +155,10 @@ export function SupervisorIdealCycle({ scope }: { readonly scope: Scope }) {
     </form>
     {pending && <p role="alert">Save outcome uncertain. Reload history or retry the same revision.</p>}
     {status && <p role="status">{status}</p>}
-    {!loading && !error && history.length > 0 && <SupervisorCycleReviews key={url + query} scope={scope} history={history}/>}
     {!loading && !error && history.length > 0 && <details><summary>Ideal cycle revision history</summary>{history.map(item => <p key={item.cycleRevisionId}>Revision {item.revisionNumber}: {item.idealCycleSeconds} seconds/piece · {item.enteredBy} · {formatReportTimestamp(item.recordedAtUtc)} · {item.productionOrder ?? "No order"} · {item.partNumber ?? "No part"} / {item.operation ?? "No operation"} · {item.revisionReason || "Initial declaration"}</p>)}</details>}
-  </section>;
+  </section>
+  <div hidden={workspaceView === "cycle" || workspaceView === "hidden"}>
+    {loading ? <p>Loading ideal cycle reviews…</p> : error ? <p role="alert">{error}</p> : history.length === 0 ? <p>No ideal cycle revisions to review.</p> : null}
+    {!loading && !error && history.length > 0 && <SupervisorCycleReviews key={url + query} scope={scope} history={history}/>}
+  </div></>;
 }
