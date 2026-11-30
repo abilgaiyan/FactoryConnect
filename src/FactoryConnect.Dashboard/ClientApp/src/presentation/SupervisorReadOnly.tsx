@@ -97,7 +97,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
   const [selectedKey, setSelectedKey] = useState("");
   const [activeView, setActiveView] = useState<"overview" | "production" | "cycle" | "targets" | "activity" | "reviews" | "diagnostics">("overview");
   const [cycleVisited, setCycleVisited] = useState(false);
-  useEffect(() => { if (activeView === "cycle") setCycleVisited(true); }, [activeView]);
+  useEffect(() => { if (activeView === "cycle" || activeView === "reviews") setCycleVisited(true); }, [activeView]);
   const occurrences = overview.groups.flatMap(group => group.machines.flatMap(machine => machine.shifts.map(occurrence => ({ machine, occurrence }))));
   const selected = occurrences.find(({ machine, occurrence }) => occurrenceKey(machine, occurrence) === selectedKey);
   const oeeBlockers = new Map<string, { count: number; firstOccurrenceKey: string }>();
@@ -196,7 +196,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
         shiftId: selected.occurrence.shift.shiftId,
         startsAtUtc: selected.occurrence.shift.startsAtUtc,
         endsAtUtc: selected.occurrence.shift.endsAtUtc }} /></div>
-      <div hidden={activeView !== "cycle"}>{(activeView === "cycle" || cycleVisited) && <SupervisorIdealCycle key={`cycle:${selectedKey}`} scope={{
+      <div hidden={activeView !== "cycle" && activeView !== "reviews"}>{(activeView === "cycle" || activeView === "reviews" || cycleVisited) && <SupervisorIdealCycle key={`cycle:${selectedKey}`} workspaceView={activeView === "cycle" || activeView === "reviews" ? activeView : "hidden"} scope={{
         machineId: selected.machine.machineId,
         shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
         shiftId: selected.occurrence.shift.shiftId,
