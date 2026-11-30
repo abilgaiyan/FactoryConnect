@@ -89,16 +89,17 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
   const lastPage = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
   const currentPage = Math.min(page, lastPage);
   function openForm(key: string) {
-    setContextKey(key); setSeconds(""); setReason(""); setStatus(""); setOrder(""); setPart(null); setOperation(null); setOperations([]); setOperationOffset(0); setView("form");
+    setContextKey(key); setSeconds(key ? String(heads.get(key)?.idealCycleSeconds ?? "") : ""); setReason(""); setStatus(""); setOrder(""); setPart(null); setOperation(null); setOperations([]); setOperationOffset(0); setView("form");
   }
   const newKey = JSON.stringify([order.trim() || null, part?.partNumber ?? null, operation?.operationCode ?? null]);
-  const head = contextKey ? heads.get(contextKey) ?? null : heads.get(newKey) ?? null;
+  const duplicateContext = workspaceView !== "both" && !contextKey && heads.has(newKey);
+  const head = contextKey ? heads.get(contextKey) ?? null : workspaceView === "both" ? heads.get(newKey) ?? null : null;
   const missingContext = Boolean(contextKey && !head);
   const value = Number(seconds);
   const valid = /^(?:0|[1-9]\d*)(?:\.\d{1,3})?$/.test(seconds) && value > 0 && value <= 86400;
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (loading || saving || error || missingContext) return;
+    if (loading || saving || error || missingContext || (duplicateContext && !pending)) return;
     if (!pending && (!valid || (head && !reason.trim()))) { setStatus("Enter positive seconds (up to three decimal places) and a correction reason when revising."); return; }
     const id = pending?.id ?? crypto.randomUUID();
     const body = pending?.body ?? JSON.stringify({ cycleRevisionId: id, shiftScheduleAssignmentId: scope.shiftScheduleAssignmentId, shiftId: scope.shiftId, shiftStartsAtUtc: scope.startsAtUtc, shiftEndsAtUtc: scope.endsAtUtc, revisionNumber: (head?.revisionNumber ?? 0) + 1, expectedHeadRevisionId: head?.cycleRevisionId ?? null, idealCycleSeconds: value, productionOrder: head ? head.productionOrder : order.trim() || null, partNumber: head ? head.partNumber : part?.partNumber ?? null, operation: head ? head.operation : operation?.operationCode ?? null, revisionReason: reason.trim() || null });
@@ -122,17 +123,18 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
     </>}
     {(workspaceView === "both" || view === "form") && <>
     {loading ? <p>Loading ideal cycle…</p> : error ? <p role="alert">{error}</p> : head ? <p><strong>{head.idealCycleSeconds} seconds/piece</strong> · {Number((3600/head.idealCycleSeconds).toFixed(2))} pieces/hour · Revision {head.revisionNumber}</p> : <p>No ideal cycle time recorded.</p>}
-    <label>Production context<select value={contextKey} disabled={loading || saving || Boolean(error) || Boolean(pending)} onChange={e => {
+    {workspaceView === "both" && <label>Production context<select value={contextKey} disabled={loading || saving || Boolean(error) || Boolean(pending)} onChange={e => {
       setContextKey(e.target.value); setSeconds(""); setReason(""); setStatus("");
       setOrder(""); setPart(null); setOperation(null); setOperations([]); setOperationOffset(0);
     }}><option value="">New production context</option>
       {[...heads.entries()].map(([key, item]) => <option key={key} value={key}>{item.productionOrder ?? "No order"} · {item.partNumber ?? "No part"} · {item.operation ?? "No operation"}</option>)}
-    </select></label>
+    </select></label>}
+    {duplicateContext && !pending && <p role="alert">This production context already has an ideal cycle. Choose a different context or cancel and use Revise.</p>}
     {missingContext && <p role="alert">Selected context is unavailable. Select another context.</p>}
-    <form onSubmit={save}>
-      <fieldset disabled={loading || saving || Boolean(error) || missingContext}>
+    <form style={{display:"block",maxWidth:"900px"}} onSubmit={save}>
+      <fieldset style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,260px),1fr))",gap:"12px",minWidth:0}} disabled={loading || saving || Boolean(error) || missingContext}>
         <legend>{head ? "Correct ideal cycle time" : "Set ideal cycle time"}</legend>
-        {!contextKey && <fieldset disabled={Boolean(pending)}>
+        {!contextKey && <fieldset style={{gridColumn:"1 / -1",minWidth:0,display:"grid",gap:"8px"}} disabled={Boolean(pending)}>
           <legend>Production context (optional)</legend>
           <label>Production order<input maxLength={200} placeholder="e.g. WO-2026-001" value={order} onChange={e => setOrder(e.target.value)} /></label>
           {masterError && <p role="alert">{masterError}</p>}
@@ -162,11 +164,11 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
         {head && <p>Recorded context: {head.productionOrder ?? "No order"} · {head.partNumber ?? "No part"} · {head.operation ?? "No operation"}</p>}
         <label>Ideal cycle time (seconds per piece)<input placeholder="e.g. 450" required={!pending} disabled={Boolean(pending)} inputMode="decimal" value={seconds} onChange={e => setSeconds(e.target.value)} /></label>
         {valid && <p>{Number((value/60).toFixed(3))} minutes/piece · {Number((3600/value).toFixed(2))} theoretical pieces/hour</p>}
-        <label>Correction reason<textarea placeholder="e.g. Revised after tool change" required={Boolean(head) && !pending} disabled={Boolean(pending)} maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label>
-        <button type="submit">{pending ? "Retry same ideal cycle revision" : "Save ideal cycle time"}</button>
+        <label style={{gridColumn:"1 / -1"}}>Correction reason<textarea placeholder="e.g. Revised after tool change" required={Boolean(head) && !pending} disabled={Boolean(pending)} maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label>
+        <div style={{gridColumn:"1 / -1",display:"flex",flexWrap:"wrap",gap:"8px"}}><button type="submit" disabled={duplicateContext && !pending}>{pending ? "Retry same ideal cycle revision" : "Save ideal cycle time"}</button>
+    {workspaceView !== "both" && <button type="button" disabled={saving || Boolean(pending)} onClick={() => { setView("list"); setStatus(""); }}>Cancel</button>}</div>
       </fieldset>
     </form>
-    {workspaceView !== "both" && <button type="button" disabled={saving || Boolean(pending)} onClick={() => { setView("list"); setStatus(""); }}>Cancel</button>}
     </>}
     {workspaceView !== "both" && view === "list" && loading && <p>Loading ideal cycle…</p>}
     {workspaceView !== "both" && view === "list" && error && <p role="alert">{error}</p>}
