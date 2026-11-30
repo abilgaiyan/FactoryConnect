@@ -17,12 +17,13 @@ public sealed class SupervisorEffectiveCycleSelectionTests
             SupervisorCycleReviewDecision.Accepted, "reviewer", start.AddHours(1));
         SupervisorEffectiveCycleResult Resolve(SupervisorCycleDefaultSnapshot? value, params SupervisorCycleReview[] reviews)
             => SupervisorEffectiveCycleSelection.Select(cycle, new[] { cycle }, reviews, value, start.AddHours(2));
-        Assert.Equal(420m, Resolve(snapshot).Seconds);
-        Assert.Equal("automatic-initial", Resolve(snapshot).Source);
+        Assert.Equal(450m, Resolve(snapshot).Seconds);
+        Assert.Equal("operation-default", Resolve(snapshot).Source);
+        Assert.Equal("automatic-initial", Resolve(null).Source);
         Assert.Equal(600m, Resolve(snapshot with { OperationSeconds = null }, review with { Decision = SupervisorCycleReviewDecision.Rejected }).Seconds);
         Assert.Equal(420m, Resolve(snapshot, review).Seconds);
         Assert.Equal(450m, Resolve(snapshot, review with { Decision = SupervisorCycleReviewDecision.Rejected }).Seconds);
-        Assert.Equal(420m, Resolve(snapshot, review with { ReviewedAtUtc = start.AddHours(3) }).Seconds);
+        Assert.Equal(450m, Resolve(snapshot, review with { ReviewedAtUtc = start.AddHours(3) }).Seconds);
         Assert.Equal(420m, Resolve(null).Seconds);
         Assert.Null(Resolve(snapshot with { Operation = "OP-20" }, review with { Decision = SupervisorCycleReviewDecision.Rejected }).Seconds);
         Assert.Null(Resolve(snapshot, review, review with { ReviewId = Guid.NewGuid() }).Seconds);
