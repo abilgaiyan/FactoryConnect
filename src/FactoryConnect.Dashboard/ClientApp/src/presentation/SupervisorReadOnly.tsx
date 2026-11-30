@@ -249,7 +249,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
           </section>
           <SupervisorAcceptedProductionReadout key={`accepted:${selectedKey}`} machine={selected.machine} shift={selected.occurrence} />
           <SupervisorTargetAchievement key={`achievement:${selectedKey}`} machine={selected.machine} shift={selected.occurrence} />
-          <SupervisorQuantitySourceInspection key={`quantity:${selectedKey}`} machine={selected.machine} shift={selected.occurrence} />
+          {activeView === "diagnostics" && <SupervisorQuantitySourceInspection key={`quantity:${selectedKey}`} machine={selected.machine} shift={selected.occurrence} />}
           <button type="button" onClick={() => setActiveView("targets")}>View current shift target</button>
           <button type="button" onClick={() => setActiveView("production")}>View supervisor production entries</button>
         </section>
