@@ -104,7 +104,9 @@ export function SupervisorLocalReviewPanel({ scope, entries }: { readonly scope:
             <button type="button" disabled={busy || !reason.trim() || (pending !== null && (pending.entryId !== entry.entryId || pending.decision !== "Rejected"))} onClick={() => { void decide(entry.entryId, "Rejected"); }}>Reject locally</button>
             <button type="button" disabled={busy || pending !== null} onClick={() => { setSelected(""); setReason(""); }}>Cancel</button>
           </div> : <button type="button" disabled={busy || pending !== null} onClick={() => { setSelected(entry.entryId); setReason(""); }}>Review entry</button>}
-        <SupervisorLocalRevisionPanel machineId={scope.machineId} entry={entry} startsAtUtc={scope.startsAtUtc} endsAtUtc={scope.endsAtUtc} />
+        <details><summary>Corrections and revision history</summary>
+          <SupervisorLocalRevisionPanel machineId={scope.machineId} entry={entry} startsAtUtc={scope.startsAtUtc} endsAtUtc={scope.endsAtUtc} />
+        </details>
       </section>;
     })}</div>
     {!selected && <nav aria-label="Review pagination"><button type="button" disabled={currentPage === 0 || busy} onClick={() => setPage(currentPage - 1)}>Previous reviews</button><span>Page {currentPage + 1} of {lastPage + 1}</span><button type="button" disabled={currentPage >= lastPage || busy} onClick={() => setPage(currentPage + 1)}>Next reviews</button></nav>}
