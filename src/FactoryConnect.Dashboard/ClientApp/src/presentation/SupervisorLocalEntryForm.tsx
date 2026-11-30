@@ -334,6 +334,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     {entriesReadState !== "ready" ? null : entries.length === 0 ? <p>No saved entries returned for this exact shift. This does not prove zero production.</p> :
       filteredEntries.length === 0 ? <p>No saved entries match the review filters. Clear the filters to see all entries for this shift.</p> :
       <div style={{overflowX:"auto"}}><table style={{minWidth:"720px",tableLayout:"fixed"}}><colgroup><col style={{width:"24%"}}/><col style={{width:"18%"}}/><col style={{width:"15%"}}/><col style={{width:"12%"}}/><col style={{width:"13%"}}/><col style={{width:"18%"}}/></colgroup><thead><tr><th scope="col">Production order</th><th scope="col">Part</th><th scope="col">Operation</th><th scope="col">Good</th><th scope="col">Rejected</th><th scope="col">Details</th></tr></thead><tbody>{visibleEntries.map(entry => <tr key={entry.entryId}><td>{entry.productionOrder}</td><td>{entry.partNumber}</td><td>{entry.operation}</td><td>{entry.goodQuantity ?? "Not declared"}</td><td>{entry.rejectedQuantity ?? "Not declared"}</td><td>
+        <button type="button" onClick={() => { const panel = document.getElementById("local-declaration-review"); if (panel) { panel.dispatchEvent(new CustomEvent("open-declaration-review", { detail: entry.entryId })); panel.scrollIntoView?.({ block: "start" }); } }}>Open review</button>
         <details>
           <summary>View details</summary>
           <dl>
