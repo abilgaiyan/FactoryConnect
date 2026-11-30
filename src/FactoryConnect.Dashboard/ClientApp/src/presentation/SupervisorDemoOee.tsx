@@ -7,7 +7,7 @@ function validSeconds(value: unknown): number | null {
 }
 
 export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: ShiftPerformanceMachine; readonly occurrence: ShiftPerformanceShift }) {
-  const [result, setResult] = useState<{ availability: number | null; performance: number | null; quality: number | null; oee: number | null; good: number; rejected: number; actual: number | null; planned: number | null; ideal: number | null } | null>(null);
+  const [result, setResult] = useState<{ availability: number | null; performance: number | null; quality: number | null; oee: number | null; good: number; rejected: number; actual: number | null; planned: number | null; ideal: number | null; cycle: number | null } | null>(null);
   const [message, setMessage] = useState("");
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -40,7 +40,7 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
       const availability = Number.isFinite(av) && av >= 0 && av <= 1 ? av : null;
       const { performance, oee } = calculateDemoPerformance(availability, quality,
         body.actualProductionSeconds, body.plannedOperatingSeconds, e.idealProductionSeconds);
-      if (!controller.signal.aborted) { setResult({ availability, performance, quality, oee, good: e.goodQuantity, rejected: e.rejectedQuantity, actual: validSeconds(body.actualProductionSeconds), planned: validSeconds(body.plannedOperatingSeconds), ideal: validSeconds(e.idealProductionSeconds) }); setMessage(""); }
+      if (!controller.signal.aborted) { setResult({ availability, performance, quality, oee, good: e.goodQuantity, rejected: e.rejectedQuantity, actual: validSeconds(body.actualProductionSeconds), planned: validSeconds(body.plannedOperatingSeconds), ideal: validSeconds(e.idealProductionSeconds), cycle: validSeconds(e.idealCycleSeconds) }); setMessage(""); }
     }
     void load().catch((error: unknown) => { if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "Demo evidence unavailable."); });
     return () => controller.abort();
@@ -50,9 +50,10 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
     <p>Preview only: reported Availability, revision-pinned production time and supervisor-approved quantities. Missing or conflicting evidence remains unavailable. Independent reads are not a canonical OEE publication.</p>
     <button type="button" onClick={() => setRefresh(n => n + 1)}>Calculate demo OEE</button>
     {message && <p role="status">{message}</p>}
-    {result && <dl>{(["availability", "performance", "quality", "oee"] as const).map(key =>
-      <div key={key}><dt>{key === "oee" ? "OEE" : key[0]!.toUpperCase() + key.slice(1)}</dt><dd>{result[key] === null ? "Unavailable" : (result[key] * 100).toFixed(2) + "%"}</dd></div>)}</dl>}
-    {result && <><h3>Calculation inputs · demonstration evidence</h3><dl>
+    {result && <dl style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,180px),1fr))",gap:"12px"}}>{(["availability", "performance", "quality", "oee"] as const).map(key =>
+      <div key={key} style={{border:"1px solid #94a3b8",borderRadius:"8px",padding:"16px",minWidth:0}}><dt>{key === "oee" ? "OEE" : key[0]!.toUpperCase() + key.slice(1)}</dt><dd style={{fontSize:"1.65rem",fontWeight:700,margin:"8px 0 0"}}>{result[key] === null ? "Unavailable" : (result[key] * 100).toFixed(2) + "%"}</dd></div>)}</dl>}
+    {result && <><h3>Calculation inputs · demonstration evidence</h3><dl style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,220px),1fr))",gap:"12px"}}>
+      <div><dt>Effective ideal cycle</dt><dd>{result.cycle === null ? "Unavailable" : `${result.cycle} seconds/piece`}</dd></div>
       <div><dt>Planned operating time</dt><dd>{result.planned === null ? "Unavailable" : `${result.planned} seconds`}</dd></div>
       <div><dt>Actual production time</dt><dd>{result.actual === null ? "Unavailable" : `${result.actual} seconds`}</dd></div>
       <div><dt>Ideal production time</dt><dd>{result.ideal === null ? "Unavailable" : `${result.ideal} seconds`}</dd></div>
