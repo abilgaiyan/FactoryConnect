@@ -348,7 +348,7 @@ public static class SupervisorProductionEntryEndpoints
         Guid machineId, string assignmentId, string shiftId,
         DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
         string siteId, string processorId, ulong position,
-        HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
+        HttpContext context, IConfiguration configuration, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
         if (!CommissioningAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
@@ -385,6 +385,9 @@ public static class SupervisorProductionEntryEndpoints
         }
         catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException or InvalidOperationException)
         {
+            loggerFactory.CreateLogger("FactoryConnect.SupervisorDemo").LogError(ex,
+                "Approved demo evidence read failed for machine {MachineId}, shift {ShiftId}, position {Position}, trace {TraceId}",
+                machineId, shiftId, position, context.TraceIdentifier);
             return Results.Problem(statusCode: 503, title: "Approved demo evidence unavailable");
         }
     }
