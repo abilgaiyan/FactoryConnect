@@ -768,3 +768,40 @@ for (const scenario of ['Approved', 'Rejected', 'Retry', 'LostResponse']) {
     assert.equal(entry.goodQuantity,118);
   });
 }
+
+
+test('saved production row opens its exact declaration review without writing', async t => {
+  const { SupervisorLocalEntryForm } = await vite.ssrLoadModule('/src/presentation/SupervisorLocalEntryForm.tsx');
+  const previous = globalThis.fetch;
+  let writes = 0;
+  const entries = ['A','B'].map(id => ({
+    entryId:'row-review-'+id, machineId:source.machineId, shiftScheduleAssignmentId:first.shiftScheduleAssignmentId,
+    shiftId:first.shiftId, shiftStartsAtUtc:first.startsAtUtc, shiftEndsAtUtc:first.endsAtUtc,
+    productionOrder:'ROW-ORDER-'+id, partNumber:'PART', operation:'OP', enteredBy:'supervisor',
+    recordedAtUtc:first.endsAtUtc, note:null, goodQuantity:10, rejectedQuantity:1
+  }));
+  globalThis.fetch = async (url, options) => {
+    if (options?.method === 'POST') writes++;
+    return Response.json(String(url).includes('/entries?') ? entries : []);
+  };
+  t.after(() => { globalThis.fetch = previous; });
+  const h = await mountInDom(React.createElement(SupervisorLocalEntryForm, {
+    scope:{machineId:source.machineId, shiftScheduleAssignmentId:first.shiftScheduleAssignmentId,
+      shiftId:first.shiftId, startsAtUtc:first.startsAtUtc, endsAtUtc:first.endsAtUtc}
+  }));
+  t.after(() => h.dispose());
+  await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+  const row = Array.from(h.document.querySelectorAll('tr')).find(row => row.textContent.includes('ROW-ORDER-B'));
+  assert.ok(row);
+  const open = Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Open review');
+  assert.ok(open);
+  await h.click(open);
+  const panel = h.document.getElementById('local-declaration-review');
+  assert.match(panel.textContent, /Review production entry/);
+  assert.match(panel.textContent, /ROW-ORDER-B/);
+  assert.doesNotMatch(panel.textContent, /ROW-ORDER-A/);
+  assert.equal(button(h,'Approve locally').disabled,true);
+  await h.click(button(h,'Cancel'));
+  assert.match(panel.textContent, /ROW-ORDER-A/);
+  assert.equal(writes,0);
+});
