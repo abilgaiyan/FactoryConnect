@@ -92,11 +92,11 @@ export function SupervisorLocalReviewPanel({ scope, entries }: { readonly scope:
     <p role="status">Showing {visibleEntries.length} of {entries.length} declarations. Review status is local commissioning evidence only, not qualified OEE.</p>
     {visibleEntries.length === 0 && <p>No declarations match the selected review decision.</p>}
     </>}
-    <ul>{displayedEntries.map(entry => {
+    <div style={{display:"grid",gap:"12px"}}>{displayedEntries.map(entry => {
       const review = byEntry.get(entry.entryId);
       const decision = review?.decision ?? "Pending";
-      return <li key={entry.entryId}>
-        <p>{entry.productionOrder} · {entry.partNumber} · {entry.operation} · {entry.enteredBy} · Good {entry.goodQuantity ?? "Missing"} · Rejected {entry.rejectedQuantity ?? "Missing"} · <strong>{decision}</strong></p>
+      return <section key={entry.entryId} className="supervisor-detail">
+        <div style={{display:"flex",flexWrap:"wrap",justifyContent:"space-between",gap:"8px"}}><strong>{entry.productionOrder} · {entry.partNumber} · {entry.operation}</strong><strong>{decision}</strong></div><p>Good {entry.goodQuantity ?? "Missing"} · Rejected {entry.rejectedQuantity ?? "Missing"}</p><details><summary>Declaration author</summary><p>{entry.enteredBy}</p></details>
         {review?.decisionId ? <p>Reviewer: {review.reviewedBy} · UTC: {review.reviewedAtUtc} · Reason: {review.reason} · Decision ID: {review.decisionId}</p> :
           selected === entry.entryId ? <div>
             <label>Review reason<textarea required maxLength={2000} value={reason} disabled={busy || pending !== null} onChange={event => setReason(event.target.value)} /></label>
@@ -105,8 +105,8 @@ export function SupervisorLocalReviewPanel({ scope, entries }: { readonly scope:
             <button type="button" disabled={busy || pending !== null} onClick={() => { setSelected(""); setReason(""); }}>Cancel</button>
           </div> : <button type="button" disabled={busy || pending !== null} onClick={() => { setSelected(entry.entryId); setReason(""); }}>Review entry</button>}
         <SupervisorLocalRevisionPanel machineId={scope.machineId} entry={entry} startsAtUtc={scope.startsAtUtc} endsAtUtc={scope.endsAtUtc} />
-      </li>;
-    })}</ul>
+      </section>;
+    })}</div>
     {!selected && <nav aria-label="Review pagination"><button type="button" disabled={currentPage === 0 || busy} onClick={() => setPage(currentPage - 1)}>Previous reviews</button><span>Page {currentPage + 1} of {lastPage + 1}</span><button type="button" disabled={currentPage >= lastPage || busy} onClick={() => setPage(currentPage + 1)}>Next reviews</button></nav>}
     {selected && byEntry.get(selected)?.decisionId && <button type="button" disabled={busy || pending !== null} onClick={() => { setSelected(""); setReason(""); }}>Return to reviews</button>}
     </>}
