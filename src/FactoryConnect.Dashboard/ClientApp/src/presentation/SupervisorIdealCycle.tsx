@@ -10,6 +10,8 @@ type Revision = { cycleRevisionId: string; revisionNumber: number; idealCycleSec
 
 export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readonly scope: Scope; workspaceView?: "both" | "cycle" | "reviews" | "hidden" }) {
   const [contextKey, setContextKey] = useState("");
+  const [view, setView] = useState<"list" | "form">("list");
+  const [page, setPage] = useState(0);
   const [history, setHistory] = useState<Revision[]>([]);
   const [seconds, setSeconds] = useState("");
   const [parts, setParts] = useState<Part[]>([]);
@@ -70,7 +72,7 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
       if (controller.signal.aborted) return;
       setHistory(body as Revision[]);
       if (pending && body.some((item: Revision) => item.cycleRevisionId === pending.id)) {
-        setPending(null); setSeconds(""); setReason(""); setStatus("Previous save confirmed.");
+        setPending(null); setSeconds(""); setReason(""); setView("list"); setStatus("Previous save confirmed.");
       }
     }).catch(e => { if (!controller.signal.aborted) setError(String(e)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -82,6 +84,12 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
     const key = keyOf(item);
     const previous = heads.get(key);
     if (!previous || item.revisionNumber > previous.revisionNumber) heads.set(key, item);
+  }
+  const rows = [...heads.entries()];
+  const lastPage = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
+  const currentPage = Math.min(page, lastPage);
+  function openForm(key: string) {
+    setContextKey(key); setSeconds(""); setReason(""); setStatus(""); setOrder(""); setPart(null); setOperation(null); setOperations([]); setOperationOffset(0); setView("form");
   }
   const newKey = JSON.stringify([order.trim() || null, part?.partNumber ?? null, operation?.operationCode ?? null]);
   const head = contextKey ? heads.get(contextKey) ?? null : heads.get(newKey) ?? null;
@@ -101,13 +109,18 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
         if ([400,401,403,409,422].includes(response.status)) { setPending(null); setRefresh(n => n + 1); }
         throw new Error(`Save not confirmed (HTTP ${response.status}). Reload history before another attempt.`);
       }
-      setPending(null); setContextKey(contextKey || newKey); setSeconds(""); setReason(""); setStatus("Ideal cycle revision saved."); setRefresh(n => n + 1);
+      setPending(null); setView("list"); setContextKey(contextKey || newKey); setSeconds(""); setReason(""); setStatus("Ideal cycle revision saved."); setRefresh(n => n + 1);
     } catch(e) { setStatus(String(e)); } finally { setSaving(false); }
   }
   return <><section hidden={workspaceView === "reviews" || workspaceView === "hidden"} className="supervisor-editor" aria-label="Shift ideal cycle time">
     <h2>Ideal cycle time</h2>
     <p>Seconds per piece for this shift. Declaration only; not qualified OEE evidence.</p>
     <button type="button" disabled={loading || saving} onClick={() => setRefresh(n => n + 1)}>Reload ideal cycle history</button>
+    {workspaceView !== "both" && view === "list" && <>
+      <div style={{display:"flex",gap:"8px",margin:"8px 0"}}><button type="button" disabled={loading || saving || Boolean(error) || Boolean(pending)} onClick={() => openForm("")}>New ideal cycle</button></div>
+      {!loading && !error && (rows.length === 0 ? <p>No ideal cycle time recorded.</p> : <><div style={{overflowX:"auto"}}><table><thead><tr><th>Production order</th><th>Part</th><th>Operation</th><th>Seconds/piece</th><th>Pieces/hour</th><th>Revision</th><th>Action</th></tr></thead><tbody>{rows.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(([key,item]) => <tr key={key}><td>{item.productionOrder ?? "—"}</td><td>{item.partNumber ?? "—"}</td><td>{item.operation ?? "—"}</td><td>{item.idealCycleSeconds}</td><td>{Number((3600/item.idealCycleSeconds).toFixed(2))}</td><td>{item.revisionNumber}</td><td><button type="button" disabled={saving || Boolean(pending)} onClick={() => openForm(key)}>Revise</button></td></tr>)}</tbody></table></div><nav aria-label="Ideal cycle pages"><button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage-1)}>Previous cycles</button><span>Page {currentPage+1} of {lastPage+1}</span><button type="button" disabled={currentPage === lastPage} onClick={() => setPage(currentPage+1)}>Next cycles</button></nav></>)}
+    </>}
+    {(workspaceView === "both" || view === "form") && <>
     {loading ? <p>Loading ideal cycle…</p> : error ? <p role="alert">{error}</p> : head ? <p><strong>{head.idealCycleSeconds} seconds/piece</strong> · {Number((3600/head.idealCycleSeconds).toFixed(2))} pieces/hour · Revision {head.revisionNumber}</p> : <p>No ideal cycle time recorded.</p>}
     <label>Production context<select value={contextKey} disabled={loading || saving || Boolean(error) || Boolean(pending)} onChange={e => {
       setContextKey(e.target.value); setSeconds(""); setReason(""); setStatus("");
@@ -153,6 +166,10 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
         <button type="submit">{pending ? "Retry same ideal cycle revision" : "Save ideal cycle time"}</button>
       </fieldset>
     </form>
+    {workspaceView !== "both" && <button type="button" disabled={saving || Boolean(pending)} onClick={() => { setView("list"); setStatus(""); }}>Cancel</button>}
+    </>}
+    {workspaceView !== "both" && view === "list" && loading && <p>Loading ideal cycle…</p>}
+    {workspaceView !== "both" && view === "list" && error && <p role="alert">{error}</p>}
     {pending && <p role="alert">Save outcome uncertain. Reload history or retry the same revision.</p>}
     {status && <p role="status">{status}</p>}
     {!loading && !error && history.length > 0 && <details><summary>Ideal cycle revision history</summary>{history.map(item => <p key={item.cycleRevisionId}>Revision {item.revisionNumber}: {item.idealCycleSeconds} seconds/piece · {item.enteredBy} · {formatReportTimestamp(item.recordedAtUtc)} · {item.productionOrder ?? "No order"} · {item.partNumber ?? "No part"} / {item.operation ?? "No operation"} · {item.revisionReason || "Initial declaration"}</p>)}</details>}
