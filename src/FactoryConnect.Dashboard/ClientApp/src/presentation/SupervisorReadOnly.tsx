@@ -95,7 +95,7 @@ function ShiftRead({ runtime, sourceIndex, day }: { readonly runtime: DashboardA
 
 function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerformanceOverview; readonly runtime: DashboardApplicationRuntime }) {
   const [selectedKey, setSelectedKey] = useState("");
-  const [activeView, setActiveView] = useState<"overview" | "production" | "cycle" | "targets" | "activity" | "diagnostics">("overview");
+  const [activeView, setActiveView] = useState<"overview" | "production" | "cycle" | "targets" | "activity" | "reviews" | "diagnostics">("overview");
   const [cycleVisited, setCycleVisited] = useState(false);
   useEffect(() => { if (activeView === "cycle") setCycleVisited(true); }, [activeView]);
   const occurrences = overview.groups.flatMap(group => group.machines.flatMap(machine => machine.shifts.map(occurrence => ({ machine, occurrence }))));
@@ -154,6 +154,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
         <button type="button" aria-pressed={activeView === "cycle"} onClick={() => setActiveView("cycle")}>Ideal cycle time</button>
         <button type="button" aria-pressed={activeView === "targets"} onClick={() => setActiveView("targets")}>Shift targets</button>
         <button type="button" aria-pressed={activeView === "activity"} onClick={() => setActiveView("activity")}>Machine activity</button>
+        <button type="button" aria-pressed={activeView === "reviews"} onClick={() => setActiveView("reviews")}>Reviews &amp; Corrections</button>
         <button type="button" aria-pressed={activeView === "diagnostics"} onClick={() => setActiveView("diagnostics")}>Technical details</button>
       </nav>
       <div hidden={activeView !== "overview"}>
@@ -190,7 +191,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
           <p>Production entry is a local commissioning workflow. Saved or locally approved declarations do not automatically become accepted CNC quantities or qualify OEE. Resolve missing reference-time, production quantity and quality evidence through the separate qualification process.</p>
         </section></details>
       </div>
-      <div hidden={activeView !== "production"}><SupervisorLocalEntryForm key={`entries:${selectedKey}`} scope={{ machineId: selected.machine.machineId,
+      <div hidden={activeView !== "production" && activeView !== "reviews"}><SupervisorLocalEntryForm key={`entries:${selectedKey}`} workspaceView={activeView === "production" || activeView === "reviews" ? activeView : "hidden"} onOpenReviews={() => setActiveView("reviews")} scope={{ machineId: selected.machine.machineId,
         shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
         shiftId: selected.occurrence.shift.shiftId,
         startsAtUtc: selected.occurrence.shift.startsAtUtc,
