@@ -38,7 +38,7 @@ public static class SupervisorEffectiveCycleSelection
             !string.IsNullOrWhiteSpace(context.ProductionOrder) &&
             !string.IsNullOrWhiteSpace(context.PartNumber) && !string.IsNullOrWhiteSpace(context.Operation))
             return new(eligible[0].IdealCycleSeconds, "automatic-initial", eligible[0].CycleRevisionId);
-        if (eligible.Length > 0) return new(null, "cycle-review-required", null);
+        if (eligible.Length > 0 && snapshot is null) return new(null, "cycle-review-required", null);
         if (snapshot is null) return new(null, "default-unavailable", null);
         if (snapshot.SnapshotId == Guid.Empty || snapshot.MachineId != context.MachineId ||
             snapshot.ShiftScheduleAssignmentId != context.ShiftScheduleAssignmentId ||
