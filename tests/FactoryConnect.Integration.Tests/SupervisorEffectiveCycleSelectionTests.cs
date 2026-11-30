@@ -27,7 +27,8 @@ public sealed class SupervisorEffectiveCycleSelectionTests
         Assert.Null(Resolve(snapshot with { Operation = "OP-20" }, review with { Decision = SupervisorCycleReviewDecision.Rejected }).Seconds);
         Assert.Null(Resolve(snapshot, review, review with { ReviewId = Guid.NewGuid() }).Seconds);
         var correction = cycle with { CycleRevisionId = Guid.NewGuid(), RevisionNumber = 2, IdealCycleSeconds = 500m, RecordedAtUtc = start.AddMinutes(30) };
-        var pending = SupervisorEffectiveCycleSelection.Select(cycle, new[] { cycle, correction }, Array.Empty<SupervisorCycleReview>(), snapshot, start.AddHours(2));
+        var pending = SupervisorEffectiveCycleSelection.Select(cycle, new[] { cycle, correction }, Array.Empty<SupervisorCycleReview>(), null, start.AddHours(2));
+        Assert.Equal(450m, SupervisorEffectiveCycleSelection.Select(cycle, new[] { cycle, correction }, Array.Empty<SupervisorCycleReview>(), snapshot, start.AddHours(2)).Seconds);
         Assert.Null(pending.Seconds);
         Assert.Equal("cycle-review-required", pending.Source);
         var retained = SupervisorEffectiveCycleSelection.Select(cycle, new[] { cycle, correction }, new[] { review }, snapshot, start.AddHours(2));
