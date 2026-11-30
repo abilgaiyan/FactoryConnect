@@ -26,6 +26,8 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
   const [partsLoading, setPartsLoading] = useState(true);
   const [operationsLoading, setOperationsLoading] = useState(false);
   const [order, setOrder] = useState("");
+  const [manualPart, setManualPart] = useState("");
+  const [manualOperation, setManualOperation] = useState("");
   const selectedPart = part?.partNumber ?? "";
   useEffect(() => {
     const controller = new AbortController();
@@ -92,9 +94,11 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
   const lastHistoryPage = Math.max(0, Math.ceil(history.length / pageSize) - 1);
   const currentHistoryPage = Math.min(historyPage, lastHistoryPage);
   function openForm(key: string) {
-    setContextKey(key); setSeconds(key ? String(heads.get(key)?.idealCycleSeconds ?? "") : ""); setReason(""); setStatus(""); setOrder(""); setPart(null); setOperation(null); setOperations([]); setOperationOffset(0); setView("form");
+    setContextKey(key); setSeconds(key ? String(heads.get(key)?.idealCycleSeconds ?? "") : ""); setReason(""); setStatus(""); setOrder(""); setManualPart(""); setManualOperation(""); setPart(null); setOperation(null); setOperations([]); setOperationOffset(0); setView("form");
   }
-  const newKey = JSON.stringify([order.trim() || null, part?.partNumber ?? null, operation?.operationCode ?? null]);
+  const contextPart = part?.partNumber ?? (manualPart.trim() || null);
+  const contextOperation = part ? operation?.operationCode ?? null : manualOperation.trim() || null;
+  const newKey = JSON.stringify([order.trim() || null, contextPart, contextOperation]);
   const duplicateContext = workspaceView !== "both" && !contextKey && heads.has(newKey);
   const head = contextKey ? heads.get(contextKey) ?? null : workspaceView === "both" ? heads.get(newKey) ?? null : null;
   const missingContext = Boolean(contextKey && !head);
@@ -105,7 +109,7 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
     if (loading || saving || error || missingContext || (duplicateContext && !pending)) return;
     if (!pending && (!valid || (head && !reason.trim()))) { setStatus("Enter positive seconds (up to three decimal places) and a correction reason when revising."); return; }
     const id = pending?.id ?? crypto.randomUUID();
-    const body = pending?.body ?? JSON.stringify({ cycleRevisionId: id, shiftScheduleAssignmentId: scope.shiftScheduleAssignmentId, shiftId: scope.shiftId, shiftStartsAtUtc: scope.startsAtUtc, shiftEndsAtUtc: scope.endsAtUtc, revisionNumber: (head?.revisionNumber ?? 0) + 1, expectedHeadRevisionId: head?.cycleRevisionId ?? null, idealCycleSeconds: value, productionOrder: head ? head.productionOrder : order.trim() || null, partNumber: head ? head.partNumber : part?.partNumber ?? null, operation: head ? head.operation : operation?.operationCode ?? null, revisionReason: reason.trim() || null });
+    const body = pending?.body ?? JSON.stringify({ cycleRevisionId: id, shiftScheduleAssignmentId: scope.shiftScheduleAssignmentId, shiftId: scope.shiftId, shiftStartsAtUtc: scope.startsAtUtc, shiftEndsAtUtc: scope.endsAtUtc, revisionNumber: (head?.revisionNumber ?? 0) + 1, expectedHeadRevisionId: head?.cycleRevisionId ?? null, idealCycleSeconds: value, productionOrder: head ? head.productionOrder : order.trim() || null, partNumber: head ? head.partNumber : contextPart, operation: head ? head.operation : contextOperation, revisionReason: reason.trim() || null });
     setPending({id, body}); setSaving(true); setStatus("");
     try {
       const response = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body});
@@ -128,7 +132,7 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
     {loading ? <p>Loading ideal cycle…</p> : error ? <p role="alert">{error}</p> : head ? <p><strong>{head.idealCycleSeconds} seconds/piece</strong> · {Number((3600/head.idealCycleSeconds).toFixed(2))} pieces/hour · Revision {head.revisionNumber}</p> : <p>No ideal cycle time recorded.</p>}
     {workspaceView === "both" && <label>Production context<select value={contextKey} disabled={loading || saving || Boolean(error) || Boolean(pending)} onChange={e => {
       setContextKey(e.target.value); setSeconds(""); setReason(""); setStatus("");
-      setOrder(""); setPart(null); setOperation(null); setOperations([]); setOperationOffset(0);
+      setOrder(""); setManualPart(""); setManualOperation(""); setPart(null); setOperation(null); setOperations([]); setOperationOffset(0);
     }}><option value="">New production context</option>
       {[...heads.entries()].map(([key, item]) => <option key={key} value={key}>{item.productionOrder ?? "No order"} · {item.partNumber ?? "No part"} · {item.operation ?? "No operation"}</option>)}
     </select></label>}
@@ -143,13 +147,17 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
           {masterError && <p role="alert">{masterError}</p>}
           <label>Part<select disabled={partsLoading} value={selectedPart} onChange={e => {
             const next = parts.find(p => p.partNumber === e.target.value) ?? null;
-            setPart(next); setOperation(null); setOperations([]); setOperationOffset(0); setOperationError(""); setSeconds(next ? String(next.idealCycleSeconds) : "");
+            setPart(next); setManualPart(""); setManualOperation(""); setOperation(null); setOperations([]); setOperationOffset(0); setOperationError(""); setSeconds(next ? String(next.idealCycleSeconds) : "");
           }}><option value="">Manual cycle entry</option>
             {part && !parts.some(p => p.partNumber === selectedPart) && <option value={selectedPart}>{selectedPart} — {part.displayName}</option>}
             {parts.map(p => <option key={p.partNumber} value={p.partNumber}>{p.partNumber} — {p.displayName}</option>)}
           </select></label>
           <button type="button" disabled={partsLoading || partOffset === 0} onClick={() => setPartOffset(v => Math.max(0, v - pageSize))}>Previous parts</button>
           <button type="button" disabled={partsLoading || parts.length < pageSize} onClick={() => setPartOffset(v => v + pageSize)}>Next parts</button>
+          {!part && <>
+            <label>Part number<input maxLength={200} value={manualPart} onChange={e => setManualPart(e.target.value)} /></label>
+            <label>Operation<input maxLength={200} value={manualOperation} onChange={e => setManualOperation(e.target.value)} /></label>
+          </>}
           {part && <>
             {operationError && <p role="alert">{operationError}</p>}
             <label>Operation<select disabled={operationsLoading} value={operation?.operationCode ?? ""} onChange={e => {
