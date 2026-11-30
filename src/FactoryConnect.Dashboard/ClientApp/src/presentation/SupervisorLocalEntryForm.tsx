@@ -276,8 +276,8 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     </form></>}
     {status && <p role="status">{status}</p>}
     {view === "list" && <>
-      <button type="button" disabled={loading || entriesReadState !== "ready"} onClick={() => { setStatus(""); setView("new"); }}>New entry</button>
-      <button type="button" disabled={loading} onClick={() => { setEntriesReadState("loading"); void refresh().then(() => setStatus("Entries refreshed."), error => { setEntriesReadState("error"); setStatus(String(error)); }); }}>Refresh entries</button>
+      <div style={{display:"flex",flexWrap:"wrap",gap:"8px"}}><button type="button" disabled={loading || entriesReadState !== "ready"} onClick={() => { setStatus(""); setView("new"); }}>New entry</button>
+      <button type="button" disabled={loading} onClick={() => { setEntriesReadState("loading"); void refresh().then(() => setStatus("Entries refreshed."), error => { setEntriesReadState("error"); setStatus(String(error)); }); }}>Refresh entries</button></div>
     <h3>Saved entries {entriesReadState === "ready" ? `(${filteredEntries.length} of ${entries.length})` : "(unverified)"}</h3>
     {entriesReadState === "loading" && <p role="status">Loading saved entries for this shift…</p>}
     {entriesReadState === "error" && <p role="alert">Saved-entry history is unavailable. An empty list cannot be interpreted as no production. Refresh entries to retry.</p>}
