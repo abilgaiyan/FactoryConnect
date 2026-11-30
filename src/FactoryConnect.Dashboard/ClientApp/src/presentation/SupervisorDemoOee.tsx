@@ -2,8 +2,12 @@ import { useEffect, useState } from "react";
 import { calculateDemoPerformance } from "./supervisor-demo-calculation.ts";
 import type { ShiftPerformanceMachine, ShiftPerformanceShift } from "./shift-performance-model.ts";
 
+function validSeconds(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: ShiftPerformanceMachine; readonly occurrence: ShiftPerformanceShift }) {
-  const [result, setResult] = useState<{ availability: number | null; performance: number | null; quality: number | null; oee: number | null } | null>(null);
+  const [result, setResult] = useState<{ availability: number | null; performance: number | null; quality: number | null; oee: number | null; good: number; rejected: number; actual: number | null; planned: number | null; ideal: number | null } | null>(null);
   const [message, setMessage] = useState("");
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -33,7 +37,7 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
       const availability = Number.isFinite(av) && av >= 0 && av <= 1 ? av : null;
       const { performance, oee } = calculateDemoPerformance(availability, quality,
         body.actualProductionSeconds, body.plannedOperatingSeconds, e.idealProductionSeconds);
-      if (!controller.signal.aborted) { setResult({ availability, performance, quality, oee }); setMessage(""); }
+      if (!controller.signal.aborted) { setResult({ availability, performance, quality, oee, good: e.goodQuantity, rejected: e.rejectedQuantity, actual: validSeconds(body.actualProductionSeconds), planned: validSeconds(body.plannedOperatingSeconds), ideal: validSeconds(e.idealProductionSeconds) }); setMessage(""); }
     }
     void load().catch((error: unknown) => { if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "Demo evidence unavailable."); });
     return () => controller.abort();
@@ -45,5 +49,13 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
     {message && <p role="status">{message}</p>}
     {result && <dl>{(["availability", "performance", "quality", "oee"] as const).map(key =>
       <div key={key}><dt>{key === "oee" ? "OEE" : key[0]!.toUpperCase() + key.slice(1)}</dt><dd>{result[key] === null ? "Unavailable" : (result[key] * 100).toFixed(2) + "%"}</dd></div>)}</dl>}
+    {result && <><h3>Calculation inputs · demonstration evidence</h3><dl>
+      <div><dt>Planned operating time</dt><dd>{result.planned === null ? "Unavailable" : `${result.planned} seconds`}</dd></div>
+      <div><dt>Actual production time</dt><dd>{result.actual === null ? "Unavailable" : `${result.actual} seconds`}</dd></div>
+      <div><dt>Ideal production time</dt><dd>{result.ideal === null ? "Unavailable" : `${result.ideal} seconds`}</dd></div>
+      <div><dt>Good quantity</dt><dd>{result.good}</dd></div>
+      <div><dt>Rejected quantity</dt><dd>{result.rejected}</dd></div>
+      <div><dt>Total quantity</dt><dd>{result.good + result.rejected}</dd></div>
+    </dl></>}
   </section>;
 }
