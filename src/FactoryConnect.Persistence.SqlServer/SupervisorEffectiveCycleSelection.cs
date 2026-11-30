@@ -34,7 +34,7 @@ public static class SupervisorEffectiveCycleSelection
             r.RecordedAtUtc.Offset != TimeSpan.Zero || !Valid(r.IdealCycleSeconds)))
             return new(null, "invalid-cycle-evidence", null);
         var eligible = scoped.Where(r => !rejected.Contains(r.CycleRevisionId)).ToArray();
-        if (eligible.Length > 0 && scoped.Length == 1 && eligible[0].RevisionNumber == 1 &&
+        if (snapshot is null && eligible.Length > 0 && scoped.Length == 1 && eligible[0].RevisionNumber == 1 &&
             !string.IsNullOrWhiteSpace(context.ProductionOrder) &&
             !string.IsNullOrWhiteSpace(context.PartNumber) && !string.IsNullOrWhiteSpace(context.Operation))
             return new(eligible[0].IdealCycleSeconds, "automatic-initial", eligible[0].CycleRevisionId);
