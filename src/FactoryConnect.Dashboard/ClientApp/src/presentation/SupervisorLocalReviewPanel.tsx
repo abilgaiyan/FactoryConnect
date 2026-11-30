@@ -72,7 +72,7 @@ export function SupervisorLocalReviewPanel({ scope, entries }: { readonly scope:
     finally { setBusy(false); }
   }
 
-  return <section aria-label="Local declaration review">
+  return <section id="local-declaration-review" aria-label="Local declaration review">
     <h3>{selected ? "Review production entry" : "Declaration review"} · local commissioning only</h3>
     {reviewReadState === "ready" ? <p>Pending: {pendingCount} · Approved: {approvedCount} · Rejected: {rejectedCount}. Decisions are immutable local review records, not authenticated factory approvals or qualified OEE evidence.</p> : <p role={reviewReadState === "error" ? "alert" : "status"}>Review decisions {reviewReadState === "error" ? "unavailable" : "loading"}; approval status cannot be inferred as Pending. Refresh reviews to retry.</p>}
     <button type="button" disabled={busy} onClick={() => {
