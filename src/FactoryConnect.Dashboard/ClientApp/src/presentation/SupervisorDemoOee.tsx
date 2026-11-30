@@ -18,9 +18,12 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
     const shift = occurrence.shift;
     const revision = occurrence.sourceRevision;
     if (!revision) { setMessage("No reporting revision for this shift."); return; }
+    if (revision.machineId.toLowerCase() !== machine.machineId.toLowerCase() || revision.streamKey !== "metric-inputs") {
+      setMessage("Reporting revision does not match the selected machine input stream."); return;
+    }
     const params = new URLSearchParams({ assignmentId: shift.shiftScheduleAssignmentId, shiftId: shift.shiftId,
       shiftStartsAtUtc: shift.startsAtUtc, shiftEndsAtUtc: shift.endsAtUtc,
-      siteId: machine.siteId, processorId: machine.processorId, position: String(revision.position) });
+      siteId: machine.siteId, processorId: revision.processorId, position: String(revision.position) });
     async function load() {
       const response = await fetch(`/api/supervisor/v1/machines/${encodeURIComponent(machine.machineId)}/approved-demo-evidence?${params}`, { signal: controller.signal, cache: "no-store" });
       if (!response.ok) throw new Error("Demo evidence unavailable or disabled.");
