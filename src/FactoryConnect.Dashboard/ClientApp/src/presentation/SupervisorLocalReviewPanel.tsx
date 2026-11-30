@@ -6,12 +6,13 @@ type Declaration = { entryId: string; productionOrder: string; partNumber: strin
 type Review = { entryId: string; decisionId: string | null; decision: "Pending" | "Approved" | "Rejected"; reason: string | null; reviewedBy: string | null; reviewedAtUtc: string | null };
 type Pending = { entryId: string; decisionId: string; decision: "Approved" | "Rejected"; reason: string };
 
-export function SupervisorLocalReviewPanel({ scope, entries }: { readonly scope: Scope; readonly entries: readonly Declaration[] }) {
+export function SupervisorLocalReviewPanel({ scope, entries, onSelectionChange }: { readonly scope: Scope; readonly entries: readonly Declaration[]; readonly onSelectionChange?: (selected: boolean) => void }) {
   const [reviews, setReviews] = useState<Review[]>([]);
   const [reviewReadState, setReviewReadState] = useState<"loading" | "ready" | "error">("loading");
   const [status, setStatus] = useState("");
   const [reason, setReason] = useState("");
   const [selected, setSelected] = useState("");
+  useEffect(() => { onSelectionChange?.(Boolean(selected)); }, [selected, onSelectionChange]);
   const [page, setPage] = useState(0);
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
