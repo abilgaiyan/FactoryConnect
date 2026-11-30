@@ -22,6 +22,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
   const unresolved = unresolvedEntries.get(scopeKey);
   const [view, setView] = useState<"list" | "new">(unresolved ? "new" : "list");
   const [page, setPage] = useState(0);
+  const [reviewSelected, setReviewSelected] = useState(false);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [entriesReadState, setEntriesReadState] = useState<"loading" | "ready" | "error">("loading");
   const [order, setOrder] = useState(unresolved?.order ?? "");
@@ -276,6 +277,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
     </form></>}
     {status && <p role="status">{status}</p>}
     {view === "list" && <>
+      <div hidden={reviewSelected}>
       <div style={{display:"flex",flexWrap:"wrap",gap:"8px"}}><button type="button" disabled={loading || entriesReadState !== "ready"} onClick={() => { setStatus(""); setView("new"); }}>New entry</button>
       <button type="button" disabled={loading} onClick={() => { setEntriesReadState("loading"); void refresh().then(() => setStatus("Entries refreshed."), error => { setEntriesReadState("error"); setStatus(String(error)); }); }}>Refresh entries</button></div>
     <h3>Saved entries {entriesReadState === "ready" ? `(${filteredEntries.length} of ${entries.length})` : "(unverified)"}</h3>
@@ -358,7 +360,8 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
       <span>Page {currentPage + 1} of {lastPage + 1}</span>
       <button type="button" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Next entries</button>
     </nav>}
-    {entriesReadState === "ready" && <SupervisorLocalReviewPanel scope={scope} entries={entries} />}
+    </div>
+    {entriesReadState === "ready" && <SupervisorLocalReviewPanel scope={scope} entries={entries} onSelectionChange={setReviewSelected} />}
     </>}
   </section>;
 }
