@@ -326,7 +326,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
       </table>
     </section>}
     </details>
-    {entriesReadState === "ready" && <SupervisorLocalReviewPanel scope={scope} entries={entries} />}
+
     <details><summary>Advanced production evidence</summary>
     <SupervisorAcceptedIdealTime scope={scope} />
     {entriesReadState === "ready" && entries.length > 0 && <SupervisorDeclaredIdealTime scope={scope} entries={entries} />}
@@ -357,6 +357,7 @@ export function SupervisorLocalEntryForm({ scope }: { readonly scope: Scope }) {
       <span>Page {currentPage + 1} of {lastPage + 1}</span>
       <button type="button" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Next entries</button>
     </nav>}
+    {entriesReadState === "ready" && <SupervisorLocalReviewPanel scope={scope} entries={entries} />}
     </>}
   </section>;
 }
