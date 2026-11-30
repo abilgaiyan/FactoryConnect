@@ -795,7 +795,10 @@ test('saved production row opens its exact declaration review without writing', 
   assert.ok(row);
   const open = Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Open review');
   assert.ok(open);
+  const listWrapper = row.closest('table').parentElement.parentElement;
+  assert.equal(listWrapper.hidden,false);
   await h.click(open);
+  assert.equal(listWrapper.hidden,true);
   const panel = h.document.getElementById('local-declaration-review');
   assert.match(panel.textContent, /Review production entry/);
   assert.match(panel.textContent, /ROW-ORDER-B/);
@@ -803,5 +806,7 @@ test('saved production row opens its exact declaration review without writing', 
   assert.equal(button(h,'Approve locally').disabled,true);
   await h.click(button(h,'Cancel'));
   assert.match(panel.textContent, /ROW-ORDER-A/);
+  assert.equal(listWrapper.hidden,false);
+  assert.ok(row.isConnected);
   assert.equal(writes,0);
 });
