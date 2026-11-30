@@ -12,6 +12,7 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
   const [contextKey, setContextKey] = useState("");
   const [view, setView] = useState<"list" | "form">("list");
   const [page, setPage] = useState(0);
+  const [historyPage, setHistoryPage] = useState(0);
   const [history, setHistory] = useState<Revision[]>([]);
   const [seconds, setSeconds] = useState("");
   const [parts, setParts] = useState<Part[]>([]);
@@ -88,6 +89,8 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
   const rows = [...heads.entries()];
   const lastPage = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
   const currentPage = Math.min(page, lastPage);
+  const lastHistoryPage = Math.max(0, Math.ceil(history.length / pageSize) - 1);
+  const currentHistoryPage = Math.min(historyPage, lastHistoryPage);
   function openForm(key: string) {
     setContextKey(key); setSeconds(key ? String(heads.get(key)?.idealCycleSeconds ?? "") : ""); setReason(""); setStatus(""); setOrder(""); setPart(null); setOperation(null); setOperations([]); setOperationOffset(0); setView("form");
   }
@@ -174,7 +177,12 @@ export function SupervisorIdealCycle({ scope, workspaceView = "both" }: { readon
     {workspaceView !== "both" && view === "list" && error && <p role="alert">{error}</p>}
     {pending && <p role="alert">Save outcome uncertain. Reload history or retry the same revision.</p>}
     {status && <p role="status">{status}</p>}
-    {!loading && !error && history.length > 0 && <details><summary>Ideal cycle revision history</summary>{history.map(item => <p key={item.cycleRevisionId}>Revision {item.revisionNumber}: {item.idealCycleSeconds} seconds/piece · {item.enteredBy} · {formatReportTimestamp(item.recordedAtUtc)} · {item.productionOrder ?? "No order"} · {item.partNumber ?? "No part"} / {item.operation ?? "No operation"} · {item.revisionReason || "Initial declaration"}</p>)}</details>}
+    {!loading && !error && history.length > 0 && <details><summary>Ideal cycle revision history</summary>
+      <div style={{overflowX:"auto"}}><table aria-label="Ideal cycle revision history"><thead><tr><th>Production order</th><th>Part</th><th>Operation</th><th>Revision</th><th>Seconds/piece</th><th>Pieces/hour</th><th>Entered by</th><th>Recorded at</th><th>Reason</th></tr></thead><tbody>
+        {history.slice(currentHistoryPage * pageSize, (currentHistoryPage + 1) * pageSize).map(item => <tr key={item.cycleRevisionId}><td>{item.productionOrder ?? "No order"}</td><td>{item.partNumber ?? "No part"}</td><td>{item.operation ?? "No operation"}</td><td>Revision {item.revisionNumber}</td><td>{item.idealCycleSeconds}</td><td>{Number((3600/item.idealCycleSeconds).toFixed(2))}</td><td>{item.enteredBy}</td><td>{formatReportTimestamp(item.recordedAtUtc)}</td><td>{item.revisionReason || "Initial declaration"}</td></tr>)}
+      </tbody></table></div>
+      <nav aria-label="Ideal cycle history pages"><button type="button" disabled={currentHistoryPage === 0} onClick={() => setHistoryPage(currentHistoryPage-1)}>Previous revisions</button><span>Page {currentHistoryPage+1} of {lastHistoryPage+1}</span><button type="button" disabled={currentHistoryPage === lastHistoryPage} onClick={() => setHistoryPage(currentHistoryPage+1)}>Next revisions</button></nav>
+    </details>}
   </section>
   <div hidden={workspaceView === "cycle" || workspaceView === "hidden"}>
     {loading ? <p>Loading ideal cycle reviews…</p> : error ? <p role="alert">{error}</p> : history.length === 0 ? <p>No ideal cycle revisions to review.</p> : null}
