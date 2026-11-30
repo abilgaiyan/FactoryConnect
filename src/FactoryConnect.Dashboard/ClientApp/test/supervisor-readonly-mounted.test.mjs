@@ -791,7 +791,7 @@ test('saved production row opens its exact declaration review without writing', 
   }));
   t.after(() => h.dispose());
   await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
-  const row = Array.from(h.document.querySelectorAll('tr')).find(row => row.textContent.includes('ROW-ORDER-B'));
+  const row = Array.from(h.document.querySelectorAll('tr')).find(row => row.textContent.includes('ROW-ORDER-B') && Array.from(row.querySelectorAll('button')).some(b => b.textContent === 'Open review'));
   assert.ok(row);
   const open = Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Open review');
   assert.ok(open);
