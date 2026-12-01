@@ -65,6 +65,15 @@ public sealed class SqlServerSupervisorProductionEntryRevisionStore
             END
             ELSE
             BEGIN
+                IF EXISTS (SELECT 1 FROM dbo.SupervisorProductionEntry e
+                    
+                    CROSS APPLY (SELECT TOP (1) h.IsCompleted
+                        FROM dbo.SupervisorShiftCompletion h WITH (UPDLOCK, HOLDLOCK)
+                        WHERE h.MachineId = e.MachineId AND h.ShiftScheduleAssignmentId = e.ShiftScheduleAssignmentId
+                        AND h.ShiftId = e.ShiftId AND h.ShiftStartsAtUtc = e.ShiftStartsAtUtc
+                        AND h.ShiftEndsAtUtc = e.ShiftEndsAtUtc ORDER BY h.RevisionNumber DESC) head
+                    WHERE e.MachineId = @MachineId AND e.EntryId = @EntryId AND head.IsCompleted = 1)
+                    THROW 51032, 'Shift is completed; reopen before editing.', 1;
                 DECLARE @Head uniqueidentifier;
                 DECLARE @NumberAtHead int;
                 SELECT TOP (1) @Head = RevisionId, @NumberAtHead = RevisionNumber
