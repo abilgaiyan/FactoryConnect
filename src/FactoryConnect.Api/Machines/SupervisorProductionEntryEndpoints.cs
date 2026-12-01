@@ -27,6 +27,8 @@ public static class SupervisorProductionEntryEndpoints
 
     public static IEndpointRouteBuilder MapSupervisorProductionEntryEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/shift-completion-readiness", ReadShiftCompletionReadinessAsync)
+            .RequireAuthorization("OperationalRead").WithName("ReadShiftCompletionReadiness").WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/entries", ReadAsync).RequireAuthorization("OperationalRead")
             .WithName("ReadSupervisorProductionEntries")
             .WithGroupName("supervisor-local-v1")
@@ -490,6 +492,39 @@ public static class SupervisorProductionEntryEndpoints
         catch (Microsoft.Data.SqlClient.SqlException)
         {
             return Results.Problem(statusCode: 503, title: "Declared ideal time SQL read unavailable");
+        }
+    }
+
+    private static async Task<IResult> ReadShiftCompletionReadinessAsync(Guid machineId,
+        string assignmentId, string shiftId, DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
+        HttpContext context, IConfiguration configuration, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        if (!CommissioningAccess.Allows(context, configuration))
+            return Results.Problem(statusCode: 403, title: "Local commissioning access required");
+        if (machineId == Guid.Empty || string.IsNullOrWhiteSpace(assignmentId) || assignmentId.Length > 200 ||
+            string.IsNullOrWhiteSpace(shiftId) || shiftId.Length > 200 ||
+            shiftStartsAtUtc.Offset != TimeSpan.Zero || shiftEndsAtUtc.Offset != TimeSpan.Zero ||
+            shiftStartsAtUtc >= shiftEndsAtUtc || shiftEndsAtUtc - shiftStartsAtUtc > TimeSpan.FromDays(1))
+            return Results.BadRequest(new { reason = "InvalidExactShift" });
+        var now = clock.GetUtcNow();
+        var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return Results.Problem(statusCode: 503, title: "Commissioning SQL reader not configured");
+        try
+        {
+            var ended = shiftEndsAtUtc <= now;
+            var evidence = ended ? await new SqlServerSupervisorApprovedDemoEvidenceReader(connectionString)
+                .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken) : null;
+            return Results.Ok(new { machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc,
+                checkedAtUtc = now, scheduledShiftEnded = ended,
+                approvedSingleDeclaration = evidence is not null,
+                effectiveIdealCycleSeconds = evidence?.IdealCycleSeconds,
+                cycleSource = evidence?.CycleSource,
+                completionEligibilityEstablished = false });
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException or InvalidOperationException or ArgumentException)
+        {
+            return Results.Problem(statusCode: 503, title: "Shift readiness evidence unavailable");
         }
     }
 
