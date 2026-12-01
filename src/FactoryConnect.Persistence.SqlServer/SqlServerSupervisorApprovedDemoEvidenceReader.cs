@@ -29,6 +29,7 @@ public sealed class SqlServerSupervisorApprovedDemoEvidenceReader(string connect
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
         var result = await ReadCoreAsync(connection, transaction, machineId, assignmentId, shiftId, startsAtUtc, endsAtUtc, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return result;
     }
 
@@ -98,7 +99,6 @@ public sealed class SqlServerSupervisorApprovedDemoEvidenceReader(string connect
             var effective = SupervisorEffectiveCycleSelection.Select(cycleContext, cycles, reviews, snapshot, cut);
             result = result with { IdealCycleSeconds = effective.Seconds, CycleSource = effective.Source };
         }
-        await transaction.CommitAsync(cancellationToken);
         return result;
     }
 }
