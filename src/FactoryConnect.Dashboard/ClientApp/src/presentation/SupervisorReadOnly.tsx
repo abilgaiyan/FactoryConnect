@@ -382,7 +382,7 @@ function CompletionHistory({machine, occurrence}: {machine: ShiftPerformanceMach
       {page.items.length === 0 && <p>No completion revisions on this page.</p>}
       <button type="button" disabled={cursors.length === 1} onClick={() => setCursors(old => old.slice(0,-1))}>Previous</button>
       <span> Page {cursors.length} </span>
-      <button type="button" disabled={!page.hasMore} onClick={() => setCursors(old => [...old, page.items[page.items.length-1].revisionNumber])}>Next</button>
+      <button type="button" disabled={!page.hasMore || page.items.length === 0} onClick={() => { const last = page.items[page.items.length - 1]; if (page.hasMore && last) setCursors(old => [...old, last.revisionNumber]); }}>Next</button>
     </>}
   </section>;
 }
