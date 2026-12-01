@@ -28,6 +28,14 @@ public sealed class SqlServerSupervisorApprovedDemoEvidenceReader(string connect
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
+        var result = await ReadCoreAsync(connection, transaction, machineId, assignmentId, shiftId, startsAtUtc, endsAtUtc, cancellationToken);
+        return result;
+    }
+
+    internal static async Task<SupervisorApprovedDemoEvidence?> ReadCoreAsync(SqlConnection connection,
+        SqlTransaction transaction, Guid machineId, string assignmentId, string shiftId,
+        DateTimeOffset startsAtUtc, DateTimeOffset endsAtUtc, CancellationToken cancellationToken)
+    {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
