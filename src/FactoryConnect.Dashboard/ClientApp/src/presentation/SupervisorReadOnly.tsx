@@ -101,6 +101,28 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
   useEffect(() => { if (activeView === "cycle" || (activeView === "reviews" && reviewView === "cycle")) setCycleVisited(true); }, [activeView, reviewView]);
   const occurrences = overview.groups.flatMap(group => group.machines.flatMap(machine => machine.shifts.map(occurrence => ({ machine, occurrence }))));
   const selected = occurrences.find(({ machine, occurrence }) => occurrenceKey(machine, occurrence) === selectedKey);
+  const [editStatus, setEditStatus] = useState<{key: string; view: string; completed: boolean} | null>(null);
+  const editView = activeView === "production" || activeView === "cycle" || activeView === "targets" || activeView === "reviews";
+  useEffect(() => {
+    setEditStatus(null);
+    if (!selected || !editView) return;
+    const controller = new AbortController();
+    const shift = selected.occurrence.shift;
+    const machineId = selected.machine.machineId;
+    const query = new URLSearchParams({assignmentId: shift.shiftScheduleAssignmentId, shiftId: shift.shiftId, shiftStartsAtUtc: shift.startsAtUtc, shiftEndsAtUtc: shift.endsAtUtc});
+    void fetch(`/api/supervisor/v1/machines/${encodeURIComponent(machineId)}/shift-completion?${query}`, {signal:controller.signal,cache:"no-store",redirect:"error"})
+      .then(async response => {
+        if (!response.ok) throw new Error("Completion status unavailable");
+        const body = await response.json();
+        if (body.machineId?.toLowerCase() !== machineId.toLowerCase() || body.assignmentId !== shift.shiftScheduleAssignmentId ||
+            body.shiftId !== shift.shiftId || Date.parse(body.shiftStartsAtUtc) !== Date.parse(shift.startsAtUtc) ||
+            Date.parse(body.shiftEndsAtUtc) !== Date.parse(shift.endsAtUtc) ||
+            !(body.current === null || typeof body.current?.isCompleted === "boolean")) throw new Error("Invalid completion status");
+        if (!controller.signal.aborted) setEditStatus({key:selectedKey,view:activeView,completed:body.current?.isCompleted === true});
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [selectedKey, activeView, reviewView, editView, selected?.machine.machineId, selected?.occurrence.shift.shiftScheduleAssignmentId, selected?.occurrence.shift.shiftId, selected?.occurrence.shift.startsAtUtc, selected?.occurrence.shift.endsAtUtc]);
+  const targetEditable = editStatus?.key === selectedKey && editStatus.view === activeView && !editStatus.completed;
   const oeeBlockers = new Map<string, { count: number; firstOccurrenceKey: string }>();
   for (const { machine, occurrence } of occurrences) {
     if (occurrence.oee.state === "calculated") continue;
@@ -226,7 +248,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
         startsAtUtc: selected.occurrence.shift.startsAtUtc,
         endsAtUtc: selected.occurrence.shift.endsAtUtc
       }} />}
-      {activeView === "targets" && <div><SupervisorLocalShiftTargets key={`targets:${selectedKey}`} scope={{
+      {activeView === "targets" && <div>{!targetEditable && <p role="status">{editStatus?.key === selectedKey && editStatus.view === activeView && editStatus.completed ? "This shift is completed. Reopen the shift before making changes." : "Completion status not verified. Target editing is unavailable."}</p>}<SupervisorLocalShiftTargets key={`targets:${selectedKey}`} historyOnly={!targetEditable} scope={{
         machineId: selected.machine.machineId,
         shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
         shiftId: selected.occurrence.shift.shiftId,
@@ -412,7 +434,7 @@ function CompletionHistory({machine, occurrence, ready}: {machine: ShiftPerforma
       <p><strong>{page.current === null ? "Open — no completion recorded" : page.current.isCompleted ? "Completed" : "Reopened"}</strong>{page.current && " · Revision " + page.current.revisionNumber}</p>
       {page.current?.isCompleted && <label>Reopening reason <textarea maxLength={2000} value={reason} disabled={saving || pending !== null} onChange={event => setReason(event.target.value)} /></label>}
       <button type="button" disabled={saving || (!pending && (page.current?.isCompleted ? !reason.trim() : !ready))} onClick={() => void submit()}>{saving ? "Saving…" : pending ? "Retry completion request" : page.current?.isCompleted ? "Reopen shift" : "Complete shift"}</button>
-      <p>Local commissioning only. Completion records operational status; editing restrictions are not yet enforced.</p>
+      <p>Local commissioning only. Completion records operational status. Supervisor writes are subject to server-side completion guards.</p>
       <h3>Completion revision history</h3>
       <table><thead><tr><th>Revision</th><th>Status</th><th>Recorded by</th><th>Recorded UTC</th><th>Reason</th></tr></thead>
       <tbody>{page.items.map(item => <tr key={item.completionRevisionId}><td>{item.revisionNumber}</td><td>{item.isCompleted ? "Completed" : "Reopened"}</td><td>{item.recordedBy}</td><td>{item.recordedAtUtc}</td><td>{item.reason ?? "—"}</td></tr>)}</tbody></table>
