@@ -513,10 +513,13 @@ public static class SupervisorProductionEntryEndpoints
         try
         {
             var ended = shiftEndsAtUtc <= now;
+            var reviews = await new SqlServerSupervisorShiftReviewReadinessReader(connectionString)
+                .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken);
             var evidence = ended ? await new SqlServerSupervisorApprovedDemoEvidenceReader(connectionString)
                 .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken) : null;
             return Results.Ok(new { machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc,
                 checkedAtUtc = now, scheduledShiftEnded = ended,
+                productionReviews = reviews,
                 approvedSingleDeclaration = evidence is not null,
                 effectiveIdealCycleSeconds = evidence?.IdealCycleSeconds,
                 cycleSource = evidence?.CycleSource,
