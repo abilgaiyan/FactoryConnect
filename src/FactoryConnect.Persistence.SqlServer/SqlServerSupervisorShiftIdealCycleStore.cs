@@ -77,6 +77,13 @@ public sealed class SqlServerSupervisorShiftIdealCycleStore
             END
             ELSE
             BEGIN
+                -- Hold the completion head/range until this write commits.
+                IF (SELECT TOP (1) IsCompleted FROM dbo.SupervisorShiftCompletion WITH (UPDLOCK, HOLDLOCK)
+                    WHERE MachineId = @Machine AND ShiftScheduleAssignmentId = @Assignment
+                    AND ShiftId = @Shift AND ShiftStartsAtUtc = @Starts AND ShiftEndsAtUtc = @Ends
+                    ORDER BY RevisionNumber DESC) = 1
+                    THROW 51143, 'Shift is completed; reopen before editing.', 1;
+
                 DECLARE @Head uniqueidentifier, @HeadNumber int;
                 SELECT TOP (1) @Head = CycleRevisionId, @HeadNumber = RevisionNumber
                 FROM dbo.SupervisorShiftIdealCycle WITH (UPDLOCK, HOLDLOCK)
