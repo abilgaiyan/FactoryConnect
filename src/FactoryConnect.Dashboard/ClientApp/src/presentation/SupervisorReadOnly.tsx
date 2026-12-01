@@ -1,6 +1,6 @@
 import { SupervisorDemoOee } from "./SupervisorDemoOee.tsx";
 import { formatReportDate, formatReportTimestamp } from "./date-formatting.ts";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { DashboardApplicationRuntime } from "../application/application-runtime.ts";
 import { isProductionDayIdentity } from "../application/production-day-shift-reporting.ts";
 import { useShiftPerformanceOverview } from "../application/use-shift-performance-overview.ts";
@@ -196,7 +196,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
       {activeView === "completion" && <section className="supervisor-detail" aria-label="Shift completion readiness">
         <h2>Shift completion readiness</h2>
         <CompletionEvidence key={selectedKey} machine={selected.machine} occurrence={selected.occurrence} />
-        <p>Readiness checklist. Completion actions are not yet available in this workspace. Reporting status does not establish completion eligibility.</p>
+        <p>Readiness checklist. Completion actions revalidate evidence on the server. Reporting status does not establish completion eligibility.</p>
         <table aria-label="Reported metric readiness"><thead><tr><th>Metric</th><th>Reporting status</th></tr></thead><tbody>{([["Availability", selected.occurrence.availability], ["Performance", selected.occurrence.performance], ["Quality", selected.occurrence.quality], ["OEE", selected.occurrence.oee]] as const).map(([name, metric]) => <tr key={name}><td>{name}</td><td>{metric.state === "calculated" ? "Reported calculated" : metric.state === "missing" ? "Not returned" : metric.state === "insufficient-evidence" ? "Insufficient evidence" : "Unavailable"}</td></tr>)}</tbody></table>
         <h3>Supervisor checks</h3><p>Inspect the corresponding records for review details, cycle review status and target readiness.</p>
         <div style={{display:"flex",flexWrap:"wrap",gap:"8px"}}><button type="button" onClick={() => setActiveView("production")}>Inspect production entries</button><button type="button" onClick={() => setActiveView("cycle")}>Inspect ideal cycles</button><button type="button" onClick={() => setActiveView("targets")}>Inspect shift targets</button><button type="button" onClick={() => { setReviewView("production"); setActiveView("reviews"); }}>Inspect pending reviews</button><button type="button" onClick={() => setActiveView("activity")}>Inspect machine activity</button></div>
@@ -332,7 +332,7 @@ function CompletionEvidence({ machine, occurrence }: { readonly machine: ShiftPe
       <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Current cycle revisions without explicit review</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.unreviewedCurrentCycleCount} (not necessarily blockers; a sole applicable initial cycle may be automatic)</dd></div>
       <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Current shift target</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.currentTarget ? result.currentTarget.targetQuantity + " " + result.currentTarget.quantityUnit + " · Revision " + result.currentTarget.revisionNumber : "Not set"}</dd></div>
     </dl> : <p role="status">Checking server readiness…</p>}
-    <CompletionHistory key={JSON.stringify([machine.machineId, shift.shiftScheduleAssignmentId, shift.shiftId, shift.startsAtUtc, shift.endsAtUtc])} machine={machine} occurrence={occurrence} />
+    <CompletionHistory key={JSON.stringify([machine.machineId, shift.shiftScheduleAssignmentId, shift.shiftId, shift.startsAtUtc, shift.endsAtUtc])} machine={machine} occurrence={occurrence} ready={!!result && !error && result.scheduledShiftEnded && result.approvedSingleDeclaration && result.effectiveIdealCycleSeconds !== null && result.productionReviews.declarationCount === 1 && result.productionReviews.approvedCurrentReviews === 1} />
     <p>Counts refer to current revisions. Unreviewed cycle contexts may be unrelated to production or automatically applicable. Targets are planning data, not OEE evidence. Reads are not a common atomic snapshot; completion eligibility is not established.</p>
   </section>;
 }
@@ -340,12 +340,45 @@ function CompletionEvidence({ machine, occurrence }: { readonly machine: ShiftPe
 type CompletionHistoryItem = {completionRevisionId: string; revisionNumber: number; isCompleted: boolean; recordedBy: string; recordedAtUtc: string; reason: string | null};
 type CompletionHistoryPage = {current: CompletionHistoryItem | null; items: CompletionHistoryItem[]; hasMore: boolean};
 
-function CompletionHistory({machine, occurrence}: {machine: ShiftPerformanceMachine; occurrence: ShiftPerformanceShift}) {
+function CompletionHistory({machine, occurrence, ready}: {machine: ShiftPerformanceMachine; occurrence: ShiftPerformanceShift; ready: boolean}) {
   const shift = occurrence.shift;
   const [page, setPage] = useState<CompletionHistoryPage | null>(null);
   const [cursors, setCursors] = useState<(number | null)[]>([null]);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [writeError, setWriteError] = useState("");
+  const [pending, setPending] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  async function submit() {
+    if (inFlight.current || !page || (!pending && (page.current?.isCompleted ? !reason.trim() : !ready))) return;
+    const body = pending ?? JSON.stringify({completionRevisionId: crypto.randomUUID(),
+      expectedHeadRevisionId: page.current?.completionRevisionId ?? null,
+      shiftScheduleAssignmentId: shift.shiftScheduleAssignmentId, shiftId: shift.shiftId,
+      shiftStartsAtUtc: shift.startsAtUtc, shiftEndsAtUtc: shift.endsAtUtc,
+      revisionNumber: (page.current?.revisionNumber ?? 0) + 1,
+      isCompleted: !page.current?.isCompleted, reason: page.current?.isCompleted ? reason.trim() : null});
+    inFlight.current = true; setSaving(true); setPending(body); setWriteError("");
+    try {
+      const response = await fetch(`/api/supervisor/v1/machines/${encodeURIComponent(machine.machineId)}/shift-completion`, {
+        method:"POST", headers:{"Content-Type":"application/json","X-FC-Request":"shift-completion"}, body, redirect:"error"});
+      if (!response.ok) {
+        if ([400,401,403,409,422].includes(response.status)) {
+          setPending(null); setPage(null); setCursors([null]); setAttempt(n => n + 1);
+          setWriteError("Completion request rejected (HTTP " + response.status + "). Review current evidence and status.");
+          return;
+        }
+        throw new Error("Uncertain write outcome");
+      }
+      const receipt = await response.json();
+      if (receipt.completionRevisionId?.toLowerCase() !== JSON.parse(body).completionRevisionId.toLowerCase() ||
+          typeof receipt.alreadyExists !== "boolean") throw new Error("Invalid receipt");
+      setPending(null); setReason(""); setPage(null); setCursors([null]); setAttempt(n => n + 1);
+    } catch {
+      setWriteError("Completion outcome uncertain. Retry the identical request before starting another action.");
+    } finally {inFlight.current = false; setSaving(false);}
+  }
   const before = cursors[cursors.length - 1];
   useEffect(() => {
     const controller = new AbortController();
@@ -373,16 +406,20 @@ function CompletionHistory({machine, occurrence}: {machine: ShiftPerformanceMach
   }, [machine.machineId, shift.shiftScheduleAssignmentId, shift.shiftId, shift.startsAtUtc, shift.endsAtUtc, before, attempt]);
   return <section aria-label="Persisted shift completion">
     <h3>Shift completion status</h3>
-    <button type="button" onClick={() => {setCursors([null]); setAttempt(n => n + 1);}}>Refresh completion status</button>
+    {writeError && <p role="alert">{writeError}</p>}
+    <button type="button" disabled={saving || pending !== null} onClick={() => {setPage(null); setCursors([null]); setAttempt(n => n + 1);}}>Refresh completion status</button>
     {error ? <p role="alert">{error}</p> : !page ? <p role="status">Loading completion history…</p> : <>
       <p><strong>{page.current === null ? "Open — no completion recorded" : page.current.isCompleted ? "Completed" : "Reopened"}</strong>{page.current && " · Revision " + page.current.revisionNumber}</p>
+      {page.current?.isCompleted && <label>Reopening reason <textarea maxLength={2000} value={reason} disabled={saving || pending !== null} onChange={event => setReason(event.target.value)} /></label>}
+      <button type="button" disabled={saving || (!pending && (page.current?.isCompleted ? !reason.trim() : !ready))} onClick={() => void submit()}>{saving ? "Saving…" : pending ? "Retry completion request" : page.current?.isCompleted ? "Reopen shift" : "Complete shift"}</button>
+      <p>Local commissioning only. Completion records operational status; editing restrictions are not yet enforced.</p>
       <h3>Completion revision history</h3>
       <table><thead><tr><th>Revision</th><th>Status</th><th>Recorded by</th><th>Recorded UTC</th><th>Reason</th></tr></thead>
       <tbody>{page.items.map(item => <tr key={item.completionRevisionId}><td>{item.revisionNumber}</td><td>{item.isCompleted ? "Completed" : "Reopened"}</td><td>{item.recordedBy}</td><td>{item.recordedAtUtc}</td><td>{item.reason ?? "—"}</td></tr>)}</tbody></table>
       {page.items.length === 0 && <p>No completion revisions on this page.</p>}
-      <button type="button" disabled={cursors.length === 1} onClick={() => setCursors(old => old.slice(0,-1))}>Previous</button>
+      <button type="button" disabled={saving || pending !== null || cursors.length === 1} onClick={() => {setPage(null); setCursors(old => old.slice(0,-1));}}>Previous</button>
       <span> Page {cursors.length} </span>
-      <button type="button" disabled={!page.hasMore || page.items.length === 0} onClick={() => { const last = page.items[page.items.length - 1]; if (page.hasMore && last) setCursors(old => [...old, last.revisionNumber]); }}>Next</button>
+      <button type="button" disabled={saving || pending !== null || !page.hasMore || page.items.length === 0} onClick={() => { const last = page.items[page.items.length - 1]; if (page.hasMore && last) {setPage(null); setCursors(old => [...old, last.revisionNumber]);} }}>Next</button>
     </>}
   </section>;
 }
