@@ -78,6 +78,12 @@ public sealed class SqlServerSupervisorProductionEntryWriter
             END
             ELSE
             BEGIN
+                IF (SELECT TOP (1) IsCompleted FROM dbo.SupervisorShiftCompletion WITH (UPDLOCK, HOLDLOCK)
+                    WHERE MachineId = @MachineId AND ShiftScheduleAssignmentId = @AssignmentId
+                    AND ShiftId = @ShiftId AND ShiftStartsAtUtc = @Starts AND ShiftEndsAtUtc = @Ends
+                    ORDER BY RevisionNumber DESC) = 1
+                    THROW 51025, 'Shift is completed; reopen before entering production.', 1;
+
                 INSERT INTO dbo.SupervisorProductionEntry
                     (EntryId, MachineId, ShiftScheduleAssignmentId, ShiftId,
                      ShiftStartsAtUtc, ShiftEndsAtUtc, ProductionOrder, PartNumber,
