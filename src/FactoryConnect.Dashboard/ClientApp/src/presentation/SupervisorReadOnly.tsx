@@ -286,7 +286,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
 }
 
 function CompletionEvidence({ machine, occurrence }: { readonly machine: ShiftPerformanceMachine; readonly occurrence: ShiftPerformanceShift }) {
-  const [result, setResult] = useState<{scheduledShiftEnded: boolean; approvedSingleDeclaration: boolean; effectiveIdealCycleSeconds: number | null; cycleSource: string | null; productionReviews: {declarationCount: number; pendingCurrentReviews: number; rejectedCurrentReviews: number; approvedCurrentReviews: number}} | null>(null);
+  const [result, setResult] = useState<{scheduledShiftEnded: boolean; approvedSingleDeclaration: boolean; effectiveIdealCycleSeconds: number | null; cycleSource: string | null; currentCycleCount: number; unreviewedCurrentCycleCount: number; currentTarget: {targetRevisionId: string; revisionNumber: number; targetQuantity: number; quantityUnit: string} | null; productionReviews: {declarationCount: number; pendingCurrentReviews: number; rejectedCurrentReviews: number; approvedCurrentReviews: number}} | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const shift = occurrence.shift;
@@ -298,6 +298,12 @@ function CompletionEvidence({ machine, occurrence }: { readonly machine: ShiftPe
       .then(async response => {
         if (!response.ok) throw new Error("Readiness unavailable (HTTP " + response.status + ")");
         const body = await response.json();
+        const target = body?.currentTarget;
+        if (!body || !Number.isSafeInteger(body.currentCycleCount) || body.currentCycleCount < 0 ||
+          !Number.isSafeInteger(body.unreviewedCurrentCycleCount) || body.unreviewedCurrentCycleCount < 0 || body.unreviewedCurrentCycleCount > body.currentCycleCount ||
+          !(target === null || (target && typeof target.targetRevisionId === "string" && Number.isSafeInteger(target.revisionNumber) && target.revisionNumber > 0 &&
+            typeof target.targetQuantity === "number" && Number.isFinite(target.targetQuantity) && target.targetQuantity >= 0 && typeof target.quantityUnit === "string")))
+          throw new Error("Invalid cycle or target readiness");
         const reviews = body?.productionReviews;
         if (!reviews || ![reviews.declarationCount, reviews.pendingCurrentReviews, reviews.rejectedCurrentReviews, reviews.approvedCurrentReviews].every(n => Number.isSafeInteger(n) && n >= 0) ||
           reviews.declarationCount !== reviews.pendingCurrentReviews + reviews.rejectedCurrentReviews + reviews.approvedCurrentReviews)
@@ -322,8 +328,11 @@ function CompletionEvidence({ machine, occurrence }: { readonly machine: ShiftPe
       <dt>Rejected current reviews</dt><dd>{result.productionReviews.rejectedCurrentReviews}</dd>
       <dt>Single approved current declaration</dt><dd>{result.approvedSingleDeclaration ? "Verified for demonstration" : "Not established"}</dd>
       <dt>Effective ideal cycle</dt><dd>{result.effectiveIdealCycleSeconds === null ? "Unavailable" : result.effectiveIdealCycleSeconds + " seconds/piece"}{result.cycleSource ? " · " + result.cycleSource : ""}</dd>
+      <dt>Current ideal cycle contexts</dt><dd>{result.currentCycleCount}</dd>
+      <dt>Current cycle revisions without explicit review</dt><dd>{result.unreviewedCurrentCycleCount} (not necessarily blockers; a sole applicable initial cycle may be automatic)</dd>
+      <dt>Current shift target</dt><dd>{result.currentTarget ? result.currentTarget.targetQuantity + " " + result.currentTarget.quantityUnit + " · Revision " + result.currentTarget.revisionNumber : "Not set"}</dd>
     </dl> : <p role="status">Checking server readiness…</p>}
-    <p>Production review counts refer to current revisions only. Cycle reviews, multiple-declaration evidence and completion eligibility require separate validation. Reads are not a common atomic snapshot.</p>
+    <p>Counts refer to current revisions. Unreviewed cycle contexts may be unrelated to production or automatically applicable. Targets are planning data, not OEE evidence. Reads are not a common atomic snapshot; completion eligibility is not established.</p>
   </section>;
 }
 
