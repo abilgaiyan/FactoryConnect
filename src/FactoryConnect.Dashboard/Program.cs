@@ -152,6 +152,7 @@ string[] supervisorReviewReadPaths =
     "/api/supervisor/v1/machines/{machineId:guid}/accepted-ideal-time",
     "/api/supervisor/v1/machines/{machineId:guid}/accepted-quality",
     "/api/supervisor/v1/machines/{machineId:guid}/approved-demo-evidence",
+    "/api/supervisor/v1/machines/{machineId:guid}/shift-completion-readiness",
     "/api/supervisor/v1/machines/{machineId:guid}/declared-ideal-time",
     "/api/supervisor/v1/machines/{machineId:guid}/accepted-shift-production",
     "/api/supervisor/v1/machines/{machineId:guid}/quantity-source-cut",
