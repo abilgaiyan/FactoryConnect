@@ -27,6 +27,8 @@ public static class SupervisorProductionEntryEndpoints
 
     public static IEndpointRouteBuilder MapSupervisorProductionEntryEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/shift-completion", ReadShiftCompletionAsync)
+            .RequireAuthorization("OperationalRead").WithName("ReadShiftCompletion").WithGroupName("supervisor-local-v1");
         endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/shift-completion", AppendShiftCompletionAsync)
             .RequireAuthorization("SupervisorWrite").WithName("AppendShiftCompletion").WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/shift-completion-readiness", ReadShiftCompletionReadinessAsync)
@@ -100,6 +102,32 @@ public static class SupervisorProductionEntryEndpoints
             .RequireAuthorization("AdministratorWrite").WithName("PublishVerifiedSupervisorProduction")
             .WithGroupName("supervisor-local-v1");
         return endpoints;
+    }
+
+    private static async Task<IResult> ReadShiftCompletionAsync(Guid machineId, string assignmentId,
+        string shiftId, DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc, int? beforeRevision,
+        HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
+    {
+        if (!CommissioningAccess.Allows(context, configuration))
+            return Results.Problem(statusCode: 403, title: "Local commissioning access required");
+        var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return Results.Problem(statusCode: 503, title: "Commissioning SQL reader not configured");
+        try
+        {
+            var history = await new SqlServerSupervisorShiftCompletionStore(connectionString)
+                .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, beforeRevision, cancellationToken);
+            return Results.Ok(new { machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc,
+                history.Current, history.Items, history.HasMore });
+        }
+        catch (ArgumentException)
+        {
+            return Results.BadRequest(new { reason = "InvalidShiftCompletionScope" });
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException or InvalidOperationException)
+        {
+            return Results.Problem(statusCode: 503, title: "Shift completion history unavailable");
+        }
     }
 
     public sealed record ShiftCompletionRequest(Guid CompletionRevisionId, Guid? ExpectedHeadRevisionId,
