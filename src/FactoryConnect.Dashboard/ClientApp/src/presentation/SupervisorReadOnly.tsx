@@ -198,7 +198,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
         <CompletionEvidence key={selectedKey} machine={selected.machine} occurrence={selected.occurrence} />
         <p>Read-only checklist. Completion and reopening are not yet persisted. Reporting status does not establish completion eligibility.</p>
         <table aria-label="Reported metric readiness"><thead><tr><th>Metric</th><th>Reporting status</th></tr></thead><tbody>{([["Availability", selected.occurrence.availability], ["Performance", selected.occurrence.performance], ["Quality", selected.occurrence.quality], ["OEE", selected.occurrence.oee]] as const).map(([name, metric]) => <tr key={name}><td>{name}</td><td>{metric.state === "calculated" ? "Reported calculated" : metric.state === "missing" ? "Not returned" : metric.state === "insufficient-evidence" ? "Insufficient evidence" : "Unavailable"}</td></tr>)}</tbody></table>
-        <h3>Supervisor checks</h3><p>Declaration approval, effective cycle, pending corrections and target readiness are not verified by this checklist. Inspect the corresponding records.</p>
+        <h3>Supervisor checks</h3><p>Inspect the corresponding records for review details, cycle review status and target readiness.</p>
         <div style={{display:"flex",flexWrap:"wrap",gap:"8px"}}><button type="button" onClick={() => setActiveView("production")}>Inspect production entries</button><button type="button" onClick={() => setActiveView("cycle")}>Inspect ideal cycles</button><button type="button" onClick={() => setActiveView("targets")}>Inspect shift targets</button><button type="button" onClick={() => { setReviewView("production"); setActiveView("reviews"); }}>Inspect pending reviews</button><button type="button" onClick={() => setActiveView("activity")}>Inspect machine activity</button></div>
       </section>}
       {activeView === "reviews" && <nav className="supervisor-workspace-tabs" aria-label="Review categories">
@@ -286,7 +286,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
 }
 
 function CompletionEvidence({ machine, occurrence }: { readonly machine: ShiftPerformanceMachine; readonly occurrence: ShiftPerformanceShift }) {
-  const [result, setResult] = useState<{scheduledShiftEnded: boolean; approvedSingleDeclaration: boolean; effectiveIdealCycleSeconds: number | null; cycleSource: string | null} | null>(null);
+  const [result, setResult] = useState<{scheduledShiftEnded: boolean; approvedSingleDeclaration: boolean; effectiveIdealCycleSeconds: number | null; cycleSource: string | null; productionReviews: {declarationCount: number; pendingCurrentReviews: number; rejectedCurrentReviews: number; approvedCurrentReviews: number}} | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const shift = occurrence.shift;
@@ -298,6 +298,10 @@ function CompletionEvidence({ machine, occurrence }: { readonly machine: ShiftPe
       .then(async response => {
         if (!response.ok) throw new Error("Readiness unavailable (HTTP " + response.status + ")");
         const body = await response.json();
+        const reviews = body?.productionReviews;
+        if (!reviews || ![reviews.declarationCount, reviews.pendingCurrentReviews, reviews.rejectedCurrentReviews, reviews.approvedCurrentReviews].every(n => Number.isSafeInteger(n) && n >= 0) ||
+          reviews.declarationCount !== reviews.pendingCurrentReviews + reviews.rejectedCurrentReviews + reviews.approvedCurrentReviews)
+          throw new Error("Invalid production review counts");
         if (!body || body.machineId?.toLowerCase() !== machine.machineId.toLowerCase() || body.assignmentId !== shift.shiftScheduleAssignmentId || body.shiftId !== shift.shiftId ||
           Date.parse(body.shiftStartsAtUtc) !== Date.parse(shift.startsAtUtc) || Date.parse(body.shiftEndsAtUtc) !== Date.parse(shift.endsAtUtc) ||
           typeof body.scheduledShiftEnded !== "boolean" || typeof body.approvedSingleDeclaration !== "boolean" ||
@@ -312,10 +316,14 @@ function CompletionEvidence({ machine, occurrence }: { readonly machine: ShiftPe
     <button type="button" onClick={() => setAttempt(n => n + 1)}>Refresh readiness</button>
     {error ? <p role="alert">{error}</p> : result ? <dl>
       <dt>Scheduled shift end</dt><dd>{result.scheduledShiftEnded ? "Ended (server clock)" : "Not ended"}</dd>
+      <dt>Production declarations</dt><dd>{result.productionReviews.declarationCount}</dd>
+      <dt>Approved current reviews</dt><dd>{result.productionReviews.approvedCurrentReviews}</dd>
+      <dt>Pending current reviews</dt><dd>{result.productionReviews.pendingCurrentReviews}</dd>
+      <dt>Rejected current reviews</dt><dd>{result.productionReviews.rejectedCurrentReviews}</dd>
       <dt>Single approved current declaration</dt><dd>{result.approvedSingleDeclaration ? "Verified for demonstration" : "Not established"}</dd>
       <dt>Effective ideal cycle</dt><dd>{result.effectiveIdealCycleSeconds === null ? "Unavailable" : result.effectiveIdealCycleSeconds + " seconds/piece"}{result.cycleSource ? " · " + result.cycleSource : ""}</dd>
     </dl> : <p role="status">Checking server readiness…</p>}
-    <p>Multiple declarations, pending reviews and completion eligibility require separate validation.</p>
+    <p>Production review counts refer to current revisions only. Cycle reviews, multiple-declaration evidence and completion eligibility require separate validation. Reads are not a common atomic snapshot.</p>
   </section>;
 }
 
