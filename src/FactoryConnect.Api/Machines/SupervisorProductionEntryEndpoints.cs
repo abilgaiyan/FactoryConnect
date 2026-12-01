@@ -27,6 +27,8 @@ public static class SupervisorProductionEntryEndpoints
 
     public static IEndpointRouteBuilder MapSupervisorProductionEntryEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/shift-completion", AppendShiftCompletionAsync)
+            .RequireAuthorization("SupervisorWrite").WithName("AppendShiftCompletion").WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/shift-completion-readiness", ReadShiftCompletionReadinessAsync)
             .RequireAuthorization("OperationalRead").WithName("ReadShiftCompletionReadiness").WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/entries", ReadAsync).RequireAuthorization("OperationalRead")
@@ -98,6 +100,50 @@ public static class SupervisorProductionEntryEndpoints
             .RequireAuthorization("AdministratorWrite").WithName("PublishVerifiedSupervisorProduction")
             .WithGroupName("supervisor-local-v1");
         return endpoints;
+    }
+
+    public sealed record ShiftCompletionRequest(Guid CompletionRevisionId, Guid? ExpectedHeadRevisionId,
+        string ShiftScheduleAssignmentId, string ShiftId, DateTimeOffset ShiftStartsAtUtc,
+        DateTimeOffset ShiftEndsAtUtc, int RevisionNumber, bool IsCompleted, string? Reason);
+
+    private static async Task<IResult> AppendShiftCompletionAsync(Guid machineId, ShiftCompletionRequest request,
+        HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
+    {
+        if (context.Request.Headers["X-FC-Request"] != "shift-completion")
+            return Results.BadRequest(new { reason = "MissingRequestProtection" });
+        var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!CommissioningAccess.Allows(context, configuration) ||
+            !configuration.GetValue<bool>("SupervisorLocalEntry:EnableWrites") ||
+            context.User.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(actor) || actor.Length > 200)
+            return Results.Problem(statusCode: 403, title: "Local supervisor write authority required");
+        var connectionString = configuration["SupervisorLocalEntry:WriteConnectionString"];
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return Results.Problem(statusCode: 503, title: "Local supervisor writer not configured");
+        try
+        {
+            var revision = new SupervisorShiftCompletionRevision(request.CompletionRevisionId, machineId,
+                request.ShiftScheduleAssignmentId, request.ShiftId, request.ShiftStartsAtUtc, request.ShiftEndsAtUtc,
+                request.RevisionNumber, request.IsCompleted, actor, request.Reason);
+            var inserted = await new SqlServerSupervisorShiftCompletionStore(connectionString)
+                .AppendAsync(revision, request.ExpectedHeadRevisionId, cancellationToken);
+            return Results.Ok(new { request.CompletionRevisionId, alreadyExists = !inserted });
+        }
+        catch (ArgumentException)
+        {
+            return Results.BadRequest(new { reason = "InvalidShiftCompletionRevision" });
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 51120 or 51121 or 51122 or 51123)
+        {
+            return Results.Problem(statusCode: 409, title: "Shift completion conflicts with current scope or revision");
+        }
+        catch (InvalidOperationException)
+        {
+            return Results.Problem(statusCode: 409, title: "Shift completion readiness not established");
+        }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            return Results.Problem(statusCode: 503, title: "Shift completion SQL unavailable");
+        }
     }
 
     public sealed record PublicationRequest(Guid VerificationId, Guid PublicationId, bool PublicationConfirmed = false);
