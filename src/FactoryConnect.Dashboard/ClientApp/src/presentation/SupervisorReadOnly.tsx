@@ -96,8 +96,9 @@ function ShiftRead({ runtime, sourceIndex, day }: { readonly runtime: DashboardA
 function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerformanceOverview; readonly runtime: DashboardApplicationRuntime }) {
   const [selectedKey, setSelectedKey] = useState("");
   const [activeView, setActiveView] = useState<"overview" | "production" | "cycle" | "targets" | "activity" | "reviews" | "diagnostics">("overview");
+  const [reviewView, setReviewView] = useState<"production" | "cycle" | "targets">("production");
   const [cycleVisited, setCycleVisited] = useState(false);
-  useEffect(() => { if (activeView === "cycle" || activeView === "reviews") setCycleVisited(true); }, [activeView]);
+  useEffect(() => { if (activeView === "cycle" || (activeView === "reviews" && reviewView === "cycle")) setCycleVisited(true); }, [activeView, reviewView]);
   const occurrences = overview.groups.flatMap(group => group.machines.flatMap(machine => machine.shifts.map(occurrence => ({ machine, occurrence }))));
   const selected = occurrences.find(({ machine, occurrence }) => occurrenceKey(machine, occurrence) === selectedKey);
   const oeeBlockers = new Map<string, { count: number; firstOccurrenceKey: string }>();
@@ -113,7 +114,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
     }
   }
   return <>
-    <div style={{display:"flex",flexWrap:"wrap",alignItems:"end",gap:"12px",marginTop:"12px"}}><label style={{flex:"1 1 320px",maxWidth:"620px"}}>Exact shift occurrence<select value={selectedKey} onChange={event => { setSelectedKey(event.target.value); setActiveView("overview"); }}>
+    <div style={{display:"flex",flexWrap:"wrap",alignItems:"end",gap:"12px",marginTop:"12px"}}><label style={{flex:"1 1 320px",maxWidth:"620px"}}>Exact shift occurrence<select value={selectedKey} onChange={event => { setSelectedKey(event.target.value); setActiveView("overview"); setReviewView("production"); }}>
       <option value="">Select an exact occurrence</option>
       {occurrences.map(({ machine, occurrence }) => <option key={occurrenceKey(machine, occurrence)} value={occurrenceKey(machine, occurrence)}>
         {occurrence.shift.shiftId} · {formatReportTimestamp(occurrence.shift.startsAtUtc)} – {formatReportTimestamp(occurrence.shift.endsAtUtc)}
@@ -191,12 +192,18 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
           <p>Production entry is a local commissioning workflow. Saved or locally approved declarations do not automatically become accepted CNC quantities or qualify OEE. Resolve missing reference-time, production quantity and quality evidence through the separate qualification process.</p>
         </section></details>
       </div>
-      <div hidden={activeView !== "production" && activeView !== "reviews"}><SupervisorLocalEntryForm key={`entries:${selectedKey}`} workspaceView={activeView === "production" || activeView === "reviews" ? activeView : "hidden"} onOpenReviews={() => setActiveView("reviews")} scope={{ machineId: selected.machine.machineId,
+      {activeView === "reviews" && <nav className="supervisor-workspace-tabs" aria-label="Review categories">
+        <button type="button" aria-pressed={reviewView === "production"} onClick={() => setReviewView("production")}>Production reviews</button>
+        <button type="button" aria-pressed={reviewView === "cycle"} onClick={() => setReviewView("cycle")}>Ideal cycle reviews</button>
+        <button type="button" aria-pressed={reviewView === "targets"} onClick={() => setReviewView("targets")}>Shift target history</button>
+      </nav>}
+      {activeView === "reviews" && reviewView === "targets" && <section className="supervisor-detail"><h2>Shift target history</h2><p>Saved targets are planning revisions. No independent target approval workflow is implemented. Review the current goal and revision history in Shift targets.</p><button type="button" onClick={() => setActiveView("targets")}>Open shift targets</button></section>}
+      <div hidden={activeView !== "production" && !(activeView === "reviews" && reviewView === "production")}><SupervisorLocalEntryForm key={`entries:${selectedKey}`} workspaceView={activeView === "production" ? "production" : activeView === "reviews" && reviewView === "production" ? "reviews" : "hidden"} onOpenReviews={() => { setReviewView("production"); setActiveView("reviews"); }} scope={{ machineId: selected.machine.machineId,
         shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
         shiftId: selected.occurrence.shift.shiftId,
         startsAtUtc: selected.occurrence.shift.startsAtUtc,
         endsAtUtc: selected.occurrence.shift.endsAtUtc }} /></div>
-      <div hidden={activeView !== "cycle" && activeView !== "reviews"}>{(activeView === "cycle" || activeView === "reviews" || cycleVisited) && <SupervisorIdealCycle key={`cycle:${selectedKey}`} workspaceView={activeView === "cycle" || activeView === "reviews" ? activeView : "hidden"} scope={{
+      <div hidden={activeView !== "cycle" && !(activeView === "reviews" && reviewView === "cycle")}>{(activeView === "cycle" || (activeView === "reviews" && reviewView === "cycle") || cycleVisited) && <SupervisorIdealCycle key={`cycle:${selectedKey}`} workspaceView={activeView === "cycle" ? "cycle" : activeView === "reviews" && reviewView === "cycle" ? "reviews" : "hidden"} scope={{
         machineId: selected.machine.machineId,
         shiftScheduleAssignmentId: selected.occurrence.shift.shiftScheduleAssignmentId,
         shiftId: selected.occurrence.shift.shiftId,
