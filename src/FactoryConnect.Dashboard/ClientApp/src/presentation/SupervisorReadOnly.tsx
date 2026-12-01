@@ -95,7 +95,7 @@ function ShiftRead({ runtime, sourceIndex, day }: { readonly runtime: DashboardA
 
 function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerformanceOverview; readonly runtime: DashboardApplicationRuntime }) {
   const [selectedKey, setSelectedKey] = useState("");
-  const [activeView, setActiveView] = useState<"overview" | "production" | "cycle" | "targets" | "activity" | "reviews" | "diagnostics">("overview");
+  const [activeView, setActiveView] = useState<"overview" | "production" | "cycle" | "targets" | "activity" | "reviews" | "completion" | "diagnostics">("overview");
   const [reviewView, setReviewView] = useState<"production" | "cycle" | "targets">("production");
   const [cycleVisited, setCycleVisited] = useState(false);
   useEffect(() => { if (activeView === "cycle" || (activeView === "reviews" && reviewView === "cycle")) setCycleVisited(true); }, [activeView, reviewView]);
@@ -156,6 +156,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
         <button type="button" aria-pressed={activeView === "targets"} onClick={() => setActiveView("targets")}>Shift targets</button>
         <button type="button" aria-pressed={activeView === "activity"} onClick={() => setActiveView("activity")}>Machine activity</button>
         <button type="button" aria-pressed={activeView === "reviews"} onClick={() => setActiveView("reviews")}>Reviews &amp; Corrections</button>
+        <button type="button" aria-pressed={activeView === "completion"} onClick={() => setActiveView("completion")}>Shift completion</button>
         <button type="button" aria-pressed={activeView === "diagnostics"} onClick={() => setActiveView("diagnostics")}>Technical details</button>
       </nav>
       <div hidden={activeView !== "overview"}>
@@ -192,6 +193,14 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
           <p>Production entry is a local commissioning workflow. Saved or locally approved declarations do not automatically become accepted CNC quantities or qualify OEE. Resolve missing reference-time, production quantity and quality evidence through the separate qualification process.</p>
         </section></details>
       </div>
+      {activeView === "completion" && <section className="supervisor-detail" aria-label="Shift completion readiness">
+        <h2>Shift completion readiness</h2>
+        <p>{Number.isFinite(Date.parse(selected.occurrence.shift.endsAtUtc)) && Date.parse(selected.occurrence.shift.endsAtUtc) <= Date.now() ? "Scheduled shift has ended (browser clock)." : "Shift has not ended or its end time is invalid."}</p>
+        <p>Read-only checklist. Completion and reopening are not yet persisted. Reporting status does not establish completion eligibility.</p>
+        <table aria-label="Reported metric readiness"><thead><tr><th>Metric</th><th>Reporting status</th></tr></thead><tbody>{([["Availability", selected.occurrence.availability], ["Performance", selected.occurrence.performance], ["Quality", selected.occurrence.quality], ["OEE", selected.occurrence.oee]] as const).map(([name, metric]) => <tr key={name}><td>{name}</td><td>{metric.state === "calculated" ? "Reported calculated" : metric.state === "missing" ? "Not returned" : metric.state === "insufficient-evidence" ? "Insufficient evidence" : "Unavailable"}</td></tr>)}</tbody></table>
+        <h3>Supervisor checks</h3><p>Declaration approval, effective cycle, pending corrections and target readiness are not verified by this checklist. Inspect the corresponding records.</p>
+        <div style={{display:"flex",flexWrap:"wrap",gap:"8px"}}><button type="button" onClick={() => setActiveView("production")}>Inspect production entries</button><button type="button" onClick={() => setActiveView("cycle")}>Inspect ideal cycles</button><button type="button" onClick={() => setActiveView("targets")}>Inspect shift targets</button><button type="button" onClick={() => { setReviewView("production"); setActiveView("reviews"); }}>Inspect pending reviews</button><button type="button" onClick={() => setActiveView("activity")}>Inspect machine activity</button></div>
+      </section>}
       {activeView === "reviews" && <nav className="supervisor-workspace-tabs" aria-label="Review categories">
         <button type="button" aria-pressed={reviewView === "production"} onClick={() => setReviewView("production")}>Production reviews</button>
         <button type="button" aria-pressed={reviewView === "cycle"} onClick={() => setReviewView("cycle")}>Ideal cycle reviews</button>
