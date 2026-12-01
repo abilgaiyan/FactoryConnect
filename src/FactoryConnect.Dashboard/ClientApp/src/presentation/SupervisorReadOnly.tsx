@@ -196,7 +196,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
       {activeView === "completion" && <section className="supervisor-detail" aria-label="Shift completion readiness">
         <h2>Shift completion readiness</h2>
         <CompletionEvidence key={selectedKey} machine={selected.machine} occurrence={selected.occurrence} />
-        <p>Read-only checklist. Completion and reopening are not yet persisted. Reporting status does not establish completion eligibility.</p>
+        <p>Readiness checklist. Completion actions are not yet available in this workspace. Reporting status does not establish completion eligibility.</p>
         <table aria-label="Reported metric readiness"><thead><tr><th>Metric</th><th>Reporting status</th></tr></thead><tbody>{([["Availability", selected.occurrence.availability], ["Performance", selected.occurrence.performance], ["Quality", selected.occurrence.quality], ["OEE", selected.occurrence.oee]] as const).map(([name, metric]) => <tr key={name}><td>{name}</td><td>{metric.state === "calculated" ? "Reported calculated" : metric.state === "missing" ? "Not returned" : metric.state === "insufficient-evidence" ? "Insufficient evidence" : "Unavailable"}</td></tr>)}</tbody></table>
         <h3>Supervisor checks</h3><p>Inspect the corresponding records for review details, cycle review status and target readiness.</p>
         <div style={{display:"flex",flexWrap:"wrap",gap:"8px"}}><button type="button" onClick={() => setActiveView("production")}>Inspect production entries</button><button type="button" onClick={() => setActiveView("cycle")}>Inspect ideal cycles</button><button type="button" onClick={() => setActiveView("targets")}>Inspect shift targets</button><button type="button" onClick={() => { setReviewView("production"); setActiveView("reviews"); }}>Inspect pending reviews</button><button type="button" onClick={() => setActiveView("activity")}>Inspect machine activity</button></div>
@@ -332,7 +332,58 @@ function CompletionEvidence({ machine, occurrence }: { readonly machine: ShiftPe
       <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Current cycle revisions without explicit review</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.unreviewedCurrentCycleCount} (not necessarily blockers; a sole applicable initial cycle may be automatic)</dd></div>
       <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Current shift target</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.currentTarget ? result.currentTarget.targetQuantity + " " + result.currentTarget.quantityUnit + " · Revision " + result.currentTarget.revisionNumber : "Not set"}</dd></div>
     </dl> : <p role="status">Checking server readiness…</p>}
+    <CompletionHistory key={JSON.stringify([machine.machineId, shift.shiftScheduleAssignmentId, shift.shiftId, shift.startsAtUtc, shift.endsAtUtc])} machine={machine} occurrence={occurrence} />
     <p>Counts refer to current revisions. Unreviewed cycle contexts may be unrelated to production or automatically applicable. Targets are planning data, not OEE evidence. Reads are not a common atomic snapshot; completion eligibility is not established.</p>
+  </section>;
+}
+
+type CompletionHistoryItem = {completionRevisionId: string; revisionNumber: number; isCompleted: boolean; recordedBy: string; recordedAtUtc: string; reason: string | null};
+type CompletionHistoryPage = {current: CompletionHistoryItem | null; items: CompletionHistoryItem[]; hasMore: boolean};
+
+function CompletionHistory({machine, occurrence}: {machine: ShiftPerformanceMachine; occurrence: ShiftPerformanceShift}) {
+  const shift = occurrence.shift;
+  const [page, setPage] = useState<CompletionHistoryPage | null>(null);
+  const [cursors, setCursors] = useState<(number | null)[]>([null]);
+  const [attempt, setAttempt] = useState(0);
+  const [error, setError] = useState("");
+  const before = cursors[cursors.length - 1];
+  useEffect(() => {
+    const controller = new AbortController();
+    setPage(null); setError("");
+    const query = new URLSearchParams({assignmentId: shift.shiftScheduleAssignmentId, shiftId: shift.shiftId, shiftStartsAtUtc: shift.startsAtUtc, shiftEndsAtUtc: shift.endsAtUtc});
+    if (before !== null) query.set("beforeRevision", String(before));
+    void fetch(`/api/supervisor/v1/machines/${encodeURIComponent(machine.machineId)}/shift-completion?${query}`, {signal: controller.signal, cache:"no-store", redirect:"error"})
+      .then(async response => {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const body = await response.json();
+        const valid = (item: CompletionHistoryItem) => item && typeof item.completionRevisionId === "string" &&
+          Number.isSafeInteger(item.revisionNumber) && item.revisionNumber > 0 && typeof item.isCompleted === "boolean" &&
+          item.isCompleted === (item.revisionNumber % 2 === 1) && typeof item.recordedBy === "string" &&
+          typeof item.recordedAtUtc === "string" && Number.isFinite(Date.parse(item.recordedAtUtc)) &&
+          (item.reason === null || typeof item.reason === "string");
+        if (!body || body.machineId?.toLowerCase() !== machine.machineId.toLowerCase() ||
+          body.assignmentId !== shift.shiftScheduleAssignmentId || body.shiftId !== shift.shiftId ||
+          Date.parse(body.shiftStartsAtUtc) !== Date.parse(shift.startsAtUtc) || Date.parse(body.shiftEndsAtUtc) !== Date.parse(shift.endsAtUtc) ||
+          !(body.current === null || valid(body.current)) || !Array.isArray(body.items) || body.items.length > 25 ||
+          !body.items.every(valid) || typeof body.hasMore !== "boolean" || (body.hasMore && body.items.length !== 25))
+          throw new Error("Invalid completion history");
+        if (!controller.signal.aborted) setPage(body);
+      }).catch(() => {if (!controller.signal.aborted) setError("Completion history unavailable. Current status is unknown.");});
+    return () => controller.abort();
+  }, [machine.machineId, shift.shiftScheduleAssignmentId, shift.shiftId, shift.startsAtUtc, shift.endsAtUtc, before, attempt]);
+  return <section aria-label="Persisted shift completion">
+    <h3>Shift completion status</h3>
+    <button type="button" onClick={() => {setCursors([null]); setAttempt(n => n + 1);}}>Refresh completion status</button>
+    {error ? <p role="alert">{error}</p> : !page ? <p role="status">Loading completion history…</p> : <>
+      <p><strong>{page.current === null ? "Open — no completion recorded" : page.current.isCompleted ? "Completed" : "Reopened"}</strong>{page.current && " · Revision " + page.current.revisionNumber}</p>
+      <h3>Completion revision history</h3>
+      <table><thead><tr><th>Revision</th><th>Status</th><th>Recorded by</th><th>Recorded UTC</th><th>Reason</th></tr></thead>
+      <tbody>{page.items.map(item => <tr key={item.completionRevisionId}><td>{item.revisionNumber}</td><td>{item.isCompleted ? "Completed" : "Reopened"}</td><td>{item.recordedBy}</td><td>{item.recordedAtUtc}</td><td>{item.reason ?? "—"}</td></tr>)}</tbody></table>
+      {page.items.length === 0 && <p>No completion revisions on this page.</p>}
+      <button type="button" disabled={cursors.length === 1} onClick={() => setCursors(old => old.slice(0,-1))}>Previous</button>
+      <span> Page {cursors.length} </span>
+      <button type="button" disabled={!page.hasMore} onClick={() => setCursors(old => [...old, page.items[page.items.length-1].revisionNumber])}>Next</button>
+    </>}
   </section>;
 }
 
