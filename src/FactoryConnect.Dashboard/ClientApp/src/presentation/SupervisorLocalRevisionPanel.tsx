@@ -131,18 +131,17 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
       <button type="button" disabled={busy || !reason.trim()} onClick={() => { void submit(); }}>{retry ? "Retry same correction" : "Save pending correction"}</button>
       <button type="button" disabled={busy || retry !== null} onClick={() => setEditing(false)}>Cancel</button>
     </div>}
-    {readState === "ready" && !editing && <><ol>{history.slice(currentPage * 25, (currentPage + 1) * 25).map(item => <li key={item.revisionId}>
-      Revision {item.revisionNumber} · {reviewById.get(item.revisionId)?.decision ?? "Pending"} · {item.productionOrder} · {item.partNumber} · {item.operation}
-      · Good {item.goodQuantity ?? "Missing"} · Rejected {item.rejectedQuantity ?? "Missing"}
-      · {item.revisedBy} · {item.revisedAtUtc} · Reason: {item.correctionReason}
+    {readState === "ready" && !editing && <>{history.length === 0 ? <p>No corrections recorded.</p> : <div style={{overflowX:"auto"}}><table aria-label="Production correction revisions"><thead><tr>{["Revision","Production order","Part number","Operation","Good","Rejected","Status","Actions / details"].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead><tbody>{history.slice(currentPage * 25, (currentPage + 1) * 25).map(item => <tr key={item.revisionId}>
+      <td>Revision {item.revisionNumber}</td><td>{item.productionOrder}</td><td>{item.partNumber}</td><td>{item.operation}</td><td>{item.goodQuantity ?? "Missing"}</td><td>{item.rejectedQuantity ?? "Missing"}</td><td>{reviewById.get(item.revisionId)?.decision ?? "Pending"}</td>
+      <td><details><summary>Correction details</summary><p>{item.revisedBy} · {item.revisedAtUtc} · Reason: {item.correctionReason}</p>{item.note && <p>Note: {item.note}</p>}</details>
       {reviewById.get(item.revisionId)?.decisionId
-        ? <p>Reviewer: {reviewById.get(item.revisionId)?.reviewedBy} · Reason: {reviewById.get(item.revisionId)?.reason}</p>
+        ? <details><summary>Review details</summary><p>Reviewer: {reviewById.get(item.revisionId)?.reviewedBy} · Reason: {reviewById.get(item.revisionId)?.reason}</p><p>UTC: {reviewById.get(item.revisionId)?.reviewedAtUtc}</p></details>
         : reviewTarget === item.revisionId
           ? <div><label>Review reason<textarea maxLength={2000} value={reviewReason} disabled={busy || pendingReview !== null} onChange={event => setReviewReason(event.target.value)} /></label>
               <button type="button" disabled={busy || !reviewReason.trim() || (pendingReview !== null && pendingReview.decision !== "Approved")} onClick={() => { void decide(item.revisionId, "Approved"); }}>Approve correction</button>
-              <button type="button" disabled={busy || !reviewReason.trim() || (pendingReview !== null && pendingReview.decision !== "Rejected")} onClick={() => { void decide(item.revisionId, "Rejected"); }}>Reject correction</button></div>
+              <button type="button" disabled={busy || !reviewReason.trim() || (pendingReview !== null && pendingReview.decision !== "Rejected")} onClick={() => { void decide(item.revisionId, "Rejected"); }}>Reject correction</button><button type="button" disabled={busy || pendingReview !== null} onClick={() => { setReviewTarget(""); setReviewReason(""); }}>Cancel review</button></div>
           : <button type="button" disabled={busy || pendingReview !== null} onClick={() => { setReviewTarget(item.revisionId); setReviewReason(""); }}>Review correction</button>}
-    </li>)}</ol>
+    </td></tr>)}</tbody></table></div>}
     <nav aria-label="Correction pagination"><button type="button" disabled={busy || pendingReview !== null || currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous corrections</button><span>Page {currentPage + 1} of {lastPage + 1}</span><button type="button" disabled={busy || pendingReview !== null || currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}>Next corrections</button></nav></>}
   </div>;
 }

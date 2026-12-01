@@ -20,6 +20,11 @@ public sealed record LocalSupervisorRevisionRequest(Guid RevisionId, Guid? Expec
 
 public static class SupervisorProductionEntryEndpoints
 {
+    private static readonly Action<ILogger, Guid, string, ulong, string, Exception?> LogDemoEvidenceReadFailure =
+        LoggerMessage.Define<Guid, string, ulong, string>(LogLevel.Error,
+            new EventId(1, "ApprovedDemoEvidenceReadFailure"),
+            "Approved demo evidence read failed for machine {MachineId}, shift {ShiftId}, position {Position}, trace {TraceId}");
+
     public static IEndpointRouteBuilder MapSupervisorProductionEntryEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/entries", ReadAsync).RequireAuthorization("OperationalRead")
@@ -348,7 +353,7 @@ public static class SupervisorProductionEntryEndpoints
         Guid machineId, string assignmentId, string shiftId,
         DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
         string siteId, string processorId, ulong position,
-        HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
+        HttpContext context, IConfiguration configuration, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
         if (!CommissioningAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
@@ -385,6 +390,8 @@ public static class SupervisorProductionEntryEndpoints
         }
         catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException or InvalidOperationException)
         {
+            LogDemoEvidenceReadFailure(loggerFactory.CreateLogger("FactoryConnect.SupervisorDemo"),
+                machineId, shiftId, position, context.TraceIdentifier, ex);
             return Results.Problem(statusCode: 503, title: "Approved demo evidence unavailable");
         }
     }
