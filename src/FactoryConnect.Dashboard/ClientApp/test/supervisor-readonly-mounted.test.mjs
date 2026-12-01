@@ -39,6 +39,15 @@ function activity(range, id = source.machineId) {
     totals: states.map(state => ({state, durationTicks: state === 'stopped' ? 600000000 : 0})) };
 }
 function text(h) { return h.document.body.textContent; }
+function assertCorrectionStatus(h, decision) {
+  const table = h.document.querySelector('table[aria-label="Production correction revisions"]');
+  assert.ok(table, "Correction history table is present");
+  const headers = [...table.querySelectorAll('thead th')].map(cell => cell.textContent);
+  assert.deepEqual(headers, ["Revision","Production order","Part number","Operation","Good","Rejected","Status","Actions / details"]);
+  const rows = [...table.querySelectorAll('tbody tr')].filter(row => row.querySelector('td')?.textContent === "Revision 1");
+  assert.equal(rows.length, 1, "Exactly one matching correction revision");
+  assert.equal(rows[0].querySelectorAll('td')[6].textContent, decision);
+}
 function button(h, label) { return [...h.document.querySelectorAll('button')].find(b => b.textContent === label); }
 function control(h, label, tag = 'select') { return [...h.document.querySelectorAll('label')].find(l => l.textContent.startsWith(label)).querySelector(tag); }
 async function choose(h, label, value) { await act(async () => { const el = control(h,label); el.value = value; el.dispatchEvent(new h.window.Event('change',{bubbles:true})); }); }
@@ -710,7 +719,7 @@ for (const scenario of ['Save', 'Retry', 'Cancel', 'LostResponse']) {
     }
     assert.equal(entry.goodQuantity,118);
     assert.ok(button(h,'Next corrections'));
-    assert.match(text(h), /Revision 1 · Pending/);
+    assertCorrectionStatus(h, "Pending");
     assert.match(text(h), /No OEE evidence published/);
   });
 }
@@ -762,7 +771,7 @@ for (const scenario of ['Approved', 'Rejected', 'Retry', 'LostResponse']) {
     }
     assert.equal(button(h,action),undefined);
     assert.equal(button(h,'Correct declaration').disabled,false);
-    assert.match(text(h), new RegExp('Revision 1 · ' + decision));
+    assertCorrectionStatus(h, decision);
     assert.match(text(h), /Reviewer: reviewer/);
     assert.match(text(h), /No OEE evidence published/);
     assert.equal(entry.goodQuantity,118);
