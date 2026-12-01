@@ -195,7 +195,7 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
       </div>
       {activeView === "completion" && <section className="supervisor-detail" aria-label="Shift completion readiness">
         <h2>Shift completion readiness</h2>
-        <p>{Number.isFinite(Date.parse(selected.occurrence.shift.endsAtUtc)) && Date.parse(selected.occurrence.shift.endsAtUtc) <= Date.now() ? "Scheduled shift has ended (browser clock)." : "Shift has not ended or its end time is invalid."}</p>
+        <CompletionEvidence key={selectedKey} machine={selected.machine} occurrence={selected.occurrence} />
         <p>Read-only checklist. Completion and reopening are not yet persisted. Reporting status does not establish completion eligibility.</p>
         <table aria-label="Reported metric readiness"><thead><tr><th>Metric</th><th>Reporting status</th></tr></thead><tbody>{([["Availability", selected.occurrence.availability], ["Performance", selected.occurrence.performance], ["Quality", selected.occurrence.quality], ["OEE", selected.occurrence.oee]] as const).map(([name, metric]) => <tr key={name}><td>{name}</td><td>{metric.state === "calculated" ? "Reported calculated" : metric.state === "missing" ? "Not returned" : metric.state === "insufficient-evidence" ? "Insufficient evidence" : "Unavailable"}</td></tr>)}</tbody></table>
         <h3>Supervisor checks</h3><p>Declaration approval, effective cycle, pending corrections and target readiness are not verified by this checklist. Inspect the corresponding records.</p>
@@ -283,6 +283,40 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
       </section></div>
     </section>}
   </>;
+}
+
+function CompletionEvidence({ machine, occurrence }: { readonly machine: ShiftPerformanceMachine; readonly occurrence: ShiftPerformanceShift }) {
+  const [result, setResult] = useState<{scheduledShiftEnded: boolean; approvedSingleDeclaration: boolean; effectiveIdealCycleSeconds: number | null; cycleSource: string | null} | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const shift = occurrence.shift;
+  useEffect(() => {
+    const controller = new AbortController();
+    setResult(null); setError("");
+    const query = new URLSearchParams({assignmentId: shift.shiftScheduleAssignmentId, shiftId: shift.shiftId, shiftStartsAtUtc: shift.startsAtUtc, shiftEndsAtUtc: shift.endsAtUtc});
+    void fetch(`/api/supervisor/v1/machines/${encodeURIComponent(machine.machineId)}/shift-completion-readiness?${query}`, {signal: controller.signal, cache: "no-store", redirect: "error"})
+      .then(async response => {
+        if (!response.ok) throw new Error("Readiness unavailable (HTTP " + response.status + ")");
+        const body = await response.json();
+        if (!body || body.machineId?.toLowerCase() !== machine.machineId.toLowerCase() || body.assignmentId !== shift.shiftScheduleAssignmentId || body.shiftId !== shift.shiftId ||
+          Date.parse(body.shiftStartsAtUtc) !== Date.parse(shift.startsAtUtc) || Date.parse(body.shiftEndsAtUtc) !== Date.parse(shift.endsAtUtc) ||
+          typeof body.scheduledShiftEnded !== "boolean" || typeof body.approvedSingleDeclaration !== "boolean" ||
+          !(body.effectiveIdealCycleSeconds === null || (typeof body.effectiveIdealCycleSeconds === "number" && Number.isFinite(body.effectiveIdealCycleSeconds) && body.effectiveIdealCycleSeconds > 0)) ||
+          !(body.cycleSource === null || typeof body.cycleSource === "string") || body.completionEligibilityEstablished !== false)
+          throw new Error("Invalid readiness response");
+        if (!controller.signal.aborted) setResult(body);
+      }).catch(() => { if (!controller.signal.aborted) setError("Server readiness unavailable; no completion eligibility established."); });
+    return () => controller.abort();
+  }, [machine.machineId, shift.shiftScheduleAssignmentId, shift.shiftId, shift.startsAtUtc, shift.endsAtUtc, attempt]);
+  return <section aria-label="Server readiness evidence">
+    <button type="button" onClick={() => setAttempt(n => n + 1)}>Refresh readiness</button>
+    {error ? <p role="alert">{error}</p> : result ? <dl>
+      <dt>Scheduled shift end</dt><dd>{result.scheduledShiftEnded ? "Ended (server clock)" : "Not ended"}</dd>
+      <dt>Single approved current declaration</dt><dd>{result.approvedSingleDeclaration ? "Verified for demonstration" : "Not established"}</dd>
+      <dt>Effective ideal cycle</dt><dd>{result.effectiveIdealCycleSeconds === null ? "Unavailable" : result.effectiveIdealCycleSeconds + " seconds/piece"}{result.cycleSource ? " · " + result.cycleSource : ""}</dd>
+    </dl> : <p role="status">Checking server readiness…</p>}
+    <p>Multiple declarations, pending reviews and completion eligibility require separate validation.</p>
+  </section>;
 }
 
 function ExactActivity({ machine, occurrence, timeoutMilliseconds }: { readonly machine: ShiftPerformanceMachine; readonly occurrence: ShiftPerformanceShift; readonly timeoutMilliseconds: number }) {
