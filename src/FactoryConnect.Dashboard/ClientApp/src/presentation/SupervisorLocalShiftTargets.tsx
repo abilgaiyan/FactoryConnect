@@ -31,7 +31,7 @@ export function buildShiftTargetHistoryCsv(scope: Scope, revisions: readonly Rev
   return [columns, ...rows].map(row => row.map(cell).join(",")).join("\r\n");
 }
 
-export function SupervisorLocalShiftTargets({ scope, summaryOnly = false }: { readonly scope: Scope; readonly summaryOnly?: boolean }) {
+export function SupervisorLocalShiftTargets({ scope, summaryOnly = false, historyOnly = false }: { readonly scope: Scope; readonly summaryOnly?: boolean; readonly historyOnly?: boolean }) {
   const [view, setView] = useState<"list" | "form">("list");
   const [page, setPage] = useState(0);
   const [history, setHistory] = useState<Revision[]>([]);
@@ -117,7 +117,7 @@ export function SupervisorLocalShiftTargets({ scope, summaryOnly = false }: { re
   }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (saving || loading || loadError) return;
+    if (historyOnly || saving || loading || loadError) return;
     if (!/^(?:0|[1-9]\d*)(?:\.\d{1,3})?$/.test(quantity) ||
         !Number.isFinite(Number(quantity)) || Number(quantity) >= 1e15) {
       setStatus("Enter a nonnegative target with at most three decimal places."); return;
@@ -162,7 +162,7 @@ export function SupervisorLocalShiftTargets({ scope, summaryOnly = false }: { re
     </> : <p>No shift target has been entered. Actual production is not inferred as zero.</p>}
   </section>;
   return <section aria-label="Durable shift planning targets" className="supervisor-editor">
-    <h2>Shift targets · SQL planning history</h2>
+    <h2>{historyOnly ? "Shift target history" : "Shift targets · SQL planning history"}</h2>
     <p>Exact machine and shift occurrence: {scope.shiftId} · {scope.startsAtUtc} – {scope.endsAtUtc} UTC.</p>
     <p>Targets are whole-shift goals. Revisions replace the previous goal; they are never added together or treated as achieved production.</p>
     <button type="button" onClick={() => setRefreshKey(value => value + 1)}>Reload target history</button>
@@ -181,7 +181,7 @@ export function SupervisorLocalShiftTargets({ scope, summaryOnly = false }: { re
         </p>}
         <p>Planning goal only — no actual achieved quantity or target attainment is established.</p>
       </section> : <p>No shift target has been entered.</p>}
-    <button type="button" disabled={loading || Boolean(loadError) || saving || Boolean(pendingId)} onClick={() => { if (current) copyCurrentIntoRevision(); else { setQuantity(""); setUnit("pieces"); setOrder(""); setPart(""); setOperation(""); setReason(""); setStatus(""); setView("form"); } }}>{current ? "Revise target" : "New target"}</button>
+    {!historyOnly && <button type="button" disabled={loading || Boolean(loadError) || saving || Boolean(pendingId)} onClick={() => { if (current) copyCurrentIntoRevision(); else { setQuantity(""); setUnit("pieces"); setOrder(""); setPart(""); setOperation(""); setReason(""); setStatus(""); setView("form"); } }}>{current ? "Revise target" : "New target"}</button>}
     <h3>Revision history</h3>
     <button type="button" disabled={loading || Boolean(loadError) || !history.length} onClick={exportHistory}>Export target history (CSV)</button>
     <p>CSV exports planning revisions only, not achieved production or qualified OEE.</p>
@@ -189,7 +189,7 @@ export function SupervisorLocalShiftTargets({ scope, summaryOnly = false }: { re
     {!loading && !loadError && !history.length && <p>Target not provided · TargetMissing</p>}
     {history.length > 0 && <><div style={{overflowX:"auto"}}><table aria-label="Shift target revision history"><thead><tr><th>Revision</th><th>Target quantity</th><th>Unit</th><th>Production order</th><th>Part</th><th>Operation</th><th>Entered by</th><th>Recorded UTC</th><th>Reason</th></tr></thead><tbody>{history.slice(currentPage*25,(currentPage+1)*25).map(item => <tr key={item.targetRevisionId}><td>Revision {item.revisionNumber}</td><td>{item.targetQuantity}</td><td>{item.quantityUnit}</td><td>{item.productionOrder || "—"}</td><td>{item.partNumber || "—"}</td><td>{item.operation || "—"}</td><td>{item.enteredBy}</td><td>{item.recordedAtUtc}</td><td>{item.revisionReason || "Initial target"}</td></tr>)}</tbody></table></div><nav aria-label="Target history pages"><button type="button" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous targets</button> Page {currentPage+1} of {lastPage+1} <button type="button" disabled={currentPage===lastPage} onClick={()=>setPage(currentPage+1)}>Next targets</button></nav></>}
     </>}
-    <div hidden={view !== "form"}>
+    {!historyOnly && <div hidden={view !== "form"}>
     <form style={{display:"block",maxWidth:"900px"}} onSubmit={save}>
       <fieldset style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,240px),1fr))",gap:"12px",minWidth:0}} disabled={saving || loading || Boolean(loadError)}>
         <legend>{head ? "Revise whole-shift target" : "Set first whole-shift target"}</legend>
@@ -203,7 +203,7 @@ export function SupervisorLocalShiftTargets({ scope, summaryOnly = false }: { re
         <div style={{gridColumn:"1 / -1",display:"flex",gap:"8px"}}><button type="submit">Save target revision</button><button type="button" disabled={Boolean(pendingId)} onClick={()=>{setView("list");setStatus("");}}>Cancel</button></div>
       </fieldset>
     </form>
-    </div>
+    </div>}
     {pendingId && <p role="alert">Save outcome is uncertain. Reload history to reconcile, or retry with the same revision ID; do not create another revision.</p>}
     {status && <p role="status">{status}</p>}
     <p>Actual achieved: not established. No target approval, sealed baseline, target achievement, or OEE Performance qualification is implied.</p>
