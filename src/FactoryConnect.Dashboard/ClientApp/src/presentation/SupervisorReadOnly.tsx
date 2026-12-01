@@ -320,17 +320,17 @@ function CompletionEvidence({ machine, occurrence }: { readonly machine: ShiftPe
   }, [machine.machineId, shift.shiftScheduleAssignmentId, shift.shiftId, shift.startsAtUtc, shift.endsAtUtc, attempt]);
   return <section aria-label="Server readiness evidence">
     <button type="button" onClick={() => setAttempt(n => n + 1)}>Refresh readiness</button>
-    {error ? <p role="alert">{error}</p> : result ? <dl>
-      <dt>Scheduled shift end</dt><dd>{result.scheduledShiftEnded ? "Ended (server clock)" : "Not ended"}</dd>
-      <dt>Production declarations</dt><dd>{result.productionReviews.declarationCount}</dd>
-      <dt>Approved current reviews</dt><dd>{result.productionReviews.approvedCurrentReviews}</dd>
-      <dt>Pending current reviews</dt><dd>{result.productionReviews.pendingCurrentReviews}</dd>
-      <dt>Rejected current reviews</dt><dd>{result.productionReviews.rejectedCurrentReviews}</dd>
-      <dt>Single approved current declaration</dt><dd>{result.approvedSingleDeclaration ? "Verified for demonstration" : "Not established"}</dd>
-      <dt>Effective ideal cycle</dt><dd>{result.effectiveIdealCycleSeconds === null ? "Unavailable" : result.effectiveIdealCycleSeconds + " seconds/piece"}{result.cycleSource ? " · " + result.cycleSource : ""}</dd>
-      <dt>Current ideal cycle contexts</dt><dd>{result.currentCycleCount}</dd>
-      <dt>Current cycle revisions without explicit review</dt><dd>{result.unreviewedCurrentCycleCount} (not necessarily blockers; a sole applicable initial cycle may be automatic)</dd>
-      <dt>Current shift target</dt><dd>{result.currentTarget ? result.currentTarget.targetQuantity + " " + result.currentTarget.quantityUnit + " · Revision " + result.currentTarget.revisionNumber : "Not set"}</dd>
+    {error ? <p role="alert">{error}</p> : result ? <dl style={{display:"grid",gridTemplateColumns:"repeat(auto-fit, minmax(210px, 1fr))",gap:"12px"}}>
+      <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Scheduled shift end</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.scheduledShiftEnded ? "Ended (server clock)" : "Not ended"}</dd></div>
+      <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Production declarations</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.productionReviews.declarationCount}</dd></div>
+      <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Approved current reviews</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.productionReviews.approvedCurrentReviews}</dd></div>
+      <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Pending current reviews</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.productionReviews.pendingCurrentReviews}</dd></div>
+      <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Rejected current reviews</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.productionReviews.rejectedCurrentReviews}</dd></div>
+      <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Single approved current declaration</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.approvedSingleDeclaration ? "Verified for demonstration" : "Not established"}</dd></div>
+      <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Effective ideal cycle</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.effectiveIdealCycleSeconds === null ? "Unavailable" : result.effectiveIdealCycleSeconds + " seconds/piece"}{result.cycleSource ? " · " + result.cycleSource : ""}</dd></div>
+      <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Current ideal cycle contexts</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.currentCycleCount}</dd></div>
+      <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Current cycle revisions without explicit review</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.unreviewedCurrentCycleCount} (not necessarily blockers; a sole applicable initial cycle may be automatic)</dd></div>
+      <div style={{border:"1px solid #d9e2ec",borderRadius:"6px",padding:"12px",minWidth:0}}><dt>Current shift target</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{result.currentTarget ? result.currentTarget.targetQuantity + " " + result.currentTarget.quantityUnit + " · Revision " + result.currentTarget.revisionNumber : "Not set"}</dd></div>
     </dl> : <p role="status">Checking server readiness…</p>}
     <p>Counts refer to current revisions. Unreviewed cycle contexts may be unrelated to production or automatically applicable. Targets are planning data, not OEE evidence. Reads are not a common atomic snapshot; completion eligibility is not established.</p>
   </section>;
