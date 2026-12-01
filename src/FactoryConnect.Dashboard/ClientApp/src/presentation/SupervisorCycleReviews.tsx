@@ -8,6 +8,8 @@ export function SupervisorCycleReviews({scope, history}: {scope: Scope; history:
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [filter, setFilter] = useState("all");
+  const [page, setPage] = useState(0);
   const [pending, setPending] = useState<{cycleRevisionId: string; body: string; accepted: boolean} | null>(null);
   const url = "/api/supervisor/v1/machines/" + encodeURIComponent(scope.machineId) + "/ideal-cycle-reviews";
   const fields = {assignmentId: scope.shiftScheduleAssignmentId, shiftId: scope.shiftId, shiftStartsAtUtc: scope.startsAtUtc, shiftEndsAtUtc: scope.endsAtUtc};
@@ -32,6 +34,9 @@ export function SupervisorCycleReviews({scope, history}: {scope: Scope; history:
     const previous = accepted.get(key(r));
     if (!previous || previous.revisionNumber < r.revisionNumber) accepted.set(key(r),r);
   }
+  const filtered = history.filter(r => filter === "all" || (filter === "pending" ? !byId.has(r.cycleRevisionId) : byId.get(r.cycleRevisionId)?.decision === (filter === "accepted" ? 0 : 1)));
+  const pageCount = Math.max(1, Math.ceil(filtered.length / 25));
+  const currentPage = Math.min(page, pageCount - 1);
   async function submit(r: Revision, isAccepted: boolean) {
     if (busy || !reviews || byId.has(r.cycleRevisionId) || (pending && (pending.cycleRevisionId !== r.cycleRevisionId || pending.accepted !== isAccepted))) return;
     const body = pending?.body ?? JSON.stringify({...fields, reviewId:crypto.randomUUID(), cycleRevisionId:r.cycleRevisionId,isAccepted});
@@ -47,18 +52,23 @@ export function SupervisorCycleReviews({scope, history}: {scope: Scope; history:
   }
   return <section aria-label="Ideal cycle reviews">
     <h3>Ideal cycle reviews</h3>
-    <p>Accept or reject overrides. Accepted values are not yet connected to qualified OEE.</p>
+    <p>Accept or reject overrides. Accepted values may contribute to demonstration OEE; canonical qualification remains separate.</p>
     <button type="button" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>Reload reviews</button>
     {error && <p role="alert">{error}</p>}
-    {!reviews ? <p>Review history not available.</p> : history.map(r => {
+    {reviews && <><label>Review status <select value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}>
+      <option value="all">All revisions</option><option value="pending">Pending review</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option>
+    </select></label><p>{filtered.length} matching revisions</p></>}
+    {!reviews ? <p>Review history not available.</p> : filtered.slice(currentPage*25,(currentPage+1)*25).map(r => {
       const review = byId.get(r.cycleRevisionId);
       return <div key={r.cycleRevisionId}>
         <p>{r.productionOrder ?? "No order"} · {r.partNumber ?? "No part"} / {r.operation ?? "No operation"} · Revision {r.revisionNumber}: {r.idealCycleSeconds} sec/piece · {review ? review.decision === 1 ? "Rejected" : accepted.get(key(r))?.cycleRevisionId === r.cycleRevisionId ? "Accepted — current" : "Accepted — superseded" : "Pending review"}</p>
-        {review && <p>Reviewed by {review.reviewedBy}</p>}
+        {review && <p>Reviewed by {review.reviewedBy} · {review.reviewedAtUtc}</p>}
         {!review && <><button type="button" disabled={busy || Boolean(pending && (pending.cycleRevisionId !== r.cycleRevisionId || !pending.accepted))} onClick={()=>void submit(r,true)}>Accept</button>
         <button type="button" disabled={busy || Boolean(pending && (pending.cycleRevisionId !== r.cycleRevisionId || pending.accepted))} onClick={()=>void submit(r,false)}>Reject</button></>}
       </div>;
     })}
+    {reviews && filtered.length === 0 && <p>No matching ideal cycle revisions.</p>}
+    {reviews && pageCount > 1 && <div><button type="button" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous</button> <span>Page {currentPage+1} of {pageCount}</span> <button type="button" disabled={currentPage+1>=pageCount} onClick={()=>setPage(currentPage+1)}>Next</button></div>}
     {pending && <p role="alert">Review outcome uncertain. Reload or retry the same decision.</p>}
   </section>;
 }
