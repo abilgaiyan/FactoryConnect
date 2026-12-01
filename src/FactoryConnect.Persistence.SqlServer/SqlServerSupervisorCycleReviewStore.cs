@@ -28,6 +28,15 @@ public sealed class SqlServerSupervisorCycleReviewStore(string connectionString)
             END
             ELSE
             BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM dbo.SupervisorShiftIdealCycle c
+                    CROSS APPLY (SELECT TOP (1) h.IsCompleted
+                        FROM dbo.SupervisorShiftCompletion h WITH (UPDLOCK, HOLDLOCK)
+                        WHERE h.MachineId = c.MachineId AND h.ShiftScheduleAssignmentId = c.ShiftScheduleAssignmentId
+                        AND h.ShiftId = c.ShiftId AND h.ShiftStartsAtUtc = c.ShiftStartsAtUtc
+                        AND h.ShiftEndsAtUtc = c.ShiftEndsAtUtc ORDER BY h.RevisionNumber DESC) head
+                    WHERE c.CycleRevisionId = @Cycle AND head.IsCompleted = 1)
+                    THROW 51145, 'Shift is completed; reopen before reviewing.', 1;
                 INSERT dbo.SupervisorCycleReview (ReviewId, CycleRevisionId, IsAccepted, ReviewedBy, ReviewedAtUtc)
                 VALUES (@Review, @Cycle, @Accepted, @Actor, @At);
                 SELECT CAST(1 AS bit);
