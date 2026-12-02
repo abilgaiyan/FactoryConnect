@@ -24,6 +24,7 @@ public sealed class SqlServerCompletedShiftProductionWorkflow(string connectionS
 
         // Stable caller-supplied identities are required across retries. Never adopt
         // a receipt or verification belonging to another workflow.
+        if (!await MatchesCompletionQuantityAsync()) return Outcome.Held;
         var state = await ReadStateAsync();
         if (state.Published) return Outcome.AlreadyPublished;
         if (!state.Qualified)
@@ -55,6 +56,20 @@ public sealed class SqlServerCompletedShiftProductionWorkflow(string connectionS
         }
         return (await ReadStateAsync()).Published ? Outcome.AlreadyPublished : Outcome.Held;
 
+        async Task<bool> MatchesCompletionQuantityAsync()
+        {
+            await using var connection = new SqlConnection(connectionString);
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT COUNT_BIG(*) FROM dbo.SupervisorCompletionEvidence
+                WHERE CompletionRevisionId = @completion AND GoodQuantity + RejectedQuantity = @quantity;
+                """;
+            command.Parameters.Add("@completion", SqlDbType.UniqueIdentifier).Value = completionRevisionId;
+            command.Parameters.Add("@quantity", SqlDbType.BigInt).Value = verifiedQuantity;
+            return (long)(await command.ExecuteScalarAsync(cancellationToken))! == 1;
+        }
+
         async Task<(bool Qualified, bool Verified, bool Published)> ReadStateAsync()
         {
             await using var connection = new SqlConnection(connectionString);
@@ -66,6 +81,7 @@ public sealed class SqlServerCompletedShiftProductionWorkflow(string connectionS
                        CAST(CASE WHEN p.PublicationId IS NOT NULL AND v.VerificationId IS NOT NULL THEN 1 ELSE 0 END AS bit)
                 FROM dbo.SupervisorShiftCompletion h
                 JOIN dbo.SupervisorCompletionEvidence s ON s.CompletionRevisionId = h.CompletionRevisionId
+                    AND s.GoodQuantity + s.RejectedQuantity = @quantity
                 LEFT JOIN dbo.SupervisorProductionQualificationReceipt q ON q.ReceiptId = @receipt
                     AND q.EvidenceId = s.EvidenceId AND q.PopulationKey = @population
                     AND q.QualificationDecision = N'Qualified' AND q.QuantityUnit = N'pieces'
