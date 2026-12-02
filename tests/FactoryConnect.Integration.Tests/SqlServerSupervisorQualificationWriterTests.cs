@@ -213,5 +213,26 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         check.Parameters.Add("@receipt", System.Data.SqlDbType.UniqueIdentifier).Value = receipt;
         check.Parameters.Add("@entry", System.Data.SqlDbType.UniqueIdentifier).Value = entry;
         Assert.Equal(expected ? 1L : 0L, (long)(await check.ExecuteScalarAsync())!);
+        var verifier = new SqlServerSupervisorVerificationWriter(database.ConnectionString);
+        var verification = Guid.NewGuid();
+        Assert.False(await verifier.VerifyOriginalAsync(receipt, Guid.NewGuid(), 13, "population", "verifier", machine, "verifier"));
+        Assert.False(await verifier.VerifyOriginalAsync(receipt, Guid.NewGuid(), 12, "wrong-population", "verifier", machine, "verifier"));
+        Assert.False(await verifier.VerifyOriginalAsync(receipt, Guid.NewGuid(), 12, "population", "authority", machine, "authority"));
+        Assert.False(await verifier.VerifyOriginalAsync(receipt, Guid.NewGuid(), 12, "population", "verifier", machine, "operator"));
+        Assert.False(await verifier.VerifyOriginalAsync(receipt, Guid.NewGuid(), 12, "population", "verifier", machine, "reviewer"));
+        Assert.Equal(expected, await verifier.VerifyOriginalAsync(receipt, verification, 12, "population", "verifier", machine, "verifier"));
+        Assert.False(await verifier.VerifyOriginalAsync(receipt, Guid.NewGuid(), 12, "population", "verifier", machine, "verifier"));
+        var publisher = new SqlServerVerifiedSupervisorPublicationWriter(database.ConnectionString);
+        var publication = Guid.NewGuid();
+        Assert.False(await publisher.PublishAsync(receipt, verification, Guid.NewGuid(), machine, "wrong-authority", "verifier"));
+        Assert.Equal(expected, await publisher.PublishAsync(receipt, verification, publication, machine, "authority", "verifier"));
+        if (expected)
+        {
+            var quality = await new SqlServerAcceptedShiftQualityReader(database.ConnectionString).ReadAsync(publication);
+            Assert.NotNull(quality);
+            Assert.Equal(12L, quality.ProducedQuantity);
+            Assert.Equal(10L, quality.GoodQuantity);
+            Assert.Equal(2L, quality.RejectedQuantity);
+        }
     }
 }
