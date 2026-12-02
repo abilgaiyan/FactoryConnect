@@ -67,7 +67,8 @@ public sealed class SqlMigrationCatalogTests
             migration => AssertMigration(migration, 49, "PreserveAcceptedProductionContext", SqlMigrationTransactionPolicy.EngineOwned),
             migration => AssertMigration(migration, 50, "RequireIndependentPublicationAuthority", SqlMigrationTransactionPolicy.EngineOwned),
             migration => AssertMigration(migration, 51, "SupervisorShiftCompletion", SqlMigrationTransactionPolicy.EngineOwned),
-            migration => AssertMigration(migration, 52, "OriginalSupervisorQualification", SqlMigrationTransactionPolicy.EngineOwned));
+            migration => AssertMigration(migration, 52, "OriginalSupervisorQualification", SqlMigrationTransactionPolicy.EngineOwned),
+            migration => AssertMigration(migration, 53, "SupervisorCompletionEvidence", SqlMigrationTransactionPolicy.EngineOwned));
     }
 
     [Fact]

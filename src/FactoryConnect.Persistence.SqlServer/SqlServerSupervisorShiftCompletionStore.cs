@@ -140,9 +140,10 @@ public sealed class SqlServerSupervisorShiftCompletionStore(string connectionStr
             }
             // Initial supported scope: exactly one approved current declaration with an effective cycle.
             // No canonical production or metric facts are published here.
+            SupervisorApprovedDemoEvidence? evidence = null;
             if (revision.IsCompleted)
             {
-                var evidence = await SqlServerSupervisorApprovedDemoEvidenceReader.ReadCoreAsync(connection, transaction,
+                evidence = await SqlServerSupervisorApprovedDemoEvidenceReader.ReadCoreAsync(connection, transaction,
                     revision.MachineId, revision.ShiftScheduleAssignmentId, revision.ShiftId,
                     revision.ShiftStartsAtUtc, revision.ShiftEndsAtUtc, cancellationToken);
                 if (evidence is null || evidence.IdealCycleSeconds is null or <= 0)
@@ -156,6 +157,24 @@ public sealed class SqlServerSupervisorShiftCompletionStore(string connectionStr
                     TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00'),@Reason);
                 """;
             await command.ExecuteNonQueryAsync(cancellationToken);
+            if (evidence is not null)
+            {
+                command.CommandText = """
+                    INSERT dbo.SupervisorCompletionEvidence
+                        (CompletionRevisionId, EntryId, EvidenceId, DecisionId, GoodQuantity, RejectedQuantity, IdealCycleSeconds)
+                    VALUES (@Id,@Entry,@Evidence,@Decision,@Good,@Rejected,@Cycle);
+                    """;
+                command.Parameters.Add("@Entry", SqlDbType.UniqueIdentifier).Value = evidence.EntryId;
+                command.Parameters.Add("@Evidence", SqlDbType.UniqueIdentifier).Value = evidence.EvidenceId;
+                command.Parameters.Add("@Decision", SqlDbType.UniqueIdentifier).Value = evidence.DecisionId;
+                command.Parameters.Add("@Good", SqlDbType.BigInt).Value = evidence.GoodQuantity;
+                command.Parameters.Add("@Rejected", SqlDbType.BigInt).Value = evidence.RejectedQuantity;
+                var cycle = command.Parameters.Add("@Cycle", SqlDbType.Decimal);
+                cycle.Precision = 38;
+                cycle.Scale = 12;
+                cycle.Value = evidence.IdealCycleSeconds!.Value;
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
         }
         await transaction.CommitAsync(cancellationToken);
         return append;
