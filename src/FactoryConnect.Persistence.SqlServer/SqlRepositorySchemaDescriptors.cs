@@ -99,7 +99,7 @@ internal static class SqlRepositorySchemaDescriptors
         foreignKeys: [ForeignKey("FK_SupervisorCompletionEvidence_Completion", ["CompletionRevisionId"], "SupervisorShiftCompletion", ["CompletionRevisionId"])],
         checks:
         [
-            Check("CK_SupervisorCompletionEvidence_Quantity", "([GoodQuantity]>=(0) AND [RejectedQuantity]>=(0) AND [GoodQuantity]<=(9223372036854775807.)-[RejectedQuantity])"),
+            Check("CK_SupervisorCompletionEvidence_Quantity", "([GoodQuantity]>=(0) AND [RejectedQuantity]>=(0) AND [GoodQuantity]<=((9223372036854775807.)-[RejectedQuantity]))"),
             Check("CK_SupervisorCompletionEvidence_Cycle", "([IdealCycleSeconds]>(0))")
         ]);
 
