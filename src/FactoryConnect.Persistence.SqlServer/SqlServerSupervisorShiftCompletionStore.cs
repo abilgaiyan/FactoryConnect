@@ -126,6 +126,18 @@ public sealed class SqlServerSupervisorShiftCompletionStore(string connectionStr
             ?? throw new InvalidOperationException("Missing completion head result."));
         if (append)
         {
+            // A published shift cannot be reopened until canonical replacement is supported.
+            // Preserve the accepted quantities rather than allowing an unpublishable correction.
+            if (!revision.IsCompleted)
+            {
+                command.CommandText = """
+                    SELECT COUNT_BIG(*) FROM dbo.SupervisorAcceptedShiftProduction
+                    WHERE MachineId = @Machine AND ShiftScheduleAssignmentId = @Assignment
+                        AND ShiftId = @Shift AND ShiftStartsAtUtc = @Starts AND ShiftEndsAtUtc = @Ends;
+                    """;
+                if ((long)(await command.ExecuteScalarAsync(cancellationToken))! != 0)
+                    throw new InvalidOperationException("Published production requires a supported correction workflow before reopening.");
+            }
             // Initial supported scope: exactly one approved current declaration with an effective cycle.
             // No canonical production or metric facts are published here.
             if (revision.IsCompleted)
