@@ -41,9 +41,19 @@ public sealed class SqlServerCompletedShiftProductionWorkflow(string connectionS
             if (!state.Verified) return Outcome.Held;
         }
         if (state.Published) return Outcome.AlreadyPublished;
-        return await new SqlServerVerifiedSupervisorPublicationWriter(connectionString).PublishCompletedAsync(
-            completionRevisionId, receiptId, verificationId, publicationId, qualifier, verifier, cancellationToken)
-            ? Outcome.Published : Outcome.Held;
+        try
+        {
+            if (await new SqlServerVerifiedSupervisorPublicationWriter(connectionString).PublishCompletedAsync(
+                completionRevisionId, receiptId, verificationId, publicationId, qualifier, verifier, cancellationToken))
+                return Outcome.Published;
+        }
+        catch (SqlException ex) when (ex.Number is 51039 or 51040 or 51041 or 2601 or 2627)
+        {
+            // A concurrent publisher may have won. Only the exact persisted workflow
+            // is a successful retry; a conflicting publication must remain held.
+            return (await ReadStateAsync()).Published ? Outcome.AlreadyPublished : Outcome.Held;
+        }
+        return (await ReadStateAsync()).Published ? Outcome.AlreadyPublished : Outcome.Held;
 
         async Task<(bool Qualified, bool Verified, bool Published)> ReadStateAsync()
         {
@@ -58,6 +68,8 @@ public sealed class SqlServerCompletedShiftProductionWorkflow(string connectionS
                 JOIN dbo.SupervisorCompletionEvidence s ON s.CompletionRevisionId = h.CompletionRevisionId
                 LEFT JOIN dbo.SupervisorProductionQualificationReceipt q ON q.ReceiptId = @receipt
                     AND q.EvidenceId = s.EvidenceId AND q.PopulationKey = @population
+                    AND q.QualificationDecision = N'Qualified' AND q.QuantityUnit = N'pieces'
+                    AND q.EvidenceKind = CASE WHEN s.EvidenceId = s.EntryId THEN N'SupervisorEntry' ELSE N'SupervisorRevision' END
                     AND q.AuthorityReference = @qualifier AND q.ProducedQuantity = @quantity
                     AND q.GoodQuantity = s.GoodQuantity AND q.RejectedQuantity = s.RejectedQuantity
                     AND q.MachineId = h.MachineId AND q.ShiftScheduleAssignmentId = h.ShiftScheduleAssignmentId
