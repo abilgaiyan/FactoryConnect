@@ -279,6 +279,18 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             setup.Parameters.Add("@reopened", System.Data.SqlDbType.Bit).Value = reopened;
             await setup.ExecuteNonQueryAsync();
         }
+        var from = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var before = from.AddDays(1);
+        var discovery = new SqlServerPendingCompletedShiftReader(database.ConnectionString);
+        var page = await discovery.ReadAsync(from, before, 1);
+        if (reopened) Assert.Empty(page.Items);
+        else Assert.Equal(completion, Assert.Single(page.Items).CompletionRevisionId);
+        Assert.False(page.HasMore);
+        var batch = new SqlServerCompletedShiftBatchProcessor(database.ConnectionString);
+        var held = await batch.ProcessAsync(from, before, 1, (_, _) =>
+            Task.FromResult<SqlServerCompletedShiftBatchProcessor.VerifiedPopulation?>(null));
+        Assert.Equal(reopened ? 0 : 1, held.Held);
+        Assert.Equal(0, held.Published);
         var receipt = Guid.NewGuid();
         var verification = Guid.NewGuid();
         var publication = Guid.NewGuid();
@@ -290,6 +302,7 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         Assert.Equal(reopened ? expected : SqlServerCompletedShiftProductionWorkflow.Outcome.AlreadyPublished,
             await workflow.ProcessVerifiedPopulationAsync(completion, receipt, verification,
                 publication, 12, "population", "qualifier", "verifier"));
+        Assert.Empty((await discovery.ReadAsync(from, before, 1)).Items);
         var quality = await new SqlServerAcceptedShiftQualityReader(database.ConnectionString).ReadAsync(publication);
         if (reopened) Assert.Null(quality);
         else
