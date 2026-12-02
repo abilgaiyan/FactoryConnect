@@ -22,28 +22,31 @@ public sealed class SqlServerVerifiedSupervisorPublicationWriter(string connecti
             SELECT COUNT_BIG(*)
             FROM dbo.SupervisorProductionQualificationReceipt q WITH (UPDLOCK, HOLDLOCK)
             JOIN dbo.SupervisorAcceptedProductionVerification v ON v.ReceiptId = q.ReceiptId
-            JOIN dbo.SupervisorProductionEntryRevision r ON r.RevisionId = q.EvidenceId
-            JOIN dbo.SupervisorProductionEntry e ON e.EntryId = r.EntryId
-            JOIN dbo.SupervisorProductionEntryRevisionReview review ON review.RevisionId = r.RevisionId
+            LEFT JOIN dbo.SupervisorProductionEntryRevision r ON q.EvidenceKind = N'SupervisorRevision' AND r.RevisionId = q.EvidenceId
+            JOIN dbo.SupervisorProductionEntry e ON e.EntryId = CASE WHEN q.EvidenceKind = N'SupervisorEntry' THEN q.EvidenceId ELSE r.EntryId END
+            LEFT JOIN dbo.SupervisorProductionEntryRevisionReview review ON review.RevisionId = r.RevisionId
+            LEFT JOIN dbo.SupervisorProductionEntryReview originalReview ON originalReview.EntryId = e.EntryId
             WHERE q.ReceiptId = @receipt AND v.VerificationId = @verification
               AND (@machine IS NULL OR e.MachineId = @machine)
               AND (@qualifier IS NULL OR q.AuthorityReference = @qualifier)
               AND (@verifier IS NULL OR v.AuthorityReference = @verifier)
-              AND q.EvidenceKind = N'SupervisorRevision' AND q.QualificationDecision = N'Qualified'
+              AND q.EvidenceKind IN (N'SupervisorRevision', N'SupervisorEntry') AND q.QualificationDecision = N'Qualified'
               AND q.QuantityUnit = N'pieces' AND v.Coverage = N'Complete'
               AND q.AuthorityReference <> v.AuthorityReference
               AND q.ProducedQuantity = v.VerifiedProducedQuantity
-              AND q.GoodQuantity = r.GoodQuantity AND q.RejectedQuantity = r.RejectedQuantity
+              AND q.GoodQuantity = CASE WHEN r.RevisionId IS NULL THEN e.GoodQuantity ELSE r.GoodQuantity END
+              AND q.RejectedQuantity = CASE WHEN r.RevisionId IS NULL THEN e.RejectedQuantity ELSE r.RejectedQuantity END
               AND q.MachineId = e.MachineId AND q.ShiftScheduleAssignmentId = e.ShiftScheduleAssignmentId
               AND q.ShiftId = e.ShiftId AND q.ShiftStartsAtUtc = e.ShiftStartsAtUtc
-              AND q.ShiftEndsAtUtc = e.ShiftEndsAtUtc AND q.ProductionOrder = r.ProductionOrder
-              AND q.PartNumber = r.PartNumber AND q.Operation = r.Operation
-              AND review.Decision = N'Approved' AND r.RevisedAtUtc <= review.ReviewedAtUtc
-              AND review.ReviewedAtUtc <= q.QualifiedAtUtc AND e.ShiftEndsAtUtc <= q.QualifiedAtUtc
+              AND q.ShiftEndsAtUtc = e.ShiftEndsAtUtc AND q.ProductionOrder = COALESCE(r.ProductionOrder,e.ProductionOrder)
+              AND q.PartNumber = COALESCE(r.PartNumber,e.PartNumber) AND q.Operation = COALESCE(r.Operation,e.Operation)
+              AND CASE WHEN r.RevisionId IS NULL THEN originalReview.Decision ELSE review.Decision END = N'Approved'
+              AND COALESCE(r.RevisedAtUtc,e.RecordedAtUtc) <= CASE WHEN r.RevisionId IS NULL THEN originalReview.ReviewedAtUtc ELSE review.ReviewedAtUtc END
+              AND CASE WHEN r.RevisionId IS NULL THEN originalReview.ReviewedAtUtc ELSE review.ReviewedAtUtc END <= q.QualifiedAtUtc AND e.ShiftEndsAtUtc <= q.QualifiedAtUtc
               AND q.QualifiedAtUtc <= v.VerifiedAtUtc
               AND v.VerifiedAtUtc <= TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00')
               AND NOT EXISTS (SELECT 1 FROM dbo.SupervisorProductionEntryRevision newer
-                  WHERE newer.EntryId = r.EntryId AND newer.RevisionNumber > r.RevisionNumber);
+                  WHERE newer.EntryId = e.EntryId AND (r.RevisionId IS NULL OR newer.RevisionNumber > r.RevisionNumber));
             """;
         command.Parameters.Add("@receipt", SqlDbType.UniqueIdentifier).Value = receiptId;
         command.Parameters.Add("@verification", SqlDbType.UniqueIdentifier).Value = verificationId;
