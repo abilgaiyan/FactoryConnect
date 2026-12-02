@@ -362,6 +362,10 @@ function CompletionEvidence({ machine, occurrence }: { readonly machine: ShiftPe
 type CompletionHistoryItem = {completionRevisionId: string; revisionNumber: number; isCompleted: boolean; recordedBy: string; recordedAtUtc: string; reason: string | null};
 type CompletionHistoryPage = {current: CompletionHistoryItem | null; items: CompletionHistoryItem[]; hasMore: boolean};
 
+// Preserve uncertain writes across tab navigation within this browser runtime.
+const unresolvedCompletionRequests = new Map<string, string>();
+const activeCompletionRequests = new Set<string>();
+
 function CompletionHistory({machine, occurrence, ready}: {machine: ShiftPerformanceMachine; occurrence: ShiftPerformanceShift; ready: boolean}) {
   const shift = occurrence.shift;
   const [page, setPage] = useState<CompletionHistoryPage | null>(null);
@@ -371,23 +375,28 @@ function CompletionHistory({machine, occurrence, ready}: {machine: ShiftPerforma
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [writeError, setWriteError] = useState("");
-  const [pending, setPending] = useState<string | null>(null);
+  const scopeKey = JSON.stringify([machine.machineId, shift.shiftScheduleAssignmentId, shift.shiftId, shift.startsAtUtc, shift.endsAtUtc]);
+  const [pending, setPending] = useState<string | null>(() => unresolvedCompletionRequests.get(scopeKey) ?? null);
   const inFlight = useRef(false);
   async function submit() {
-    if (inFlight.current || !page || (!pending && (page.current?.isCompleted ? !reason.trim() : !ready))) return;
-    const body = pending ?? JSON.stringify({completionRevisionId: crypto.randomUUID(),
+    if (inFlight.current || activeCompletionRequests.has(scopeKey) || !page || (!pending && (page.current?.isCompleted ? !reason.trim() : !ready))) return;
+    if (pending && !unresolvedCompletionRequests.has(scopeKey)) {
+      unresolvedCompletionRequests.delete(scopeKey); setPending(null); setPage(null); setCursors([null]); setAttempt(n => n + 1); return;
+    }
+    const body = unresolvedCompletionRequests.get(scopeKey) ?? pending ?? JSON.stringify({completionRevisionId: crypto.randomUUID(),
       expectedHeadRevisionId: page.current?.completionRevisionId ?? null,
       shiftScheduleAssignmentId: shift.shiftScheduleAssignmentId, shiftId: shift.shiftId,
       shiftStartsAtUtc: shift.startsAtUtc, shiftEndsAtUtc: shift.endsAtUtc,
       revisionNumber: (page.current?.revisionNumber ?? 0) + 1,
       isCompleted: !page.current?.isCompleted, reason: page.current?.isCompleted ? reason.trim() : null});
+    activeCompletionRequests.add(scopeKey); unresolvedCompletionRequests.set(scopeKey, body);
     inFlight.current = true; setSaving(true); setPending(body); setWriteError("");
     try {
       const response = await fetch(`/api/supervisor/v1/machines/${encodeURIComponent(machine.machineId)}/shift-completion`, {
         method:"POST", headers:{"Content-Type":"application/json","X-FC-Request":"shift-completion"}, body, redirect:"error"});
       if (!response.ok) {
         if ([400,401,403,409,422].includes(response.status)) {
-          setPending(null); setPage(null); setCursors([null]); setAttempt(n => n + 1);
+          unresolvedCompletionRequests.delete(scopeKey); setPending(null); setPage(null); setCursors([null]); setAttempt(n => n + 1);
           setWriteError("Completion request rejected (HTTP " + response.status + "). Review current evidence and status.");
           return;
         }
@@ -396,10 +405,10 @@ function CompletionHistory({machine, occurrence, ready}: {machine: ShiftPerforma
       const receipt = await response.json();
       if (receipt.completionRevisionId?.toLowerCase() !== JSON.parse(body).completionRevisionId.toLowerCase() ||
           typeof receipt.alreadyExists !== "boolean") throw new Error("Invalid receipt");
-      setPending(null); setReason(""); setPage(null); setCursors([null]); setAttempt(n => n + 1);
+      unresolvedCompletionRequests.delete(scopeKey); setPending(null); setReason(""); setPage(null); setCursors([null]); setAttempt(n => n + 1);
     } catch {
       setWriteError("Completion outcome uncertain. Retry the identical request before starting another action.");
-    } finally {inFlight.current = false; setSaving(false);}
+    } finally {activeCompletionRequests.delete(scopeKey); inFlight.current = false; setSaving(false);}
   }
   const before = cursors[cursors.length - 1];
   useEffect(() => {
