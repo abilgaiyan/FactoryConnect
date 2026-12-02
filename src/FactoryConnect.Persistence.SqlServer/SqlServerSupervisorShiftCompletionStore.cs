@@ -60,6 +60,46 @@ public sealed class SqlServerSupervisorShiftCompletionStore(string connectionStr
         return new(current, items.Take(25).ToArray(), items.Count > 25);
     }
 
+    public sealed record CompletedEvidence(Guid CompletionRevisionId, Guid EntryId, Guid EvidenceId,
+        Guid DecisionId, long GoodQuantity, long RejectedQuantity, decimal IdealCycleSeconds);
+
+    // Read only the current completed occurrence. A reopened or legacy unsnapshotted
+    // occurrence is not eligible for automatic processing.
+    public async Task<CompletedEvidence?> ReadCompletedEvidenceAsync(Guid machineId, string assignmentId,
+        string shiftId, DateTimeOffset starts, DateTimeOffset ends, CancellationToken cancellationToken = default)
+    {
+        if (machineId == Guid.Empty || string.IsNullOrWhiteSpace(assignmentId) || assignmentId.Length > 200 ||
+            string.IsNullOrWhiteSpace(shiftId) || shiftId.Length > 200 || starts.Offset != TimeSpan.Zero ||
+            ends.Offset != TimeSpan.Zero || ends <= starts || ends - starts > TimeSpan.FromDays(1))
+            throw new ArgumentException("Invalid completion evidence scope.");
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.Parameters.Add("@Machine", SqlDbType.UniqueIdentifier).Value = machineId;
+        command.Parameters.Add("@Assignment", SqlDbType.NVarChar, 200).Value = assignmentId;
+        command.Parameters.Add("@Shift", SqlDbType.NVarChar, 200).Value = shiftId;
+        command.Parameters.Add("@Starts", SqlDbType.DateTimeOffset).Value = starts;
+        command.Parameters.Add("@Ends", SqlDbType.DateTimeOffset).Value = ends;
+        command.CommandText = """
+            SELECT h.CompletionRevisionId, e.EntryId, e.EvidenceId, e.DecisionId,
+                e.GoodQuantity, e.RejectedQuantity, e.IdealCycleSeconds
+            FROM (
+                SELECT TOP (1) CompletionRevisionId, IsCompleted
+                FROM dbo.SupervisorShiftCompletion
+                WHERE MachineId = @Machine AND ShiftScheduleAssignmentId = @Assignment
+                    AND ShiftId = @Shift AND ShiftStartsAtUtc = @Starts AND ShiftEndsAtUtc = @Ends
+                ORDER BY RevisionNumber DESC
+            ) h
+            JOIN dbo.SupervisorCompletionEvidence e ON e.CompletionRevisionId = h.CompletionRevisionId
+            WHERE h.IsCompleted = 1;
+            """;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new CompletedEvidence(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2),
+                reader.GetGuid(3), reader.GetInt64(4), reader.GetInt64(5), reader.GetDecimal(6))
+            : null;
+    }
+
     public async Task<bool> AppendAsync(SupervisorShiftCompletionRevision revision,
         Guid? expectedHeadRevisionId, CancellationToken cancellationToken = default)
     {
