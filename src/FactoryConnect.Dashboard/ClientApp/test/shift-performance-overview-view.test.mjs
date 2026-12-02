@@ -234,6 +234,6 @@ test("a recurring shift identifier retains every exact occurrence and suppresses
   });
   assert.equal(h.document.querySelectorAll("tbody tr").length, 2);
   assert.equal(h.document.querySelector(".performance-kpis"), null);
-  assert.match(h.document.querySelector("details").textContent, /assignment-a/);
-  assert.match(h.document.querySelector("details").textContent, /assignment-b/);
+  assert.match(h.document.querySelector('section[aria-label="One"] details').textContent, /assignment-a/);
+  assert.match(h.document.querySelector('section[aria-label="One"] details').textContent, /assignment-b/);
 });
