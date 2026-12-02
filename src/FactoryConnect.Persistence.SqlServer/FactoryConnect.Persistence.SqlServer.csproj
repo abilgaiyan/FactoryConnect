@@ -4,6 +4,7 @@
     <AssemblyName>FactoryConnect.Persistence.SqlServer</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Sql\052_OriginalSupervisorQualification.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.052_OriginalSupervisorQualification.sql" />
     <EmbeddedResource Include="Sql\051_SupervisorShiftCompletion.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.051_SupervisorShiftCompletion.sql" />
     <EmbeddedResource Include="Sql\050_RequireIndependentPublicationAuthority.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.050_RequireIndependentPublicationAuthority.sql" />
     <EmbeddedResource Include="Sql\049_PreserveAcceptedProductionContext.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.049_PreserveAcceptedProductionContext.sql" />
