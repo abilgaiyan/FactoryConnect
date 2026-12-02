@@ -226,7 +226,7 @@ test("a recurring shift identifier retains every exact occurrence and suppresses
   const h = await mountInDom(createElement(ShiftPerformanceOverviewView, { overview: data }));
   t.after(() => h.dispose());
   const control = h.document.querySelector('select[aria-describedby="shift-filter-scope"]');
-  assert.match(control.closest("label").textContent, /Shift identifier/);
+  assert.match(control.closest("label").textContent, /^Shift\s+All shifts/);
   assert.match(h.document.getElementById("shift-filter-scope").textContent, /every occurrence/);
   await act(async () => {
     control.value = "SHIFT-BETA";
