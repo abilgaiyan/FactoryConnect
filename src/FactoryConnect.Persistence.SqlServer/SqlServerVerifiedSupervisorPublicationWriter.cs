@@ -6,9 +6,24 @@ namespace FactoryConnect.Persistence.SqlServer;
 // Trusted workflow seam. Does not establish independent verifier identity or canonical admission.
 public sealed class SqlServerVerifiedSupervisorPublicationWriter(string connectionString)
 {
-    public async Task<bool> PublishAsync(Guid receiptId, Guid verificationId, Guid publicationId,
+    public Task<bool> PublishAsync(Guid receiptId, Guid verificationId, Guid publicationId,
         Guid? expectedMachineId = null, string? expectedQualifier = null, string? expectedVerifier = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        PublishCoreAsync(receiptId, verificationId, publicationId, expectedMachineId, expectedQualifier, expectedVerifier, null, cancellationToken);
+
+    public Task<bool> PublishCompletedAsync(Guid completionRevisionId, Guid receiptId, Guid verificationId,
+        Guid publicationId, string expectedQualifier, string expectedVerifier, CancellationToken cancellationToken = default)
+    {
+        if (completionRevisionId == Guid.Empty || string.IsNullOrWhiteSpace(expectedQualifier) ||
+            string.IsNullOrWhiteSpace(expectedVerifier) || expectedQualifier.Length > 200 || expectedVerifier.Length > 200 ||
+            expectedQualifier != expectedQualifier.Trim() || expectedVerifier != expectedVerifier.Trim() || expectedQualifier == expectedVerifier)
+            throw new ArgumentException("Exact completion and independent authorities required.");
+        return PublishCoreAsync(receiptId, verificationId, publicationId, null, expectedQualifier, expectedVerifier, completionRevisionId, cancellationToken);
+    }
+
+    private async Task<bool> PublishCoreAsync(Guid receiptId, Guid verificationId, Guid publicationId,
+        Guid? expectedMachineId, string? expectedQualifier, string? expectedVerifier, Guid? completionRevisionId,
+        CancellationToken cancellationToken)
     {
         if (receiptId == Guid.Empty || verificationId == Guid.Empty || publicationId == Guid.Empty)
             throw new ArgumentException("Exact receipt, verification and publication identities required.");
@@ -45,9 +60,24 @@ public sealed class SqlServerVerifiedSupervisorPublicationWriter(string connecti
               AND CASE WHEN r.RevisionId IS NULL THEN originalReview.ReviewedAtUtc ELSE review.ReviewedAtUtc END <= q.QualifiedAtUtc AND e.ShiftEndsAtUtc <= q.QualifiedAtUtc
               AND q.QualifiedAtUtc <= v.VerifiedAtUtc
               AND v.VerifiedAtUtc <= TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00')
+              AND (@completion IS NULL OR EXISTS (
+                  SELECT 1 FROM dbo.SupervisorShiftCompletion h WITH (UPDLOCK,HOLDLOCK)
+                  JOIN dbo.SupervisorCompletionEvidence s ON s.CompletionRevisionId = h.CompletionRevisionId
+                  WHERE h.CompletionRevisionId = @completion AND h.IsCompleted = 1
+                    AND h.MachineId = q.MachineId AND h.ShiftScheduleAssignmentId = q.ShiftScheduleAssignmentId
+                    AND h.ShiftId = q.ShiftId AND h.ShiftStartsAtUtc = q.ShiftStartsAtUtc AND h.ShiftEndsAtUtc = q.ShiftEndsAtUtc
+                    AND s.EntryId = e.EntryId AND s.EvidenceId = q.EvidenceId
+                    AND s.DecisionId = CASE WHEN r.RevisionId IS NULL THEN originalReview.DecisionId ELSE review.DecisionId END
+                    AND s.GoodQuantity = q.GoodQuantity AND s.RejectedQuantity = q.RejectedQuantity
+                    AND h.RecordedAtUtc <= q.QualifiedAtUtc
+                    AND NOT EXISTS (SELECT 1 FROM dbo.SupervisorShiftCompletion newer
+                        WHERE newer.MachineId = h.MachineId AND newer.ShiftScheduleAssignmentId = h.ShiftScheduleAssignmentId
+                          AND newer.ShiftId = h.ShiftId AND newer.ShiftStartsAtUtc = h.ShiftStartsAtUtc
+                          AND newer.ShiftEndsAtUtc = h.ShiftEndsAtUtc AND newer.RevisionNumber > h.RevisionNumber)))
               AND NOT EXISTS (SELECT 1 FROM dbo.SupervisorProductionEntryRevision newer
                   WHERE newer.EntryId = e.EntryId AND (r.RevisionId IS NULL OR newer.RevisionNumber > r.RevisionNumber));
             """;
+        command.Parameters.Add("@completion", SqlDbType.UniqueIdentifier).Value = (object?)completionRevisionId ?? DBNull.Value;
         command.Parameters.Add("@receipt", SqlDbType.UniqueIdentifier).Value = receiptId;
         command.Parameters.Add("@verification", SqlDbType.UniqueIdentifier).Value = verificationId;
         command.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = (object?)expectedMachineId ?? DBNull.Value;
