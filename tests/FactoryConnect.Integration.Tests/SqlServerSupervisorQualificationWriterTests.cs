@@ -155,4 +155,63 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         Assert.Equal(publishExpected ? 1L : 0L, reader.GetInt64(1));
         Assert.Equal(expected ? 1L : 0L, reader.GetInt64(2));
     }
+
+    [Theory]
+    [InlineData("Approved", false, true)]
+    [InlineData("Rejected", false, false)]
+    [InlineData("Missing", false, false)]
+    [InlineData("Approved", true, false)]
+    public async Task OnlyCurrentApprovedOriginalEntryQualifies(string decision, bool superseded, bool expected)
+    {
+        await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
+        await using var connection = new SqlConnection(database.ConnectionString);
+        await connection.OpenAsync();
+        await SqlServerMigrationEngine.CreateDefault().ApplyAsync(
+            connection, TimeSpan.FromMinutes(2), CancellationToken.None);
+        var machine = Guid.NewGuid();
+        var entry = Guid.NewGuid();
+        var receipt = Guid.NewGuid();
+        await using (var setup = new SqlCommand("""
+            INSERT dbo.SupervisorProductionEntry
+                (EntryId, MachineId, ShiftScheduleAssignmentId, ShiftId, ShiftStartsAtUtc,
+                 ShiftEndsAtUtc, ProductionOrder, PartNumber, Operation, EnteredBy, RecordedAtUtc,
+                 GoodQuantity, RejectedQuantity)
+            VALUES (@entry, @machine, N'assignment', N'shift', '2026-01-01T00:00:00+00:00',
+                    '2026-01-01T08:00:00+00:00', N'WO', N'PART', N'OP', N'operator',
+                    '2026-01-01T08:01:00+00:00', 10, 2);
+            IF @decision <> N'Missing'
+                INSERT dbo.SupervisorProductionEntryReview
+                    (EntryId, DecisionId, Decision, Reason, ReviewedBy, ReviewedAtUtc)
+                VALUES (@entry, NEWID(), @decision, N'Review', N'reviewer',
+                        '2026-01-01T08:03:00+00:00');
+            IF @superseded = 1
+                INSERT dbo.SupervisorProductionEntryRevision
+                    (RevisionId, EntryId, RevisionNumber, ProductionOrder, PartNumber, Operation,
+                     GoodQuantity, RejectedQuantity, CorrectionReason, RevisedBy, RevisedAtUtc)
+                VALUES (NEWID(), @entry, 1, N'WO', N'PART', N'OP', 11, 2,
+                        N'Correction', N'operator', '2026-01-01T08:04:00+00:00');
+            """, connection))
+        {
+            setup.Parameters.Add("@machine", System.Data.SqlDbType.UniqueIdentifier).Value = machine;
+            setup.Parameters.Add("@entry", System.Data.SqlDbType.UniqueIdentifier).Value = entry;
+            setup.Parameters.Add("@decision", System.Data.SqlDbType.NVarChar, 20).Value = decision;
+            setup.Parameters.Add("@superseded", System.Data.SqlDbType.Bit).Value = superseded;
+            await setup.ExecuteNonQueryAsync();
+        }
+        var writer = new SqlServerSupervisorQualificationWriter(database.ConnectionString);
+        Assert.False(await writer.QualifyOriginalAsync(entry, Guid.NewGuid(), "population", "authority", Guid.NewGuid(), "qualifier"));
+        Assert.False(await writer.QualifyOriginalAsync(entry, Guid.NewGuid(), "population", "authority", machine, "operator"));
+        Assert.False(await writer.QualifyOriginalAsync(entry, Guid.NewGuid(), "population", "authority", machine, "reviewer"));
+        Assert.Equal(expected, await writer.QualifyOriginalAsync(entry, receipt, "population", "authority", machine, "qualifier"));
+        Assert.False(await writer.QualifyOriginalAsync(entry, Guid.NewGuid(), "population", "authority", machine, "qualifier"));
+        await using var check = new SqlCommand("""
+            SELECT COUNT_BIG(*) FROM dbo.SupervisorProductionQualificationReceipt
+            WHERE ReceiptId = @receipt AND EvidenceId = @entry AND EvidenceKind = N'SupervisorEntry'
+              AND ProducedQuantity = 12 AND GoodQuantity = 10 AND RejectedQuantity = 2
+              AND PartNumber = N'PART' AND PopulationKey = N'population'
+            """, connection);
+        check.Parameters.Add("@receipt", System.Data.SqlDbType.UniqueIdentifier).Value = receipt;
+        check.Parameters.Add("@entry", System.Data.SqlDbType.UniqueIdentifier).Value = entry;
+        Assert.Equal(expected ? 1L : 0L, (long)(await check.ExecuteScalarAsync())!);
+    }
 }
