@@ -46,11 +46,15 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         if (!await reader.ReadAsync(cancellationToken)) return null;
         var completion = reader.GetGuid(0);
         var quantity = reader.GetInt64(1);
-        var cycle = reader.GetDecimal(2);
+        var sqlCycle = reader.GetSqlDecimal(2);
+        decimal cycle;
+        try { cycle = sqlCycle.Value; }
+        catch (OverflowException) { return null; }
         if (await reader.ReadAsync(cancellationToken)) return null;
         if (quantity < 0 || cycle <= 0) return null;
         // SQL decimal(38,12) and bigint can exceed the CLR decimal product range.
         if (quantity != 0 && cycle > decimal.MaxValue / quantity) return null;
-        return new Evidence(publicationId, completion, quantity, cycle, quantity * cycle);
+        try { return new Evidence(publicationId, completion, quantity, cycle, quantity * cycle); }
+        catch (OverflowException) { return null; }
     }
 }
