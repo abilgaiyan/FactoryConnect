@@ -41,6 +41,6 @@ public sealed class SqlServerCompletedShiftBatchProcessor(string connectionStrin
             }
         }
         // Cursor is for this pass only. Subsequent passes must revisit held candidates.
-        return new BatchResult(published, alreadyPublished, held, page.Items.LastOrDefault(), page.HasMore);
+        return new BatchResult(published, alreadyPublished, held, page.Items.Count == 0 ? null : page.Items[^1], page.HasMore);
     }
 }
