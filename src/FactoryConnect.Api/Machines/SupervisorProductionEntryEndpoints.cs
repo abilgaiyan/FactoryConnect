@@ -27,6 +27,12 @@ public static class SupervisorProductionEntryEndpoints
 
     public static IEndpointRouteBuilder MapSupervisorProductionEntryEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/shift-completion", ReadShiftCompletionAsync)
+            .RequireAuthorization("OperationalRead").WithName("ReadShiftCompletion").WithGroupName("supervisor-local-v1");
+        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/shift-completion", AppendShiftCompletionAsync)
+            .RequireAuthorization("SupervisorWrite").WithName("AppendShiftCompletion").WithGroupName("supervisor-local-v1");
+        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/shift-completion-readiness", ReadShiftCompletionReadinessAsync)
+            .RequireAuthorization("OperationalRead").WithName("ReadShiftCompletionReadiness").WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/entries", ReadAsync).RequireAuthorization("OperationalRead")
             .WithName("ReadSupervisorProductionEntries")
             .WithGroupName("supervisor-local-v1")
@@ -96,6 +102,76 @@ public static class SupervisorProductionEntryEndpoints
             .RequireAuthorization("AdministratorWrite").WithName("PublishVerifiedSupervisorProduction")
             .WithGroupName("supervisor-local-v1");
         return endpoints;
+    }
+
+    private static async Task<IResult> ReadShiftCompletionAsync(Guid machineId, string assignmentId,
+        string shiftId, DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc, int? beforeRevision,
+        HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
+    {
+        if (!CommissioningAccess.Allows(context, configuration))
+            return Results.Problem(statusCode: 403, title: "Local commissioning access required");
+        var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return Results.Problem(statusCode: 503, title: "Commissioning SQL reader not configured");
+        try
+        {
+            var history = await new SqlServerSupervisorShiftCompletionStore(connectionString)
+                .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, beforeRevision, cancellationToken);
+            return Results.Ok(new { machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc,
+                history.Current, history.Items, history.HasMore });
+        }
+        catch (ArgumentException)
+        {
+            return Results.BadRequest(new { reason = "InvalidShiftCompletionScope" });
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException or InvalidOperationException)
+        {
+            return Results.Problem(statusCode: 503, title: "Shift completion history unavailable");
+        }
+    }
+
+    public sealed record ShiftCompletionRequest(Guid CompletionRevisionId, Guid? ExpectedHeadRevisionId,
+        string ShiftScheduleAssignmentId, string ShiftId, DateTimeOffset ShiftStartsAtUtc,
+        DateTimeOffset ShiftEndsAtUtc, int RevisionNumber, bool IsCompleted, string? Reason);
+
+    private static async Task<IResult> AppendShiftCompletionAsync(Guid machineId, ShiftCompletionRequest request,
+        HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
+    {
+        if (context.Request.Headers["X-FC-Request"] != "shift-completion")
+            return Results.BadRequest(new { reason = "MissingRequestProtection" });
+        var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!CommissioningAccess.Allows(context, configuration) ||
+            !configuration.GetValue<bool>("SupervisorLocalEntry:EnableWrites") ||
+            context.User.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(actor) || actor.Length > 200)
+            return Results.Problem(statusCode: 403, title: "Local supervisor write authority required");
+        var connectionString = configuration["SupervisorLocalEntry:WriteConnectionString"];
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return Results.Problem(statusCode: 503, title: "Local supervisor writer not configured");
+        try
+        {
+            var revision = new SupervisorShiftCompletionRevision(request.CompletionRevisionId, machineId,
+                request.ShiftScheduleAssignmentId, request.ShiftId, request.ShiftStartsAtUtc, request.ShiftEndsAtUtc,
+                request.RevisionNumber, request.IsCompleted, actor, request.Reason);
+            var inserted = await new SqlServerSupervisorShiftCompletionStore(connectionString)
+                .AppendAsync(revision, request.ExpectedHeadRevisionId, cancellationToken);
+            return Results.Ok(new { request.CompletionRevisionId, alreadyExists = !inserted });
+        }
+        catch (ArgumentException)
+        {
+            return Results.BadRequest(new { reason = "InvalidShiftCompletionRevision" });
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 51120 or 51121 or 51122 or 51123)
+        {
+            return Results.Problem(statusCode: 409, title: "Shift completion conflicts with current scope or revision");
+        }
+        catch (InvalidOperationException)
+        {
+            return Results.Problem(statusCode: 409, title: "Shift completion readiness not established");
+        }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            return Results.Problem(statusCode: 503, title: "Shift completion SQL unavailable");
+        }
     }
 
     public sealed record PublicationRequest(Guid VerificationId, Guid PublicationId, bool PublicationConfirmed = false);
@@ -490,6 +566,57 @@ public static class SupervisorProductionEntryEndpoints
         catch (Microsoft.Data.SqlClient.SqlException)
         {
             return Results.Problem(statusCode: 503, title: "Declared ideal time SQL read unavailable");
+        }
+    }
+
+    private static async Task<IResult> ReadShiftCompletionReadinessAsync(Guid machineId,
+        string assignmentId, string shiftId, DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
+        HttpContext context, IConfiguration configuration, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        if (!CommissioningAccess.Allows(context, configuration))
+            return Results.Problem(statusCode: 403, title: "Local commissioning access required");
+        if (machineId == Guid.Empty || string.IsNullOrWhiteSpace(assignmentId) || assignmentId.Length > 200 ||
+            string.IsNullOrWhiteSpace(shiftId) || shiftId.Length > 200 ||
+            shiftStartsAtUtc.Offset != TimeSpan.Zero || shiftEndsAtUtc.Offset != TimeSpan.Zero ||
+            shiftStartsAtUtc >= shiftEndsAtUtc || shiftEndsAtUtc - shiftStartsAtUtc > TimeSpan.FromDays(1))
+            return Results.BadRequest(new { reason = "InvalidExactShift" });
+        var now = clock.GetUtcNow();
+        var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return Results.Problem(statusCode: 503, title: "Commissioning SQL reader not configured");
+        try
+        {
+            var ended = shiftEndsAtUtc <= now;
+            var reviews = await new SqlServerSupervisorShiftReviewReadinessReader(connectionString)
+                .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken);
+            var evidence = ended ? await new SqlServerSupervisorApprovedDemoEvidenceReader(connectionString)
+                .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken) : null;
+            var cycles = await new SqlServerSupervisorShiftIdealCycleStore(connectionString)
+                .ListAsync(machineId, assignmentId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken);
+            var cycleReviews = await new SqlServerSupervisorCycleReviewStore(connectionString)
+                .ListAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, now, cancellationToken);
+            var targets = await new SqlServerSupervisorShiftTargetStore(connectionString)
+                .ListAsync(machineId, assignmentId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken);
+            var currentCycles = cycles.Where(c => c.ShiftId == shiftId && c.ShiftScheduleAssignmentId == assignmentId && c.RecordedAtUtc <= now)
+                .GroupBy(c => (c.ProductionOrder, c.PartNumber, c.Operation))
+                .Select(g => g.OrderByDescending(c => c.RevisionNumber).First()).ToArray();
+            var reviewedIds = cycleReviews.Select(r => r.CycleRevisionId).ToHashSet();
+            var currentTarget = targets.Where(t => t.ShiftId == shiftId && t.ShiftScheduleAssignmentId == assignmentId && t.RecordedAtUtc <= now)
+                .OrderByDescending(t => t.RevisionNumber).FirstOrDefault();
+            return Results.Ok(new { machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc,
+                currentCycleCount = currentCycles.Length,
+                unreviewedCurrentCycleCount = currentCycles.Count(c => !reviewedIds.Contains(c.CycleRevisionId)),
+                currentTarget = currentTarget is null ? null : new { currentTarget.TargetRevisionId, currentTarget.RevisionNumber, currentTarget.TargetQuantity, currentTarget.QuantityUnit },
+                checkedAtUtc = now, scheduledShiftEnded = ended,
+                productionReviews = reviews,
+                approvedSingleDeclaration = evidence is not null,
+                effectiveIdealCycleSeconds = evidence?.IdealCycleSeconds,
+                cycleSource = evidence?.CycleSource,
+                completionEligibilityEstablished = false });
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException or InvalidOperationException or ArgumentException)
+        {
+            return Results.Problem(statusCode: 503, title: "Shift readiness evidence unavailable");
         }
     }
 

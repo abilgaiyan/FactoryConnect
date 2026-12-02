@@ -148,10 +148,12 @@ app.MapMethods("/api/supervisor/v1/machines/{machineId:guid}/ideal-cycles",
 // The gateway opt-in and the API's commissioning/write checks are independent.
 string[] supervisorReviewReadPaths =
 [
+    "/api/supervisor/v1/machines/{machineId:guid}/shift-completion",
     "/api/supervisor/v1/machines/{machineId:guid}/ideal-cycle-reviews",
     "/api/supervisor/v1/machines/{machineId:guid}/accepted-ideal-time",
     "/api/supervisor/v1/machines/{machineId:guid}/accepted-quality",
     "/api/supervisor/v1/machines/{machineId:guid}/approved-demo-evidence",
+    "/api/supervisor/v1/machines/{machineId:guid}/shift-completion-readiness",
     "/api/supervisor/v1/machines/{machineId:guid}/declared-ideal-time",
     "/api/supervisor/v1/machines/{machineId:guid}/accepted-shift-production",
     "/api/supervisor/v1/machines/{machineId:guid}/quantity-source-cut",
@@ -180,6 +182,7 @@ foreach (var route in supervisorReviewReadPaths)
 
 string[] supervisorReviewWritePaths =
 [
+    "/api/supervisor/v1/machines/{machineId:guid}/shift-completion",
     "/api/supervisor/v1/machines/{machineId:guid}/ideal-cycle-reviews",
     "/api/supervisor/v1/machines/{machineId:guid}/entries/{entryId:guid}/review",
     "/api/supervisor/v1/machines/{machineId:guid}/entries/{entryId:guid}/revisions",
