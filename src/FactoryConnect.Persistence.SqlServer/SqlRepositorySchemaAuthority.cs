@@ -44,6 +44,7 @@ internal static class SqlRepositorySchemaAuthority
         Table("OperationalMetricPublicationResultArchive"),
         Table("OperationalMetricResultWitnessReference"),
         Table("OperationMaster"),
+        Table("SupervisorCompletionEvidence"),
         Table("SupervisorCycleReview"),
         Table("SupervisorCycleDefaultSnapshot"),
         Table("PartMaster"),
