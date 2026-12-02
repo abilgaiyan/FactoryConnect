@@ -66,7 +66,7 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
         </div>;
       })}
     </section>}
-    {result && <><h3>Calculation inputs · demonstration evidence</h3><dl style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,220px),1fr))",gap:"12px"}}>
+    {result && <details className="performance-evidence"><summary>Calculation inputs · demonstration evidence</summary><dl style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,220px),1fr))",gap:"12px"}}>
       <div><dt>Effective ideal cycle</dt><dd>{result.cycle === null ? "Unavailable" : `${result.cycle} seconds/piece`}</dd></div>
       <div><dt>Planned operating time</dt><dd>{result.planned === null ? "Unavailable" : `${result.planned} seconds`}</dd></div>
       <div><dt>Actual production time</dt><dd>{result.actual === null ? "Unavailable" : `${result.actual} seconds`}</dd></div>
@@ -74,6 +74,6 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
       <div><dt>Good quantity</dt><dd>{result.good}</dd></div>
       <div><dt>Rejected quantity</dt><dd>{result.rejected}</dd></div>
       <div><dt>Total quantity</dt><dd>{result.good + result.rejected}</dd></div>
-    </dl></>}
+    </dl></details>}
   </section>;
 }
