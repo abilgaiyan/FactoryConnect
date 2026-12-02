@@ -49,6 +49,8 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         var cycle = reader.GetDecimal(2);
         if (await reader.ReadAsync(cancellationToken)) return null;
         if (quantity < 0 || cycle <= 0) return null;
+        // SQL decimal(38,12) and bigint can exceed the CLR decimal product range.
+        if (quantity != 0 && cycle > decimal.MaxValue / quantity) return null;
         return new Evidence(publicationId, completion, quantity, cycle, quantity * cycle);
     }
 }
