@@ -81,7 +81,27 @@ internal static class SqlRepositorySchemaDescriptors
                     ["InstanceId", "Quality"])] }
             : table).ToImmutableArray());
 
-    public static SqlSchemaDescriptor Current { get; } = new([.. Post041.Tables, LocalUser(), PartMaster(), OperationMaster(), SupervisorCycleReview(), SupervisorCycleDefaultSnapshot()]);
+    public static SqlSchemaDescriptor Current { get; } = new([.. Post041.Tables, LocalUser(), PartMaster(), OperationMaster(), SupervisorCycleReview(), SupervisorCycleDefaultSnapshot(), SupervisorCompletionEvidence()]);
+
+    private static SqlTableDescriptor SupervisorCompletionEvidence() => Table(
+        "SupervisorCompletionEvidence",
+        columns:
+        [
+            Column("CompletionRevisionId", "uniqueidentifier"),
+            Column("EntryId", "uniqueidentifier"),
+            Column("EvidenceId", "uniqueidentifier"),
+            Column("DecisionId", "uniqueidentifier"),
+            Column("GoodQuantity", "bigint"),
+            Column("RejectedQuantity", "bigint"),
+            Decimal("IdealCycleSeconds", 38, 12)
+        ],
+        primaryKey: PrimaryKey("PK_SupervisorCompletionEvidence", "CompletionRevisionId"),
+        foreignKeys: [ForeignKey("FK_SupervisorCompletionEvidence_Completion", ["CompletionRevisionId"], "SupervisorShiftCompletion", ["CompletionRevisionId"])],
+        checks:
+        [
+            Check("CK_SupervisorCompletionEvidence_Quantity", "([GoodQuantity]>=(0) AND [RejectedQuantity]>=(0) AND [GoodQuantity]<=(9223372036854775807.)-[RejectedQuantity])"),
+            Check("CK_SupervisorCompletionEvidence_Cycle", "([IdealCycleSeconds]>(0))")
+        ]);
 
     private static SqlTableDescriptor SupervisorCycleDefaultSnapshot() => Table(
         "SupervisorCycleDefaultSnapshot",
