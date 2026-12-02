@@ -295,6 +295,12 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         var verification = Guid.NewGuid();
         var publication = Guid.NewGuid();
         var workflow = new SqlServerCompletedShiftProductionWorkflow(database.ConnectionString);
+        Assert.Equal(SqlServerCompletedShiftProductionWorkflow.Outcome.Held,
+            await workflow.ProcessVerifiedPopulationAsync(completion, Guid.NewGuid(), Guid.NewGuid(),
+                Guid.NewGuid(), 13, "population", "qualifier", "verifier"));
+        await using (var count = new SqlCommand(
+            "SELECT COUNT_BIG(*) FROM dbo.SupervisorProductionQualificationReceipt", connection))
+            Assert.Equal(0L, (long)(await count.ExecuteScalarAsync())!);
         var expected = reopened ? SqlServerCompletedShiftProductionWorkflow.Outcome.Held
             : SqlServerCompletedShiftProductionWorkflow.Outcome.Published;
         Assert.Equal(expected, await workflow.ProcessVerifiedPopulationAsync(completion, receipt, verification,
