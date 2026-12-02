@@ -235,4 +235,69 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             Assert.Equal(2L, quality.RejectedQuantity);
         }
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompletedOriginalWorkflowPublishesOnlyCurrentCompletion(bool reopened)
+    {
+        await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
+        await using var connection = new SqlConnection(database.ConnectionString);
+        await connection.OpenAsync();
+        await SqlServerMigrationEngine.CreateDefault().ApplyAsync(
+            connection, TimeSpan.FromMinutes(2), CancellationToken.None);
+        var completion = Guid.NewGuid();
+        await using (var setup = new SqlCommand("""
+            DECLARE @entry uniqueidentifier = NEWID(), @machine uniqueidentifier = NEWID(), @decision uniqueidentifier = NEWID();
+            INSERT dbo.SupervisorProductionEntry
+                (EntryId, MachineId, ShiftScheduleAssignmentId, ShiftId, ShiftStartsAtUtc,
+                 ShiftEndsAtUtc, ProductionOrder, PartNumber, Operation, EnteredBy, RecordedAtUtc,
+                 GoodQuantity, RejectedQuantity)
+            VALUES (@entry, @machine, N'assignment', N'shift', '2026-01-01T00:00:00+00:00',
+                    '2026-01-01T08:00:00+00:00', N'WO', N'PART', N'OP', N'operator',
+                    '2026-01-01T08:01:00+00:00', 10, 2);
+            INSERT dbo.SupervisorProductionEntryReview
+                (EntryId, DecisionId, Decision, Reason, ReviewedBy, ReviewedAtUtc)
+            VALUES (@entry, @decision, N'Approved', N'Review', N'reviewer', '2026-01-01T08:03:00+00:00');
+            INSERT dbo.SupervisorShiftCompletion
+                (CompletionRevisionId, MachineId, ShiftScheduleAssignmentId, ShiftId, ShiftStartsAtUtc,
+                 ShiftEndsAtUtc, RevisionNumber, IsCompleted, RecordedBy, RecordedAtUtc, Reason)
+            VALUES (@completion, @machine, N'assignment', N'shift', '2026-01-01T00:00:00+00:00',
+                    '2026-01-01T08:00:00+00:00', 1, 1, N'operator', '2026-01-01T08:04:00+00:00', NULL);
+            INSERT dbo.SupervisorCompletionEvidence
+                (CompletionRevisionId, EntryId, EvidenceId, DecisionId, GoodQuantity, RejectedQuantity, IdealCycleSeconds)
+            VALUES (@completion, @entry, @entry, @decision, 10, 2, 50);
+            IF @reopened = 1
+                INSERT dbo.SupervisorShiftCompletion
+                    (CompletionRevisionId, MachineId, ShiftScheduleAssignmentId, ShiftId, ShiftStartsAtUtc,
+                     ShiftEndsAtUtc, RevisionNumber, IsCompleted, RecordedBy, RecordedAtUtc, Reason)
+                VALUES (NEWID(), @machine, N'assignment', N'shift', '2026-01-01T00:00:00+00:00',
+                        '2026-01-01T08:00:00+00:00', 2, 0, N'operator', '2026-01-01T08:05:00+00:00', N'Correction');
+            """, connection))
+        {
+            setup.Parameters.Add("@completion", System.Data.SqlDbType.UniqueIdentifier).Value = completion;
+            setup.Parameters.Add("@reopened", System.Data.SqlDbType.Bit).Value = reopened;
+            await setup.ExecuteNonQueryAsync();
+        }
+        var receipt = Guid.NewGuid();
+        var verification = Guid.NewGuid();
+        var publication = Guid.NewGuid();
+        var workflow = new SqlServerCompletedShiftProductionWorkflow(database.ConnectionString);
+        var expected = reopened ? SqlServerCompletedShiftProductionWorkflow.Outcome.Held
+            : SqlServerCompletedShiftProductionWorkflow.Outcome.Published;
+        Assert.Equal(expected, await workflow.ProcessVerifiedPopulationAsync(completion, receipt, verification,
+            publication, 12, "population", "qualifier", "verifier"));
+        Assert.Equal(reopened ? expected : SqlServerCompletedShiftProductionWorkflow.Outcome.AlreadyPublished,
+            await workflow.ProcessVerifiedPopulationAsync(completion, receipt, verification,
+                publication, 12, "population", "qualifier", "verifier"));
+        var quality = await new SqlServerAcceptedShiftQualityReader(database.ConnectionString).ReadAsync(publication);
+        if (reopened) Assert.Null(quality);
+        else
+        {
+            Assert.NotNull(quality);
+            Assert.Equal(12L, quality.ProducedQuantity);
+            Assert.Equal(10L, quality.GoodQuantity);
+            Assert.Equal(2L, quality.RejectedQuantity);
+        }
+    }
 }
