@@ -244,3 +244,47 @@ test("two-page production route publishes no partial overview and atomically ren
 
   assert.doesNotMatch(finalText, /current machine|current state|running now|idle now|active now/i);
 });
+
+test("management demonstration charts preserve missing and out-of-range evidence without automatic reads", async () => {
+  const { SupervisorDemoOee } = await vite.ssrLoadModule("/src/presentation/SupervisorDemoOee.tsx");
+  const occurrence = {
+    shift: { shiftScheduleAssignmentId: "assignment-a", shiftId: "Shift A", startsAtUtc: day+"T00:00:00Z", endsAtUtc: day+"T08:00:00Z" },
+    sourceRevision: { ...exactRevision, streamKey: "metric-inputs" },
+    availability: { state: "calculated", unit: "Ratio", value: "0.5" },
+  };
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let ideal = 40;
+  let harness;
+  try {
+    globalThis.fetch = async (url, options) => {
+      calls++;
+      assert.match(url, /approved-demo-evidence\?/);
+      assert.equal(new URL(url, "http://factory-dashboard").searchParams.get("position"), exactRevision.position);
+      assert.equal(options.cache, "no-store");
+      return { ok: true, json: async () => ({ status: "supervisor-approved-demo-evidence", actualProductionSeconds: 50, plannedOperatingSeconds: 100, evidence: { goodQuantity: 9, rejectedQuantity: 1, idealProductionSeconds: ideal, idealCycleSeconds: ideal === null ? null : ideal / 10 } }) };
+    };
+    harness = await mountInDom(React.createElement(SupervisorDemoOee, { machine: source, occurrence }));
+    assert.equal(calls, 0);
+    const button = harness.document.querySelector("button");
+    await harness.click(button);
+    assert.equal(calls, 1);
+    const chart = () => harness.document.querySelector('[aria-label="Demonstration OEE component chart"]');
+    assert.deepEqual([...chart().querySelectorAll("progress")].map(p => Number(p.value.toFixed(6))), [0.5, 0.8, 0.9, 0.36]);
+    ideal = 75;
+    await harness.click(button);
+    assert.equal(calls, 2);
+    assert.equal(chart().querySelector('[aria-label="Performance demonstration ratio"]'), null);
+    assert.match(chart().textContent, /150\.00%/);
+    assert.match(chart().textContent, /Outside chart range/);
+    ideal = null;
+    await harness.click(button);
+    assert.equal(calls, 3);
+    assert.equal(chart().querySelector('[aria-label="Performance demonstration ratio"]'), null);
+    assert.equal(chart().querySelector('[aria-label="OEE demonstration ratio"]'), null);
+    assert.match(chart().textContent, /Unavailable/);
+  } finally {
+    if (harness) await harness.dispose();
+    globalThis.fetch = originalFetch;
+  }
+});
