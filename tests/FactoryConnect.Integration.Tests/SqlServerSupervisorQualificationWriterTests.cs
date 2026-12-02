@@ -309,6 +309,18 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             await workflow.ProcessVerifiedPopulationAsync(completion, receipt, verification,
                 publication, 12, "population", "qualifier", "verifier"));
         Assert.Empty((await discovery.ReadAsync(from, before, 1)).Items);
+        var ideal = await new SqlServerCompletedShiftIdealTimeReader(database.ConnectionString).ReadAsync(publication);
+        if (reopened) Assert.Null(ideal);
+        else
+        {
+            Assert.NotNull(ideal);
+            Assert.Equal(completion, ideal.CompletionRevisionId);
+            Assert.Equal(publication, ideal.PublicationId);
+            Assert.Equal(12L, ideal.ProducedQuantity);
+            Assert.Equal(50m, ideal.IdealCycleSeconds);
+            Assert.Equal(600m, ideal.IdealProductionSeconds);
+        }
+        Assert.Null(await new SqlServerCompletedShiftIdealTimeReader(database.ConnectionString).ReadAsync(Guid.NewGuid()));
         var quality = await new SqlServerAcceptedShiftQualityReader(database.ConnectionString).ReadAsync(publication);
         if (reopened) Assert.Null(quality);
         else
