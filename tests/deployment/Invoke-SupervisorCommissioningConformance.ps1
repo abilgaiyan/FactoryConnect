@@ -1,0 +1,44 @@
+[CmdletBinding()]
+param()
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$generator = Join-Path $PSScriptRoot '../../scripts/deployment/New-FactoryConnectSupervisorConfiguration.ps1'
+$base = Join-Path ([IO.Path]::GetTempPath()) ('fc-supervisor-' + [guid]::NewGuid().ToString('N'))
+$root = Join-Path $base 'installation'
+$output = Join-Path $base 'candidate'
+function Assert-True([bool]$Condition,[string]$Message) { if (-not $Condition) { throw $Message } }
+try {
+    New-Item -ItemType Directory -Force -Path (Join-Path $root 'config'),$output | Out-Null
+    $apiPath = Join-Path $root 'config/api.production.json'
+    $dashboardPath = Join-Path $root 'config/dashboard.production.json'
+    $api = '{"MTConnect":{"Machines":[{"DeviceKey":"GG003"},{"DeviceKey":"MOXA001"}]},"Persistence":{"Provider":"SqlServer"},"LocalAuthentication":{"Fixture":"preserve"},"Commissioning":{"CapturedEdgeConfigurationPath":"fixture"},"Unrelated":{"Value":42}}'
+    $dashboard = '{"Dashboard":{"Sources":[{"ProcessorId":"fixture-processor","MachineId":"fixture-machine"}]},"Urls":"http://localhost:5081","Unrelated":{"Value":true}}'
+    Set-Content -LiteralPath $apiPath -Value $api
+    Set-Content -LiteralPath $dashboardPath -Value $dashboard
+    $apiHash = (Get-FileHash -LiteralPath $apiPath).Hash
+    $dashboardHash = (Get-FileHash -LiteralPath $dashboardPath).Hash
+    & $generator -InstallRoot $root -OutputDirectory $output -ReadOnlyConnectionString 'fixture-reader' -WriteConnectionString 'fixture-writer'
+    $a = Get-Content -Raw (Join-Path $output 'api.production.json') | ConvertFrom-Json
+    $d = Get-Content -Raw (Join-Path $output 'dashboard.production.json') | ConvertFrom-Json
+    Assert-True ($a.MTConnect.Machines.Count -eq 2 -and $a.MTConnect.Machines[1].DeviceKey -eq 'MOXA001') 'Machine configuration changed.'
+    Assert-True ($a.Persistence.Provider -eq 'SqlServer' -and $a.LocalAuthentication.Fixture -eq 'preserve' -and $a.Unrelated.Value -eq 42) 'Unrelated API configuration changed.'
+    Assert-True ($a.Commissioning.CapturedEdgeConfigurationPath -eq 'fixture' -and $a.Commissioning.Enabled -and $a.Commissioning.ReadOnlyConnectionString -eq 'fixture-reader') 'Commissioning settings incorrect.'
+    foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','CycleReview','Review','Revision','Downtime','DowntimeReasons')) {
+        $section = $a."SupervisorLocal$feature"
+        Assert-True ($section.EnableWrites -and $section.WriteConnectionString -eq 'fixture-writer') "Missing writer: $feature"
+    }
+    foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','DowntimeReasons')) {
+        Assert-True ($d."SupervisorLocal$feature".EnableGateway -eq $true) "Missing gateway: $feature"
+    }
+    Assert-True ($d.Dashboard.Sources[0].ProcessorId -eq 'fixture-processor' -and $d.Urls -eq 'http://localhost:5081' -and $d.Unrelated.Value) 'Dashboard configuration changed.'
+    Assert-True ($null -eq $a.PSObject.Properties['SupervisorDemo']) 'Obsolete demo dependency introduced.'
+    $candidateHash = (Get-FileHash (Join-Path $output 'api.production.json')).Hash
+    $rejected = $false
+    try { & $generator -InstallRoot $root -OutputDirectory $output -ReadOnlyConnectionString 'other-reader' -WriteConnectionString 'other-writer' } catch { $rejected = $true }
+    Assert-True $rejected 'Existing candidates were not rejected.'
+    Assert-True ((Get-FileHash (Join-Path $output 'api.production.json')).Hash -eq $candidateHash) 'Candidate overwritten.'
+    Assert-True ((Get-FileHash -LiteralPath $apiPath).Hash -eq $apiHash -and (Get-FileHash -LiteralPath $dashboardPath).Hash -eq $dashboardHash) 'Live files modified.'
+    Write-Host 'Supervisor commissioning conformance PASS'
+} finally {
+    if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
+}
