@@ -309,7 +309,21 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             await workflow.ProcessVerifiedPopulationAsync(completion, receipt, verification,
                 publication, 12, "population", "qualifier", "verifier"));
         Assert.Empty((await discovery.ReadAsync(from, before, 1)).Items);
-        var ideal = await new SqlServerCompletedShiftIdealTimeReader(database.ConnectionString).ReadAsync(publication);
+        var idealReader = new SqlServerCompletedShiftIdealTimeReader(database.ConnectionString);
+        var ideal = await idealReader.ReadAsync(publication);
+        Guid machineId;
+        await using (var machine = new SqlCommand(
+            "SELECT MachineId FROM dbo.SupervisorShiftCompletion WHERE CompletionRevisionId = @completion", connection))
+        {
+            machine.Parameters.Add("@completion", System.Data.SqlDbType.UniqueIdentifier).Value = completion;
+            machineId = (Guid)(await machine.ExecuteScalarAsync())!;
+        }
+        Assert.Equal(ideal, await idealReader.ReadForShiftAsync(machineId, "assignment", "shift", from, from.AddHours(8)));
+        Assert.Null(await idealReader.ReadForShiftAsync(Guid.NewGuid(), "assignment", "shift", from, from.AddHours(8)));
+        Assert.Null(await idealReader.ReadForShiftAsync(machineId, "other", "shift", from, from.AddHours(8)));
+        Assert.Null(await idealReader.ReadForShiftAsync(machineId, "assignment", "other", from, from.AddHours(8)));
+        Assert.Null(await idealReader.ReadForShiftAsync(machineId, "assignment", "shift", from.AddMinutes(1), from.AddHours(8)));
+        Assert.Null(await idealReader.ReadForShiftAsync(machineId, "assignment", "shift", from, from.AddHours(9)));
         if (reopened) Assert.Null(ideal);
         else
         {
