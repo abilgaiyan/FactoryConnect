@@ -1,0 +1,53 @@
+[CmdletBinding()]
+param(
+    [string]$InstallRoot = 'D:\FactoryConnect',
+    [Parameter(Mandatory=$true)][string]$OutputDirectory,
+    [Parameter(Mandatory=$true)][string]$ReadOnlyConnectionString,
+    [Parameter(Mandatory=$true)][string]$WriteConnectionString
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($ReadOnlyConnectionString) -or
+    [string]::IsNullOrWhiteSpace($WriteConnectionString)) { throw 'Explicit SQL reader and writer connections are required.' }
+$root = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\','/')
+$output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\','/')
+if ($output.Equals($root,[StringComparison]::OrdinalIgnoreCase) -or
+    $output.StartsWith($root + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Candidate directory must be outside the installation root.'
+}
+if (-not (Test-Path -LiteralPath $output -PathType Container)) { throw 'Create a private, access-controlled candidate directory first.' }
+$item = Get-Item -LiteralPath $output -Force
+if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Candidate directory cannot be a reparse point.' }
+$apiPath = Join-Path $output 'api.production.json'
+$dashboardPath = Join-Path $output 'dashboard.production.json'
+foreach ($path in @($apiPath,$dashboardPath)) {
+    if (Test-Path -LiteralPath $path) { throw 'Refusing to overwrite existing candidate files.' }
+}
+function Set-SectionValue($Config,[string]$Section,[string]$Key,$Value) {
+    if ($null -eq $Config.PSObject.Properties[$Section]) {
+        $Config | Add-Member -NotePropertyName $Section -NotePropertyValue ([pscustomobject]@{})
+    }
+    $target = $Config.$Section
+    if ($target -isnot [pscustomobject]) { throw "Invalid configuration section: $Section" }
+    $target | Add-Member -NotePropertyName $Key -NotePropertyValue $Value -Force
+}
+$api = Get-Content -Raw -LiteralPath (Join-Path $root 'config/api.production.json') | ConvertFrom-Json
+$dashboard = Get-Content -Raw -LiteralPath (Join-Path $root 'config/dashboard.production.json') | ConvertFrom-Json
+Set-SectionValue $api 'Commissioning' 'Enabled' $true
+Set-SectionValue $api 'Commissioning' 'ReadOnlyConnectionString' $ReadOnlyConnectionString
+foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','CycleReview','Review','Revision','Downtime','DowntimeReasons')) {
+    Set-SectionValue $api "SupervisorLocal$feature" 'EnableWrites' $true
+    Set-SectionValue $api "SupervisorLocal$feature" 'WriteConnectionString' $WriteConnectionString
+}
+foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','DowntimeReasons')) {
+    Set-SectionValue $dashboard "SupervisorLocal$feature" 'EnableGateway' $true
+}
+# CreateNew prevents accidental overwrite even if a file appears after preflight.
+foreach ($candidate in @(@{Path=$apiPath;Value=$api},@{Path=$dashboardPath;Value=$dashboard})) {
+    $stream = [IO.File]::Open($candidate.Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes(($candidate.Value | ConvertTo-Json -Depth 100))
+        $stream.Write($bytes,0,$bytes.Length)
+    } finally { $stream.Dispose() }
+}
+Write-Host 'Candidates prepared. They contain credentials; restrict access. No live configuration was changed. Loopback and role restrictions remain in force.'
