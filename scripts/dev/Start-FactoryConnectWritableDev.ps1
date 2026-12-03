@@ -103,7 +103,7 @@ function Start-Service([string]$project,[string]$url,[hashtable]$envOverrides,[b
     if ($SeparateServiceWindows) {
         $arguments = 'run --no-build --no-launch-profile --project "' + $project + '"'
         if ($skipClientBuild) { $arguments += ' -p:BuildDashboardClient=false' }
-        $arguments += ' -- --urls ' + $url
+        if ($url) { $arguments += ' -- --urls ' + $url }
         $command = '& dotnet ' + $arguments + '; Write-Host "Service stopped. Exit code: $LASTEXITCODE"'
         $windowEnvironment = @{ 'ASPNETCORE_ENVIRONMENT' = 'Development'; 'DOTNET_ENVIRONMENT' = 'Development' }
         foreach ($name in $envOverrides.Keys) { $windowEnvironment[$name] = $envOverrides[$name] }
@@ -118,7 +118,7 @@ function Start-Service([string]$project,[string]$url,[hashtable]$envOverrides,[b
     $quotedProject = '"' + $project.Replace('"', '\\"') + '"'
     $info.Arguments = "run --no-build --no-launch-profile --project $quotedProject"
     if ($skipClientBuild) { $info.Arguments += ' -p:BuildDashboardClient=false' }
-    $info.Arguments += " -- --urls $url"
+    if ($url) { $info.Arguments += " -- --urls $url" }
     $info.EnvironmentVariables['ASPNETCORE_ENVIRONMENT'] = 'Development'
     $info.EnvironmentVariables['DOTNET_ENVIRONMENT'] = 'Development'
     foreach ($name in $envOverrides.Keys) { $info.EnvironmentVariables[$name] = [string]$envOverrides[$name] }
@@ -192,11 +192,26 @@ if ($EnableSupervisorAuthoritativeProduction -and (-not $EnableSupervisorEntries
     throw 'Supervisor authoritative production requires writable SQL, supervisor entries and reviews.'
 }
 
+# Discover the local configuration once; explicit paths remain authoritative.
+if (-not $PSBoundParameters.ContainsKey('OeeProcessingSettingsPath') -and
+    [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath) -and $EnableSupervisorAuthoritativeProduction) {
+    $defaultOeeSettings = Join-Path $PSScriptRoot 'oee-processing.settings.json'
+    if (Test-Path -LiteralPath $defaultOeeSettings -PathType Leaf) {
+        $OeeProcessingSettingsPath = $defaultOeeSettings
+    }
+}
 $startOeeProcessing = -not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath)
+if ($startOeeProcessing -and -not [IO.Path]::IsPathRooted($OeeProcessingSettingsPath)) {
+    $OeeProcessingSettingsPath = Join-Path $PSScriptRoot $OeeProcessingSettingsPath
+}
 $edgeEnvironment = @{}
 if ($startOeeProcessing) {
     if (-not $EnableSupervisorAuthoritativeProduction) { throw 'OEE processing requires supervisor authoritative publication.' }
     $edgeSettings = Get-Content -LiteralPath $OeeProcessingSettingsPath -Raw | ConvertFrom-Json
+    if ($null -eq $edgeSettings -or $edgeSettings -isnot [pscustomobject] -or
+        @($edgeSettings.PSObject.Properties).Count -eq 0) {
+        throw 'OEE processing settings must be a nonempty JSON object.'
+    }
     foreach ($property in $edgeSettings.PSObject.Properties) {
         if ($property.Name -notmatch '^(MTConnect__Machines__|ProductionProcessing__|MetricAggregation__|OperationalMetrics__|ObservationProcessing__|CurrentMachineState__)' -or
             $property.Value -isnot [string]) {
@@ -276,7 +291,10 @@ try {
     }
     $apiEnvironment['SupervisorAuthoritativeProduction__EnableWrites'] = if ($EnableSupervisorAuthoritativeProduction) { 'true' } else { 'false' }
     if ($EnableSupervisorAuthoritativeProduction) {
-        Write-Host 'Supervisor authoritative publication enabled. This launcher does not start the Edge processing host.'
+        Write-Host 'Supervisor authoritative publication enabled.'
+        if (-not $startOeeProcessing) {
+            Write-Warning 'OEE processing is not configured; accepted publications will not be processed by this launcher.'
+        }
     }
     if ($EnableSupervisorEntries) {
         $apiEnvironment['SupervisorLocalEntry__EnableWrites'] = 'true'
@@ -324,7 +342,7 @@ try {
     Wait-Health "$apiUrl/health" $apiProcess 60
     Write-Host "API ready: $apiUrl"
     if ($startOeeProcessing) {
-        $edgeProcess = Start-Service $edgeProject $apiUrl $edgeEnvironment $false
+        $edgeProcess = Start-Service $edgeProject '' $edgeEnvironment $false
         Write-Host "Retained-evidence OEE processing host launched (PID $($edgeProcess.Id)); live acquisition disabled."
     }
     if ($startDashboard) {
