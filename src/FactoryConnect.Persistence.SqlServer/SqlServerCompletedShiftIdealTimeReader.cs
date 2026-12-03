@@ -14,11 +14,28 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
     public async Task<Evidence?> ReadAsync(Guid publicationId, CancellationToken cancellationToken = default)
     {
         if (publicationId == Guid.Empty) throw new ArgumentException("Publication identity required.", nameof(publicationId));
+        return await ReadCoreAsync(publicationId, null, cancellationToken);
+    }
+
+    public async Task<Evidence?> ReadForShiftAsync(Guid machineId, string assignmentId, string shiftId,
+        DateTimeOffset startsAtUtc, DateTimeOffset endsAtUtc, CancellationToken cancellationToken = default)
+    {
+        if (machineId == Guid.Empty || string.IsNullOrWhiteSpace(assignmentId) || assignmentId.Length > 200 ||
+            string.IsNullOrWhiteSpace(shiftId) || shiftId.Length > 200 || startsAtUtc.Offset != TimeSpan.Zero ||
+            endsAtUtc.Offset != TimeSpan.Zero || endsAtUtc <= startsAtUtc)
+            throw new ArgumentException("Invalid exact shift occurrence.");
+        return await ReadCoreAsync(null, new ShiftScope(machineId, assignmentId, shiftId, startsAtUtc, endsAtUtc), cancellationToken);
+    }
+
+    private sealed record ShiftScope(Guid MachineId, string AssignmentId, string ShiftId, DateTimeOffset Starts, DateTimeOffset Ends);
+
+    private async Task<Evidence?> ReadCoreAsync(Guid? publicationId, ShiftScope? scope, CancellationToken cancellationToken)
+    {
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT h.CompletionRevisionId, p.AcceptedProducedQuantity, s.IdealCycleSeconds, s.GoodQuantity, s.RejectedQuantity
+            SELECT h.CompletionRevisionId, p.AcceptedProducedQuantity, s.IdealCycleSeconds, s.GoodQuantity, s.RejectedQuantity, p.PublicationId
             FROM dbo.SupervisorAcceptedShiftProduction p
             JOIN dbo.SupervisorAcceptedShiftProductionSource ps ON ps.PublicationId = p.PublicationId
             JOIN dbo.SupervisorProductionQualificationReceipt q ON q.ReceiptId = ps.ReceiptId
@@ -29,7 +46,10 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
             JOIN dbo.SupervisorCompletionEvidence s ON s.CompletionRevisionId = h.CompletionRevisionId
                 AND s.EvidenceId = q.EvidenceId AND s.GoodQuantity = q.GoodQuantity
                 AND s.RejectedQuantity = q.RejectedQuantity
-            WHERE p.PublicationId = @publication AND p.Coverage = N'Complete'
+            WHERE ((@publication IS NOT NULL AND p.PublicationId = @publication)
+                OR (@publication IS NULL AND p.MachineId = @machine AND p.ShiftScheduleAssignmentId = @assignment
+                    AND p.ShiftId = @shift AND p.ShiftStartsAtUtc = @starts AND p.ShiftEndsAtUtc = @ends))
+                AND p.Coverage = N'Complete'
                 AND p.QuantityUnit = N'pieces' AND q.QuantityUnit = N'pieces'
                 AND q.QualificationDecision = N'Qualified'
                 AND q.EvidenceKind IN (N'SupervisorEntry', N'SupervisorRevision')
@@ -42,7 +62,12 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
                     AND newer.ShiftId = h.ShiftId AND newer.ShiftStartsAtUtc = h.ShiftStartsAtUtc
                     AND newer.ShiftEndsAtUtc = h.ShiftEndsAtUtc AND newer.RevisionNumber > h.RevisionNumber);
             """;
-        command.Parameters.Add("@publication", SqlDbType.UniqueIdentifier).Value = publicationId;
+        command.Parameters.Add("@publication", SqlDbType.UniqueIdentifier).Value = (object?)publicationId ?? DBNull.Value;
+        command.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = (object?)scope?.MachineId ?? DBNull.Value;
+        command.Parameters.Add("@assignment", SqlDbType.NVarChar, 200).Value = (object?)scope?.AssignmentId ?? DBNull.Value;
+        command.Parameters.Add("@shift", SqlDbType.NVarChar, 200).Value = (object?)scope?.ShiftId ?? DBNull.Value;
+        command.Parameters.Add("@starts", SqlDbType.DateTimeOffset).Value = (object?)scope?.Starts ?? DBNull.Value;
+        command.Parameters.Add("@ends", SqlDbType.DateTimeOffset).Value = (object?)scope?.Ends ?? DBNull.Value;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return null;
         var completion = reader.GetGuid(0);
@@ -53,11 +78,12 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         catch (OverflowException) { return null; }
         var good = reader.GetInt64(3);
         var rejected = reader.GetInt64(4);
+        var acceptedPublicationId = reader.GetGuid(5);
         if (await reader.ReadAsync(cancellationToken)) return null;
         if (quantity < 0 || cycle <= 0 || good < 0 || rejected < 0 || good > quantity || rejected != quantity - good) return null;
         // SQL decimal(38,12) and bigint can exceed the CLR decimal product range.
         if (quantity != 0 && cycle > decimal.MaxValue / quantity) return null;
-        try { return new Evidence(publicationId, completion, quantity, cycle, quantity * cycle, good, rejected); }
+        try { return new Evidence(acceptedPublicationId, completion, quantity, cycle, quantity * cycle, good, rejected); }
         catch (OverflowException) { return null; }
     }
 }
