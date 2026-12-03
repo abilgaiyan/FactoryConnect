@@ -191,7 +191,7 @@ public sealed class DurableObservationProcessingWorkerRecoveryTests
     [InlineData("processor")]
     [InlineData("checkpoint-before-commit")]
     [InlineData("checkpoint-after-commit")]
-    public async Task TimeoutAfterProcessingBeginsFaultsWorkerWithoutReprocessing(string failureStage)
+    public async Task TimeoutRecoveryPreservesProcessorFailureAndReconcilesCheckpoint(string failureStage)
     {
         await using var database = await CreateMigratedDatabaseAsync();
         var stream = new ObservationStreamId(MachineId.New(), "mtconnect:gg003-write-timeout");
@@ -226,24 +226,38 @@ public sealed class DurableObservationProcessingWorkerRecoveryTests
         try
         {
             await worker.StartAsync(CancellationToken.None);
-            var failure = await Assert.ThrowsAsync<SqlException>(
-                () => worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(15)));
-            Assert.Same(timeout, failure);
-            Assert.True(worker.ExecuteTask!.IsFaulted);
-            Assert.Equal(1, reader.ReadCount);
-            Assert.Equal(1, processor.ProcessedCount);
-            Assert.Equal(0, logger.TimeoutCount);
-            Assert.False(logger.TimeoutObserved.Task.IsCompleted);
-            Assert.Equal(failureStage == "processor" ? 0 : 1, checkpoints.CommitCount);
-
-            var persisted = await store.ReadCheckpointAsync(processor.ProcessorId, stream);
-            if (failureStage == "checkpoint-after-commit")
+            if (failureStage == "processor")
             {
-                Assert.Equal(new ObservationPosition(1), persisted?.Position);
+                var failure = await Assert.ThrowsAsync<SqlException>(
+                    () => worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(15)));
+                Assert.Same(timeout, failure);
+                Assert.True(worker.ExecuteTask!.IsFaulted);
+                Assert.Equal(1, reader.ReadCount);
+                Assert.Equal(1, processor.ProcessedCount);
+                Assert.Equal(0, logger.TimeoutCount);
+                Assert.Equal(0, checkpoints.CommitCount);
+                Assert.Null(await store.ReadCheckpointAsync(processor.ProcessorId, stream));
             }
             else
             {
-                Assert.Null(persisted);
+                Assert.Same(timeout, await logger.TimeoutObserved.Task.WaitAsync(TimeSpan.FromSeconds(15)));
+                // A subsequent raw read proves the runtime finished reconciliation,
+                // including the case where the first commit already persisted.
+                var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(20);
+                while (reader.ReadCount < 2 && DateTimeOffset.UtcNow < deadline)
+                {
+                    Assert.False(worker.ExecuteTask!.IsCompleted);
+                    await Task.Delay(100);
+                }
+
+                Assert.True(reader.ReadCount >= 2);
+                Assert.False(worker.ExecuteTask!.IsCompleted);
+                await worker.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.Equal(1, processor.ProcessedCount);
+                Assert.Equal(1, logger.TimeoutCount);
+                Assert.Equal(failureStage == "checkpoint-after-commit" ? 1 : 2, checkpoints.CommitCount);
+                var persisted = await store.ReadCheckpointAsync(processor.ProcessorId, stream);
+                Assert.Equal(new ObservationPosition(1), persisted?.Position);
             }
         }
         finally
@@ -254,12 +268,13 @@ public sealed class DurableObservationProcessingWorkerRecoveryTests
 
     private sealed class CountingReader(IDurableObservationReader inner) : IDurableObservationReader
     {
-        public int ReadCount { get; private set; }
+        private int _readCount;
+        public int ReadCount => Volatile.Read(ref _readCount);
 
         public ValueTask<ObservationReadBatch> ReadAsync(
             ObservationReadRequest request, CancellationToken cancellationToken = default)
         {
-            ReadCount++;
+            Interlocked.Increment(ref _readCount);
             return inner.ReadAsync(request, cancellationToken);
         }
     }
@@ -299,6 +314,12 @@ public sealed class DurableObservationProcessingWorkerRecoveryTests
             ObservationProcessingCommit commit, CancellationToken cancellationToken = default)
         {
             CommitCount++;
+            if (CommitCount > 1)
+            {
+                await inner.CommitAsync(commit, cancellationToken);
+                return;
+            }
+
             if (failureStage == "checkpoint-after-commit")
             {
                 await inner.CommitAsync(commit, cancellationToken);

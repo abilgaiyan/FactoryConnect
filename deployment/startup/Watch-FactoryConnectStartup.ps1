@@ -40,8 +40,11 @@ function Start-ConfiguredComponent($c) {
     Start-Process -FilePath $c.executable -ArgumentList ([string]$c.arguments) -WorkingDirectory $c.workingDirectory -WindowStyle Hidden -ErrorAction Stop
   } catch { Log "ERROR $($c.name) start failed: $($_.Exception.Message)" }
 }
+# Limit automatic recovery to three attempts per supervisor lifetime.
+$script:edgeRecoveryAttempts=0
 function Cycle {
   try {
+    if (Test-Path -LiteralPath (Join-Path $config.installRoot 'deployment\maintenance.flag')) { Log 'SKIP maintenance mode'; return }
     foreach ($c in @($config.components)) { Start-ConfiguredComponent $c }
     foreach ($url in @($config.acquisitionHealthUrls)) {
       if (-not (Check-Http $url)) { Log "WARNING acquisition endpoint unavailable: $url" }
@@ -60,6 +63,17 @@ function Cycle {
       $args='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -InstallRoot "{1}" -StartupMode BootSafe' -f $launcher,$config.installRoot
       $p=Start-Process -FilePath $ps -ArgumentList $args -WorkingDirectory $config.installRoot -PassThru -Wait -WindowStyle Hidden
       Log "Runtime launcher exit code $($p.ExitCode)"
+    } elseif ($running.Count -eq 2 -and $running -notcontains 'FactoryConnect.Edge.exe' -and $config.enableEdgeRecovery -eq $true) {
+      if ($script:edgeRecoveryAttempts -ge 3) { Log 'WARNING Edge recovery attempt limit reached; operator intervention required'; return }
+      $restart=Join-Path $config.installRoot 'current\Restart-FactoryConnectEdge.ps1'
+      if (-not (Test-Path -LiteralPath $restart -PathType Leaf)) { Log 'ERROR Edge recovery authority missing'; return }
+      if ($CheckOnly) { Log 'CHECK would recover absent Edge'; return }
+      $script:edgeRecoveryAttempts++
+      Log "START absent Edge recovery attempt $script:edgeRecoveryAttempts of 3"
+      $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+      $args='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -InstallRoot "{1}" -RecoverAbsentEdge' -f $restart,$config.installRoot
+      $p=Start-Process -FilePath $ps -ArgumentList $args -WorkingDirectory $config.installRoot -PassThru -Wait -WindowStyle Hidden
+      Log "Edge recovery exit code $($p.ExitCode)"
     } elseif ($running.Count -ne 3) {
       Log 'WARNING partial runtime; manual investigation required, no forced restart'
     }

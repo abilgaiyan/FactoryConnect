@@ -85,11 +85,7 @@ public sealed class ObservationProcessingRuntime
             _streamId,
             batch.Observations[^1].Position);
 
-        await _checkpointStore.CommitAsync(
-            new ObservationProcessingCommit(
-                _checkpoint,
-                nextCheckpoint),
-            cancellationToken);
+        await CommitCheckpointAsync(nextCheckpoint, cancellationToken);
 
         _checkpoint = nextCheckpoint;
 
@@ -123,6 +119,49 @@ public sealed class ObservationProcessingRuntime
         }
     }
 
+    // Processing has already completed. Reconcile only the checkpoint write;
+    // never invoke the processor again inside this recovery loop.
+    private async Task CommitCheckpointAsync(
+        ObservationProcessingCheckpoint nextCheckpoint,
+        CancellationToken cancellationToken)
+    {
+        var commit = new ObservationProcessingCommit(_checkpoint, nextCheckpoint);
+        var reconcile = false;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (reconcile)
+                {
+                    var persisted = await _checkpointStore.ReadCheckpointAsync(
+                        _processor.ProcessorId, _streamId, cancellationToken);
+                    if (persisted == nextCheckpoint)
+                    {
+                        return;
+                    }
+
+                    if (persisted != _checkpoint)
+                    {
+                        throw new InvalidOperationException(
+                            "The processing checkpoint changed during commit recovery.");
+                    }
+                }
+
+                await _checkpointStore.CommitAsync(commit, cancellationToken);
+                return;
+            }
+            catch (Exception exception) when (
+                !cancellationToken.IsCancellationRequested &&
+                _readRetryPolicy is not null &&
+                _readRetryPolicy.ShouldRetry(exception))
+            {
+                reconcile = true;
+                await _readRetryPolicy.DelayAsync(exception, cancellationToken);
+            }
+        }
+    }
+
     private async ValueTask RestoreCheckpointAsync(
         CancellationToken cancellationToken)
     {
@@ -131,11 +170,23 @@ public sealed class ObservationProcessingRuntime
             return;
         }
 
-        _checkpoint =
-            await _checkpointStore.ReadCheckpointAsync(
-                _processor.ProcessorId,
-                _streamId,
-                cancellationToken);
-        _checkpointRestored = true;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                _checkpoint = await _checkpointStore.ReadCheckpointAsync(
+                    _processor.ProcessorId, _streamId, cancellationToken);
+                _checkpointRestored = true;
+                return;
+            }
+            catch (Exception exception) when (
+                !cancellationToken.IsCancellationRequested &&
+                _readRetryPolicy is not null &&
+                _readRetryPolicy.ShouldRetry(exception))
+            {
+                await _readRetryPolicy.DelayAsync(exception, cancellationToken);
+            }
+        }
     }
 }
