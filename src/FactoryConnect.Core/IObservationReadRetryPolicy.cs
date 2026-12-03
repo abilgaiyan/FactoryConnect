@@ -1,8 +1,8 @@
 namespace FactoryConnect.Core;
 
 /// <summary>
-/// Classifies failures and waits before retrying a raw observation read.
-/// This policy is never applied to processors or checkpoint operations.
+/// Classifies transient failures and waits before retrying observation or checkpoint reads,
+/// or reconciling an uncertain checkpoint commit. Never retries processor execution.
 /// </summary>
 public interface IObservationReadRetryPolicy
 {
