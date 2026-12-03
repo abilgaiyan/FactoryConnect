@@ -17,6 +17,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Verify Edge restart and absent recovery conformance
+        shell: pwsh
+        run: ./tests/deployment/Invoke-EdgeRestartConformance.ps1
+
       - name: Verify Supervisor commissioning configuration preservation
         shell: pwsh
         run: ./tests/deployment/Invoke-SupervisorCommissioningConformance.ps1
