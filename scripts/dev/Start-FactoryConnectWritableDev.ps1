@@ -8,6 +8,7 @@ param(
     [switch]$ApplyPendingMigrations = $true,
     [bool]$SeparateServiceWindows = $true,
     [switch]$EnableSupervisorEntries = $true,
+    [switch]$EnableSupervisorAuthoritativeProduction,
     [switch]$EnableSupervisorShiftTargets = $true,
     [switch]$EnableSupervisorIdealCycles = $true,
     [switch]$EnablePartMaster = $true,
@@ -43,7 +44,7 @@ if (Test-Path -LiteralPath $settingsPath) {
             }
         }
     }
-    foreach ($name in @('Dashboard','ApiOnly','DevUi','ApplyPendingMigrations','SeparateServiceWindows','EnableSupervisorEntries','EnableSupervisorShiftTargets','EnableSupervisorIdealCycles','EnablePartMaster','EnableOperationMaster','EnableSupervisorReviews','EnableCncShiftPreview','EnableDowntimeReasonAdministration')) {
+    foreach ($name in @('Dashboard','ApiOnly','DevUi','ApplyPendingMigrations','SeparateServiceWindows','EnableSupervisorEntries','EnableSupervisorAuthoritativeProduction','EnableSupervisorShiftTargets','EnableSupervisorIdealCycles','EnablePartMaster','EnableOperationMaster','EnableSupervisorReviews','EnableCncShiftPreview','EnableDowntimeReasonAdministration')) {
         if (-not $PSBoundParameters.ContainsKey($name)) {
             $property = $settings.PSObject.Properties[$name]
             if ($null -ne $property -and $null -ne $property.Value) {
@@ -173,6 +174,10 @@ try {
     # report their own SQL errors when the selected database disallows writes.
 } finally { $connection.Dispose() }
 
+if ($EnableSupervisorAuthoritativeProduction -and (-not $EnableSupervisorEntries -or -not $EnableSupervisorReviews -or $updateability -ne 'READ_WRITE')) {
+    throw 'Supervisor authoritative production requires writable SQL, supervisor entries and reviews.'
+}
+
 if ($ApplyPendingMigrations -and $updateability -eq 'READ_WRITE') {
     $migrationProject = Join-Path $root 'src/FactoryConnect.Migrations/FactoryConnect.Migrations.csproj'
     if (-not (Test-Path -LiteralPath $migrationProject)) { throw 'Repository migration project not found.' }
@@ -231,6 +236,10 @@ try {
         'MTConnect__Machines__1__BaseUri' = 'http://127.0.0.1:5000'
         'MTConnect__Machines__1__FromSequence' = '1'
         'MTConnect__Machines__1__PollingInterval' = '00:00:01'
+    }
+    $apiEnvironment['SupervisorAuthoritativeProduction__EnableWrites'] = if ($EnableSupervisorAuthoritativeProduction) { 'true' } else { 'false' }
+    if ($EnableSupervisorAuthoritativeProduction) {
+        Write-Host 'Supervisor authoritative publication enabled. This launcher does not start the Edge processing host.'
     }
     if ($EnableSupervisorEntries) {
         $apiEnvironment['SupervisorLocalEntry__EnableWrites'] = 'true'
