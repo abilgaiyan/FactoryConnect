@@ -88,6 +88,28 @@ try {
         Assert-True (@(Get-ChildItem -LiteralPath $blockedBackup -Force).Count -eq 0) 'Blocked backup produced files.'
     } finally { $lock.Dispose() }
     Assert-True ((Get-FileHash -LiteralPath $apiPath).Hash -eq $apiHash -and (Get-FileHash -LiteralPath $dashboardPath).Hash -eq $dashboardHash) 'Live files modified during backup.'
+    Set-Content -LiteralPath $candidateDashboard -Value $originalDashboard
+    $installer = Join-Path $PSScriptRoot '../../scripts/deployment/Install-FactoryConnectSupervisorConfiguration.ps1'
+    & $installer -InstallRoot $root -BackupDirectory $backup -CandidateDirectory $output
+    & $installer -InstallRoot $root -BackupDirectory $backup -CandidateDirectory $output -Activate -WhatIf
+    Assert-True ((Get-FileHash -LiteralPath $apiPath).Hash -eq $apiHash -and (Get-FileHash -LiteralPath $dashboardPath).Hash -eq $dashboardHash) 'Preview modified live configuration.'
+    $modified = Get-Content -Raw -LiteralPath $candidateApi | ConvertFrom-Json
+    $modified.Unrelated.Value = 99
+    $modified | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $candidateApi
+    $rejected = $false
+    try { & $installer -InstallRoot $root -BackupDirectory $backup -CandidateDirectory $output -Activate } catch { $rejected = $true }
+    Assert-True $rejected 'Unrelated configuration change accepted.'
+    Assert-True ((Get-FileHash -LiteralPath $apiPath).Hash -eq $apiHash -and (Get-FileHash -LiteralPath $dashboardPath).Hash -eq $dashboardHash) 'Rejected activation modified live configuration.'
+    Set-Content -LiteralPath $candidateApi -Value $originalApi
+    & $installer -InstallRoot $root -BackupDirectory $backup -CandidateDirectory $output -Activate
+    foreach ($name in @('api.production.json','dashboard.production.json')) {
+        Assert-True ((Get-FileHash -LiteralPath (Join-Path $root "config/$name")).Hash -eq (Get-FileHash -LiteralPath (Join-Path $output $name)).Hash) 'Activated configuration mismatch.'
+        Assert-True ((Get-FileHash -LiteralPath (Join-Path $backup $name)).Hash -eq $manifest.sha256.$name) 'Backup changed during activation.'
+    }
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $root 'deployment/supervisor-configuration.intent.json'))) 'Successful activation retained intent.'
+    $rejected = $false
+    try { & $installer -InstallRoot $root -BackupDirectory $backup -CandidateDirectory $output -Activate } catch { $rejected = $true }
+    Assert-True $rejected 'Stale baseline accepted.'
     Write-Host 'Supervisor commissioning conformance PASS'
 } finally {
     if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
