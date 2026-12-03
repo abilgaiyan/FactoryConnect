@@ -316,6 +316,9 @@ try {
 
     [System.IO.File]::Copy($moxaMaintenanceScriptPath, (Join-Path $stagingRoot 'FactoryConnect.MoxaMaintenance.ps1'), $false)
     [System.IO.File]::Copy($edgeRestartScriptPath, (Join-Path $stagingRoot 'Restart-FactoryConnectEdge.ps1'), $false)
+    foreach ($commissioningScript in @('Test-FactoryConnectSupervisorCommissioning.ps1','New-FactoryConnectSupervisorConfiguration.ps1')) {
+        [System.IO.File]::Copy((Join-Path $repoRoot "scripts/deployment/$commissioningScript"), (Join-Path $stagingRoot $commissioningScript), $false)
+    }
     [System.IO.File]::Copy($edgeRestartAssessmentScriptPath, (Join-Path $stagingRoot 'Get-FactoryConnectEdgeRestartAssessment.ps1'), $false)
 
     [System.IO.File]::Copy($dashboardRestartScriptPath, (Join-Path $stagingRoot 'Restart-FactoryConnectDashboard.ps1'), $false)
