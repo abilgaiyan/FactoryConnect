@@ -451,9 +451,14 @@ public static class SupervisorProductionEntryEndpoints
             return Results.Problem(statusCode: 503, title: "Commissioning SQL reader not configured");
         try
         {
-            var result = await new SqlServerSupervisorApprovedDemoEvidenceReader(connectionString)
-                .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken);
-            if (result is null) return Results.Ok(new { status = "approved-demo-evidence-unavailable" });
+            var completed = await new SqlServerCompletedShiftIdealTimeReader(connectionString)
+                .ReadForShiftAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken);
+            var result = completed is null
+                ? await new SqlServerSupervisorApprovedDemoEvidenceReader(connectionString)
+                    .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken)
+                : null;
+            if (completed is null && result is null)
+                return Results.Ok(new { status = "approved-demo-evidence-unavailable" });
             var machine = new MachineId(machineId);
             var processor = new MetricAggregationProcessorId(processorId);
             var revision = new MetricAggregationCheckpoint(processor, MetricInputStreamId.ForMachine(machine), new MetricInputPosition(position));
@@ -463,8 +468,11 @@ public static class SupervisorProductionEntryEndpoints
                 BuiltInOperationalMetricDefinitions.AvailabilityId, OperationalMetricEvaluationContextKey.Unpartitioned);
             var time = await new SqlServerSupervisorDemoTimeReader(connectionString)
                 .ReadAsync(key, processor, revision, cancellationToken);
+            if (completed is not null)
+                return Results.Ok(new { status = "supervisor-approved-demo-evidence", evidence = completed,
+                    evidenceSource = "completed-publication", time.ActualProductionSeconds, time.PlannedOperatingSeconds });
             return Results.Ok(new { status = "supervisor-approved-demo-evidence", evidence = result,
-                time.ActualProductionSeconds, time.PlannedOperatingSeconds });
+                evidenceSource = "approved-entry-preview", time.ActualProductionSeconds, time.PlannedOperatingSeconds });
         }
         catch (ArgumentException)
         {
