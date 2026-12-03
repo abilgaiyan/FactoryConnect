@@ -50,7 +50,12 @@ public static class ProductionStandardResolver
             return result;
         }
 
+        const string frozenPrefix = "supervisor-publication:";
+        var isSupervisor = evidence.Id.Value.StartsWith(frozenPrefix, StringComparison.Ordinal);
         var applicable = cut.Versions.Where(version =>
+            (isSupervisor
+                ? string.Equals(version.SourceReference, evidence.Id.Value, StringComparison.Ordinal)
+                : !version.SourceReference.StartsWith(frozenPrefix, StringComparison.Ordinal)) &&
             version.CompanyId == evidence.CompanyId &&
             version.SiteId == evidence.SiteId &&
             version.PartId == evidence.PartId &&
