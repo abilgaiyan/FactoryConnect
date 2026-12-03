@@ -21,7 +21,8 @@ param(
     [string]$MoxaDeviceKey = 'MOXA-001',
     [ValidateRange(1024,65535)][int]$ApiPort = 5080,
     [ValidateRange(1024,65535)][int]$DashboardPort = 5090,
-    [string]$ConnectionStringEnvironmentVariable
+    [string]$ConnectionStringEnvironmentVariable,
+    [string]$OeeProcessingSettingsPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,7 +35,7 @@ if (Test-Path -LiteralPath $settingsPath) {
         SqlInstance = 'SqlInstance'; Database = 'Database';
         UiPort = 'UiPort'; ApiPort = 'ApiPort'; DashboardPort = 'DashboardPort';
         Gg003DeviceKey = 'Gg003DeviceKey'; MoxaDeviceKey = 'MoxaDeviceKey';
-        ConnectionStringEnvironmentVariable = 'ConnectionStringEnvironmentVariable'
+        ConnectionStringEnvironmentVariable = 'ConnectionStringEnvironmentVariable'; OeeProcessingSettingsPath = 'OeeProcessingSettingsPath'
     }
     foreach ($name in $settingsMap.Keys) {
         if (-not $PSBoundParameters.ContainsKey($name)) {
@@ -59,6 +60,7 @@ Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $apiProject = Join-Path $root 'src/FactoryConnect.Api/FactoryConnect.Api.csproj'
 $dashboardProject = Join-Path $root 'src/FactoryConnect.Dashboard/FactoryConnect.Dashboard.csproj'
+$edgeProject = Join-Path $root 'src/FactoryConnect.Edge/FactoryConnect.Edge.csproj'
 $owned = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 
 function Assert-PortAvailable([int]$port) {
@@ -190,6 +192,25 @@ if ($EnableSupervisorAuthoritativeProduction -and (-not $EnableSupervisorEntries
     throw 'Supervisor authoritative production requires writable SQL, supervisor entries and reviews.'
 }
 
+$startOeeProcessing = -not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath)
+$edgeEnvironment = @{}
+if ($startOeeProcessing) {
+    if (-not $EnableSupervisorAuthoritativeProduction) { throw 'OEE processing requires supervisor authoritative publication.' }
+    $edgeSettings = Get-Content -LiteralPath $OeeProcessingSettingsPath -Raw | ConvertFrom-Json
+    foreach ($property in $edgeSettings.PSObject.Properties) {
+        if ($property.Name -notmatch '^(MTConnect__Machines__|ProductionProcessing__|MetricAggregation__|OperationalMetrics__|ObservationProcessing__|CurrentMachineState__)' -or
+            $property.Value -isnot [string]) {
+            throw 'OEE processing settings must contain only supported flattened runtime configuration strings.'
+        }
+        $edgeEnvironment[$property.Name] = $property.Value
+    }
+    $edgeEnvironment['Persistence__Provider'] = 'SqlServer'
+    $edgeEnvironment['PersistenceProviders__SqlServer__ConnectionString'] = $connectionString
+    $edgeEnvironment['MTConnect__AcquisitionEnabled'] = 'false'
+    $edgeEnvironment['DemoCanonicalInputs__Enabled'] = 'false'
+    $edgeEnvironment['SupervisorAuthoritativeProduction__EnableQuantityProcessing'] = 'true'
+    $edgeEnvironment['SupervisorAuthoritativeProduction__ReadConnectionString'] = $connectionString
+}
 if ($ApplyPendingMigrations -and $updateability -eq 'READ_WRITE') {
     $migrationProject = Join-Path $root 'src/FactoryConnect.Migrations/FactoryConnect.Migrations.csproj'
     if (-not (Test-Path -LiteralPath $migrationProject)) { throw 'Repository migration project not found.' }
@@ -228,6 +249,10 @@ if ($startDashboard) {
     Write-Host 'Building Dashboard and React UI (npm ci + npm run build)...'
     & dotnet build $dashboardProject --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Dashboard build failed.' }
+}
+if ($startOeeProcessing) {
+    & dotnet build $edgeProject --nologo
+    if ($LASTEXITCODE -ne 0) { throw 'OEE processing host build failed.' }
 }
 $apiUrl = "http://127.0.0.1:$ApiPort"
 $dashUrl = "http://127.0.0.1:$DashboardPort"
@@ -298,6 +323,10 @@ try {
     $apiProcess = Start-Service $apiProject $apiUrl $apiEnvironment $false
     Wait-Health "$apiUrl/health" $apiProcess 60
     Write-Host "API ready: $apiUrl"
+    if ($startOeeProcessing) {
+        $edgeProcess = Start-Service $edgeProject $apiUrl $edgeEnvironment $false
+        Write-Host "Retained-evidence OEE processing host launched (PID $($edgeProcess.Id)); live acquisition disabled."
+    }
     if ($startDashboard) {
         $dashboardEnvironment = @{
             'Dashboard__ReportingApiBaseAddress' = "$apiUrl/"
