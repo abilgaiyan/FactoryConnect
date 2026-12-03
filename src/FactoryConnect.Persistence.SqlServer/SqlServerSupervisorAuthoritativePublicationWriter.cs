@@ -52,6 +52,8 @@ public sealed class SqlServerSupervisorAuthoritativePublicationWriter(string con
               AND h.MachineId = e.MachineId AND h.ShiftScheduleAssignmentId = e.ShiftScheduleAssignmentId
               AND h.ShiftId = e.ShiftId AND h.ShiftStartsAtUtc = e.ShiftStartsAtUtc AND h.ShiftEndsAtUtc = e.ShiftEndsAtUtc
               AND h.RecordedAtUtc <= @now AND h.ShiftEndsAtUtc <= h.RecordedAtUtc
+              AND s.GoodQuantity <= 2147483647 AND s.RejectedQuantity <= 2147483647
+              AND s.GoodQuantity + s.RejectedQuantity <= 2147483647
               AND NOT EXISTS (SELECT 1 FROM dbo.SupervisorShiftCompletion newer
                   WHERE newer.MachineId = h.MachineId AND newer.ShiftScheduleAssignmentId = h.ShiftScheduleAssignmentId
                     AND newer.ShiftId = h.ShiftId AND newer.ShiftStartsAtUtc = h.ShiftStartsAtUtc
