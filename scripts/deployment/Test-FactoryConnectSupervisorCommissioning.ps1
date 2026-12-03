@@ -1,10 +1,20 @@
 [CmdletBinding()]
-param([string]$InstallRoot = 'D:\FactoryConnect')
+param(
+    [string]$InstallRoot = 'D:\FactoryConnect',
+    [string]$CandidateDirectory
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $checks = [Collections.Generic.List[object]]::new()
+$configDirectory = if ($PSBoundParameters.ContainsKey('CandidateDirectory')) {
+    if ([string]::IsNullOrWhiteSpace($CandidateDirectory) -or
+        -not (Test-Path -LiteralPath $CandidateDirectory -PathType Container)) {
+        throw 'Candidate directory must exist.'
+    }
+    $CandidateDirectory
+} else { Join-Path $InstallRoot 'config' }
 function Read-Config([string]$Name) {
-    Get-Content -Raw -LiteralPath (Join-Path $InstallRoot "config/$Name.production.json") | ConvertFrom-Json
+    Get-Content -Raw -LiteralPath (Join-Path $configDirectory "$Name.production.json") | ConvertFrom-Json
 }
 function Get-Setting($Config,[string]$Path) {
     $value = $Config
@@ -19,7 +29,7 @@ function Get-Setting($Config,[string]$Path) {
 function Test-Setting($Config,[string]$Component,[string]$Path,[bool]$Flag) {
     $value = Get-Setting $Config $Path
     $ready = if ($Flag) { $value -is [bool] -and $value } else {
-        -not [string]::IsNullOrWhiteSpace([string]$value) -and [string]$value -notmatch '__[A-Z0-9_]+__'
+        $value -is [string] -and -not [string]::IsNullOrWhiteSpace($value) -and [string]$value -notmatch '__[A-Z0-9_]+__'
     }
     $checks.Add([pscustomobject]@{Component=$Component;Setting=$Path;Configured=[bool]$ready})
 }
