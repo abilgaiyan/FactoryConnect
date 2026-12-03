@@ -154,7 +154,23 @@ public static class SupervisorProductionEntryEndpoints
                 request.RevisionNumber, request.IsCompleted, actor, request.Reason);
             var inserted = await new SqlServerSupervisorShiftCompletionStore(connectionString)
                 .AppendAsync(revision, request.ExpectedHeadRevisionId, cancellationToken);
-            return Results.Ok(new { request.CompletionRevisionId, alreadyExists = !inserted });
+            var publicationStatus = "not-requested";
+            if (request.IsCompleted && configuration.GetValue<bool>("SupervisorAuthoritativeProduction:EnableWrites"))
+            {
+                // Completion is already durable. Retrying the same request retries publication
+                // without appending another completion or inventing verification evidence.
+                try
+                {
+                    var published = await new SqlServerSupervisorAuthoritativePublicationWriter(connectionString)
+                        .PublishAsync(request.CompletionRevisionId, cancellationToken);
+                    publicationStatus = published ? "published" : "held";
+                }
+                catch (Microsoft.Data.SqlClient.SqlException)
+                {
+                    publicationStatus = "pending";
+                }
+            }
+            return Results.Ok(new { request.CompletionRevisionId, alreadyExists = !inserted, publicationStatus });
         }
         catch (ArgumentException)
         {
