@@ -203,7 +203,8 @@ public static class EdgeObservationProcessingServiceCollectionExtensions
                                 cursorReader,
                                 stateActivityProcessor,
                                 streamId,
-                                options),
+                                options,
+                                provider.GetRequiredService<SqlObservationReadRetryPolicy>()),
                             pollingInterval));
                 }
 
