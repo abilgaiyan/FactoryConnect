@@ -319,6 +319,16 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             machineId = (Guid)(await machine.ExecuteScalarAsync())!;
         }
         Assert.Equal(ideal, await idealReader.ReadForShiftAsync(machineId, "assignment", "shift", from, from.AddHours(8)));
+        var acceptedIdeal = await new SqlServerSupervisorAcceptedIdealTimeReader(database.ConnectionString)
+            .ReadAsync(machineId, "assignment", "shift", from, from.AddHours(8));
+        if (reopened)
+            Assert.Null(acceptedIdeal.IdealProductionSeconds);
+        else
+        {
+            Assert.Equal(publication, acceptedIdeal.PublicationId);
+            Assert.Equal(600m, acceptedIdeal.IdealProductionSeconds);
+            Assert.Equal("completed-shift", acceptedIdeal.CycleSource);
+        }
         Assert.Null(await idealReader.ReadForShiftAsync(Guid.NewGuid(), "assignment", "shift", from, from.AddHours(8)));
         Assert.Null(await idealReader.ReadForShiftAsync(machineId, "other", "shift", from, from.AddHours(8)));
         Assert.Null(await idealReader.ReadForShiftAsync(machineId, "assignment", "other", from, from.AddHours(8)));
