@@ -12,6 +12,12 @@ public sealed class SqlServerSupervisorAcceptedIdealTimeReader(string connection
     {
         SqlServerSupervisorCycleDefaultStore.Validate(new SupervisorCycleContext(machineId,
             assignmentId, shiftId, startsAtUtc, endsAtUtc, null, "validation", null));
+        var completed = await new SqlServerCompletedShiftIdealTimeReader(connectionString)
+            .ReadForShiftAsync(machineId, assignmentId, shiftId, startsAtUtc, endsAtUtc, cancellationToken);
+        if (completed is not null)
+            return new(completed.PublicationId, null, completed.IdealProductionSeconds,
+                "accepted-quantity-preview", "completed-shift");
+
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
