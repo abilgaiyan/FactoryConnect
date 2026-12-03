@@ -38,6 +38,29 @@ try {
     Assert-True $rejected 'Existing candidates were not rejected.'
     Assert-True ((Get-FileHash (Join-Path $output 'api.production.json')).Hash -eq $candidateHash) 'Candidate overwritten.'
     Assert-True ((Get-FileHash -LiteralPath $apiPath).Hash -eq $apiHash -and (Get-FileHash -LiteralPath $dashboardPath).Hash -eq $dashboardHash) 'Live files modified.'
+    $validator = Join-Path $PSScriptRoot '../../scripts/deployment/Test-FactoryConnectSupervisorCommissioning.ps1'
+    $engine = (Get-Process -Id $PID).Path
+    function Assert-Validation([string]$Directory,[int]$Expected) {
+        & $engine -NoProfile -NonInteractive -File $validator -CandidateDirectory $Directory | Out-Host
+        Assert-True ($LASTEXITCODE -eq $Expected) "Unexpected candidate validation exit code: $LASTEXITCODE"
+    }
+    Assert-Validation $output 0
+    $candidateApi = Join-Path $output 'api.production.json'
+    $candidateDashboard = Join-Path $output 'dashboard.production.json'
+    $originalApi = Get-Content -Raw -LiteralPath $candidateApi
+    $originalDashboard = Get-Content -Raw -LiteralPath $candidateDashboard
+    $a.SupervisorLocalEntry.WriteConnectionString = 123
+    $a | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $candidateApi
+    Assert-Validation $output 1
+    Set-Content -LiteralPath $candidateApi -Value $originalApi
+    $d.SupervisorLocalEntry.EnableGateway = $false
+    $d | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $candidateDashboard
+    Assert-Validation $output 1
+    Set-Content -LiteralPath $candidateDashboard -Value $originalDashboard
+    Assert-Validation $output 0
+    Remove-Item -LiteralPath $candidateDashboard
+    Assert-Validation $output 1
+    Assert-True ((Get-FileHash -LiteralPath $apiPath).Hash -eq $apiHash -and (Get-FileHash -LiteralPath $dashboardPath).Hash -eq $dashboardHash) 'Live files modified during validation.'
     Write-Host 'Supervisor commissioning conformance PASS'
 } finally {
     if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
