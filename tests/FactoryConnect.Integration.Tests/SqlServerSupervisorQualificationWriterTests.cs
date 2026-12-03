@@ -319,6 +319,8 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             Assert.Equal(12L, ideal.ProducedQuantity);
             Assert.Equal(50m, ideal.IdealCycleSeconds);
             Assert.Equal(600m, ideal.IdealProductionSeconds);
+            Assert.Equal(10L, ideal.GoodQuantity);
+            Assert.Equal(2L, ideal.RejectedQuantity);
         }
         Assert.Null(await new SqlServerCompletedShiftIdealTimeReader(database.ConnectionString).ReadAsync(Guid.NewGuid()));
         var quality = await new SqlServerAcceptedShiftQualityReader(database.ConnectionString).ReadAsync(publication);
