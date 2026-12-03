@@ -131,11 +131,23 @@ public sealed class ObservationProcessingRuntime
             return;
         }
 
-        _checkpoint =
-            await _checkpointStore.ReadCheckpointAsync(
-                _processor.ProcessorId,
-                _streamId,
-                cancellationToken);
-        _checkpointRestored = true;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                _checkpoint = await _checkpointStore.ReadCheckpointAsync(
+                    _processor.ProcessorId, _streamId, cancellationToken);
+                _checkpointRestored = true;
+                return;
+            }
+            catch (Exception exception) when (
+                !cancellationToken.IsCancellationRequested &&
+                _readRetryPolicy is not null &&
+                _readRetryPolicy.ShouldRetry(exception))
+            {
+                await _readRetryPolicy.DelayAsync(exception, cancellationToken);
+            }
+        }
     }
 }
