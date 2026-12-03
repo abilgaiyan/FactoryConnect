@@ -237,9 +237,11 @@ public sealed class SqlServerSupervisorQualificationWriterTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CompletedOriginalWorkflowPublishesOnlyCurrentCompletion(bool reopened)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task CompletedOriginalWorkflowPublishesOnlyCurrentCompletion(bool reopened, bool supervisorAuthoritative)
     {
         await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
         await using var connection = new SqlConnection(database.ConnectionString);
@@ -291,6 +293,40 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             Task.FromResult<SqlServerCompletedShiftBatchProcessor.VerifiedPopulation?>(null));
         Assert.Equal(reopened ? 0 : 1, held.Held);
         Assert.Equal(0, held.Published);
+        if (supervisorAuthoritative)
+        {
+            var writer = new SqlServerSupervisorAuthoritativePublicationWriter(database.ConnectionString);
+            Assert.Equal(!reopened, await writer.PublishAsync(completion));
+            Assert.Equal(!reopened, await writer.PublishAsync(completion));
+            var accepted = await new SqlServerAcceptedShiftQualityReader(database.ConnectionString).ReadAsync(completion);
+            var frozen = await new SqlServerCompletedShiftIdealTimeReader(database.ConnectionString).ReadAsync(completion);
+            if (reopened)
+            {
+                Assert.Null(accepted);
+                Assert.Null(frozen);
+            }
+            else
+            {
+                Assert.NotNull(accepted);
+                Assert.Null(accepted.VerificationId);
+                Assert.Equal(12L, accepted.ProducedQuantity);
+                Assert.Equal(10L, accepted.GoodQuantity);
+                Assert.Equal(2L, accepted.RejectedQuantity);
+                Assert.NotNull(frozen);
+                Assert.Equal(600m, frozen.IdealProductionSeconds);
+            }
+            await using var counts = new SqlCommand("""
+                SELECT COUNT_BIG(*) FROM dbo.SupervisorAcceptedShiftProduction;
+                SELECT COUNT_BIG(*) FROM dbo.SupervisorAcceptedProductionVerification;
+                """, connection);
+            await using var rows = await counts.ExecuteReaderAsync();
+            Assert.True(await rows.ReadAsync());
+            Assert.Equal(reopened ? 0L : 1L, rows.GetInt64(0));
+            Assert.True(await rows.NextResultAsync());
+            Assert.True(await rows.ReadAsync());
+            Assert.Equal(0L, rows.GetInt64(0));
+            return;
+        }
         var receipt = Guid.NewGuid();
         var verification = Guid.NewGuid();
         var publication = Guid.NewGuid();
