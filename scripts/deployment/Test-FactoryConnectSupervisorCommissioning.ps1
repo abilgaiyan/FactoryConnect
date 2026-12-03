@@ -1,0 +1,40 @@
+[CmdletBinding()]
+param([string]$InstallRoot = 'D:\FactoryConnect')
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$checks = [Collections.Generic.List[object]]::new()
+function Read-Config([string]$Name) {
+    Get-Content -Raw -LiteralPath (Join-Path $InstallRoot "config/$Name.production.json") | ConvertFrom-Json
+}
+function Get-Setting($Config,[string]$Path) {
+    $value = $Config
+    foreach ($segment in $Path.Split(':')) {
+        if ($null -eq $value) { return $null }
+        $property = $value.PSObject.Properties[$segment]
+        if ($null -eq $property) { return $null }
+        $value = $property.Value
+    }
+    return $value
+}
+function Test-Setting($Config,[string]$Component,[string]$Path,[bool]$Flag) {
+    $value = Get-Setting $Config $Path
+    $ready = if ($Flag) { $value -is [bool] -and $value } else {
+        -not [string]::IsNullOrWhiteSpace([string]$value) -and [string]$value -notmatch '__[A-Z0-9_]+__'
+    }
+    $checks.Add([pscustomobject]@{Component=$Component;Setting=$Path;Configured=[bool]$ready})
+}
+$api = Read-Config 'api'
+$dashboard = Read-Config 'dashboard'
+Test-Setting $api 'API' 'Commissioning:Enabled' $true
+Test-Setting $api 'API' 'Commissioning:ReadOnlyConnectionString' $false
+foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','CycleReview','Review','Revision','Downtime','DowntimeReasons')) {
+    Test-Setting $api 'API' "SupervisorLocal${feature}:EnableWrites" $true
+    Test-Setting $api 'API' "SupervisorLocal${feature}:WriteConnectionString" $false
+}
+foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','DowntimeReasons')) {
+    Test-Setting $dashboard 'Dashboard' "SupervisorLocal${feature}:EnableGateway" $true
+}
+$checks | Format-Table -AutoSize | Out-Host
+Write-Host 'Configuration presence only: SQL permissions, effective runtime settings, authenticated roles and loopback access require separate verification.'
+if (@($checks | Where-Object { -not $_.Configured }).Count -gt 0) { exit 1 }
+exit 0
