@@ -1,4 +1,5 @@
 ALTER TABLE dbo.SupervisorAcceptedShiftProduction ADD SupervisorSourcePosition bigint NULL;
+-- FACTORYCONNECT MIGRATION BATCH --
 ;WITH positions AS
 (
     SELECT PublicationId, ROW_NUMBER() OVER (ORDER BY PublishedAtUtc, PublicationId) AS SourcePosition
