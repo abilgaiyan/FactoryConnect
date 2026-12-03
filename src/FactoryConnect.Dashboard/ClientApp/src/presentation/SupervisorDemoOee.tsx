@@ -47,7 +47,7 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
   return <section className="supervisor-detail" aria-label="Supervisor approved demo OEE">
     <h2>Shift OEE preview</h2>
     <p>Preview only: reported Availability, revision-pinned production time and supervisor-approved quantities. Missing or conflicting evidence remains unavailable. Independent reads are not a canonical OEE publication.</p>
-    <button type="button" onClick={() => setRefresh(n => n + 1)}>Refresh</button>
+    <button type="button" onClick={() => setRefresh(n => n + 1)}>Refresh OEE preview</button>
     {message && <p role="status">{message}</p>}
     {result && <dl style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,180px),1fr))",gap:"12px"}}>{(["availability", "performance", "quality", "oee"] as const).map(key =>
       <div key={key} style={{border:"1px solid #94a3b8",borderRadius:"8px",padding:"16px",minWidth:0}}><dt>{key === "oee" ? "OEE" : key[0]!.toUpperCase() + key.slice(1)}</dt><dd style={{fontSize:"1.65rem",fontWeight:700,margin:"8px 0 0"}}>{result[key] === null ? "Unavailable" : (result[key] * 100).toFixed(2) + "%"}</dd></div>)}</dl>}
