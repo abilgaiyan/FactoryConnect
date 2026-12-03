@@ -5,7 +5,8 @@ param(
     [Parameter()][ValidateRange(1,300)][int]$EdgeStabilizationSeconds = 5,
     [Parameter()][ValidateRange(1,300)][int]$HealthTimeoutSeconds = 60,
     [Parameter()][ValidateRange(1,600)][int]$ShutdownTimeoutSeconds,
-    [Parameter()][string]$MoxaRecoveryPlan
+    [Parameter()][string]$MoxaRecoveryPlan,
+    [switch]$RecoverAbsentEdge
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -207,6 +208,8 @@ try {
         throw 'Unresolved runtime-start intent requires explicit reconciliation before Edge restart.'
     }
     if (Test-Path -LiteralPath (Join-Path $deployment 'moxa-maintenance.intent.json')) { throw 'Unresolved MOXA maintenance blocks restart.' }
+    if ($RecoverAbsentEdge -and $MoxaRecoveryPlan) { throw 'Absent Edge recovery cannot perform MOXA maintenance.' }
+    if ($RecoverAbsentEdge -and (Test-Path -LiteralPath (Join-Path $deployment 'maintenance.flag'))) { throw 'Maintenance mode blocks automatic Edge recovery.' }
     $moxaPlan = $null
     if ($MoxaRecoveryPlan) {
         . (Join-Path $PSScriptRoot 'FactoryConnect.MoxaMaintenance.ps1')
@@ -255,9 +258,10 @@ try {
             throw "Selected release executable is missing for $name."
         }
         $record = $oldRuntime.$name
+        $requiredState = if ($name -eq 'edge' -and $RecoverAbsentEdge) { 'Absent' } else { 'Owned' }
         if ($null -eq $record -or [string]$record.name -cne $name -or
             (Get-CanonicalPath ([string]$record.executablePath)) -ne (Get-CanonicalPath $expected[$name]) -or
-            (Get-RecordedProcessState $record).State -ne 'Owned') {
+            (Get-RecordedProcessState $record).State -ne $requiredState) {
             throw "Runtime identity mismatch or absence for $name; no process will be terminated."
         }
     }
@@ -267,9 +271,17 @@ try {
     $dashboardBase = Get-BaseAddressFromConfiguration $cfg.dashboard 'Dashboard'
     $dashboardLive = $dashboardBase + '/health/live'
     $dashboardReady = $dashboardBase + '/health/ready'
+    if ($RecoverAbsentEdge) {
+        . (Join-Path $PSScriptRoot 'FactoryConnect.SqlReadiness.ps1')
+        Wait-FactoryConnectSqlReadiness -InstallRoot $root -TimeoutSeconds 60 | Out-Null
+        if (@(Get-CimInstance Win32_Process -Filter "Name='FactoryConnect.Edge.exe'").Count -gt 0) {
+            throw 'An Edge process already exists; absent recovery refuses duplicate acquisition.'
+        }
+    }
     Assert-PreservedRuntime
     # Revalidate Edge after the health waits, before publishing any transition.
-    if ((Get-RecordedProcessState $oldRuntime.edge).State -ne 'Owned') {
+    $requiredEdgeState = if ($RecoverAbsentEdge) { 'Absent' } else { 'Owned' }
+    if ((Get-RecordedProcessState $oldRuntime.edge).State -ne $requiredEdgeState) {
         throw 'Edge ownership changed during preflight.'
     }
     $attemptLog = Join-Path $deployment "logs/$attempt"
@@ -281,7 +293,7 @@ try {
     $phase = 'Termination'
     Write-JsonFileAtomic $runtimePath (New-EdgeRestartRuntime 'EdgeRestarting' $phase)
     $transitionPublished = $true
-    Stop-RecordedOwnedProcess $oldRuntime.edge
+    if (-not $RecoverAbsentEdge) { Stop-RecordedOwnedProcess $oldRuntime.edge }
     $terminationConfirmed = $true
     $edgeRecord = $null
     $edgeState = 'Absent'

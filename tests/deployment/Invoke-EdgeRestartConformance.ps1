@@ -16,7 +16,18 @@ $terminationHelper = Join-Path (Split-Path $RestartScript -Parent) 'FactoryConne
 # junction and HTTP boundaries are substituted for deterministic fault cases.
 $source = $source.Replace(". (Join-Path `$PSScriptRoot 'FactoryConnect.ProcessTermination.ps1')",'. $terminationHelper')
 $source = $source.Replace('function Write-JsonFileAtomic {','function Write-JsonFileAtomicCore {')
+$source = $source.Replace(". (Join-Path `$PSScriptRoot 'FactoryConnect.SqlReadiness.ps1')",'# SQL readiness substituted by fixture')
 $hooks = @'
+function Wait-FactoryConnectSqlReadiness {
+    param([string]$InstallRoot,[int]$TimeoutSeconds)
+    $proof.events.Add('SqlReadiness')
+    if ($proof.fault -eq 'SqlUnavailable') { throw 'Injected SQL unavailability.' }
+}
+function Get-CimInstance {
+    param([string]$ClassName,[string]$Filter)
+    if ($proof.fault -eq 'ForeignEdge') { [pscustomobject]@{ProcessId=999} }
+}
+
 function Get-Item {
     param([string]$LiteralPath,[switch]$Force)
     if ($LiteralPath -eq (Join-Path $proof.root 'current')) {
@@ -128,10 +139,10 @@ function New-Proof([string]$Fault='') {
 }
 function Read-ProofRuntime { Get-Content -Raw (Join-Path $proof.root 'deployment/runtime.json') | ConvertFrom-Json }
 function Write-ProofRuntime($Value) { $Value | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $proof.root 'deployment/runtime.json') }
-function Invoke-Proof([bool]$ExpectFailure=$false) {
+function Invoke-Proof([bool]$ExpectFailure=$false,[switch]$RecoverAbsentEdge) {
     $failed=$false
     $proof.lastError=''
-    try { & $operation -InstallRoot $proof.root -EdgeStabilizationSeconds 1 -HealthTimeoutSeconds 1 -ShutdownTimeoutSeconds 1 | Out-Null }
+    try { & $operation -InstallRoot $proof.root -EdgeStabilizationSeconds 1 -HealthTimeoutSeconds 1 -ShutdownTimeoutSeconds 1 -RecoverAbsentEdge:$RecoverAbsentEdge | Out-Null }
     catch { $failed=$true; $proof.lastError=$_.Exception.Message }
     Assert-True ($failed -eq $ExpectFailure) "Unexpected operation outcome; expectedFailure=$ExpectFailure; error=$($proof.lastError)."
 }
@@ -143,9 +154,9 @@ function Assert-Preserved {
     }
     Assert-True ($value.deploymentAttemptId -eq 'original-deployment' -and $value.migrationOutcome -eq 'Succeeded' -and $value.databaseMayHaveChanged) 'Deployment evidence was overwritten.'
 }
-function Assert-Rejected {
+function Assert-Rejected([switch]$RecoverAbsentEdge) {
     $before=Get-Content -Raw (Join-Path $proof.root 'deployment/runtime.json')
-    Invoke-Proof $true
+    Invoke-Proof $true -RecoverAbsentEdge:$RecoverAbsentEdge
     Assert-True (-not $proof.events.Contains('StopEdge') -and -not $proof.events.Contains('LaunchEdge')) 'Preflight mutated a process.'
     Assert-True ($before -ceq (Get-Content -Raw (Join-Path $proof.root 'deployment/runtime.json'))) 'Rejection changed runtime evidence.'
 }
@@ -234,6 +245,21 @@ try {
             else { $proof.release=Join-Path $proof.root ('releases/nested/'+('1'*40)) }
             Assert-Rejected
         }
+    }
+    Invoke-Case E13 {
+        $proof=New-Proof; $proof.live.Remove(101)
+        Invoke-Proof -RecoverAbsentEdge; Assert-Preserved
+        Assert-True ($proof.events.Contains('SqlReadiness') -and $proof.events.Contains('LaunchEdge') -and -not $proof.events.Contains('StopEdge')) 'Absent recovery did not respect readiness and absence.'
+        Assert-True ((Read-ProofRuntime).deploymentStatus -eq 'Succeeded') 'Absent recovery did not publish success.'
+        foreach ($fault in @('SqlUnavailable','ForeignEdge')) {
+            $proof=New-Proof $fault; $proof.live.Remove(101)
+            Assert-Rejected -RecoverAbsentEdge
+        }
+        $proof=New-Proof; $proof.live.Remove(101)
+        Set-Content (Join-Path $proof.root 'deployment/maintenance.flag') 'maintenance'
+        Assert-Rejected -RecoverAbsentEdge
+        $proof=New-Proof
+        Assert-Rejected -RecoverAbsentEdge
     }
     Invoke-Case E12 {
         $proof=New-Proof; Invoke-Proof; $first=(Read-ProofRuntime).edge.pid
