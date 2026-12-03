@@ -301,11 +301,17 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         await using (var count = new SqlCommand(
             "SELECT COUNT_BIG(*) FROM dbo.SupervisorProductionQualificationReceipt", connection))
             Assert.Equal(0L, (long)(await count.ExecuteScalarAsync())!);
-        var expected = reopened ? SqlServerCompletedShiftProductionWorkflow.Outcome.Held
-            : SqlServerCompletedShiftProductionWorkflow.Outcome.Published;
-        Assert.Equal(expected, await workflow.ProcessVerifiedPopulationAsync(completion, receipt, verification,
-            publication, 12, "population", "qualifier", "verifier"));
-        Assert.Equal(reopened ? expected : SqlServerCompletedShiftProductionWorkflow.Outcome.AlreadyPublished,
+        var reconciled = await batch.ProcessAsync(from, before, 1, (candidate, _) =>
+        {
+            Assert.Equal(completion, candidate.CompletionRevisionId);
+            return Task.FromResult<SqlServerCompletedShiftBatchProcessor.VerifiedPopulation?>(
+                new(receipt, verification, publication, 12, "population", "qualifier", "verifier"));
+        });
+        Assert.Equal(reopened ? 0 : 1, reconciled.Published);
+        Assert.Equal(0, reconciled.Held);
+        Assert.Equal(0, reconciled.AlreadyPublished);
+        Assert.False(reconciled.HasMore);
+        Assert.Equal(reopened ? SqlServerCompletedShiftProductionWorkflow.Outcome.Held : SqlServerCompletedShiftProductionWorkflow.Outcome.AlreadyPublished,
             await workflow.ProcessVerifiedPopulationAsync(completion, receipt, verification,
                 publication, 12, "population", "qualifier", "verifier"));
         Assert.Empty((await discovery.ReadAsync(from, before, 1)).Items);
