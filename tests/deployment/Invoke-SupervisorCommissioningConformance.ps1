@@ -64,6 +64,30 @@ try {
     Remove-Item -LiteralPath $candidateDashboard
     Assert-Validation $output 1
     Assert-True ((Get-FileHash -LiteralPath $apiPath).Hash -eq $apiHash -and (Get-FileHash -LiteralPath $dashboardPath).Hash -eq $dashboardHash) 'Live files modified during validation.'
+    $backupScript = Join-Path $PSScriptRoot '../../scripts/deployment/Backup-FactoryConnectSupervisorConfiguration.ps1'
+    $backup = Join-Path $base 'backup'
+    New-Item -ItemType Directory -Force -Path (Join-Path $root 'deployment'),$backup | Out-Null
+    & $backupScript -InstallRoot $root -BackupDirectory $backup
+    $manifest = Get-Content -Raw -LiteralPath (Join-Path $backup 'backup-manifest.json') | ConvertFrom-Json
+    Assert-True ($manifest.schemaVersion -eq 1 -and $manifest.installRoot -eq $root) 'Invalid backup manifest.'
+    foreach ($name in @('api.production.json','dashboard.production.json')) {
+        $expected = (Get-FileHash -LiteralPath (Join-Path $root "config/$name")).Hash
+        Assert-True ((Get-FileHash -LiteralPath (Join-Path $backup $name)).Hash -eq $expected) 'Backup content mismatch.'
+        Assert-True ($manifest.sha256.$name -eq $expected) 'Backup manifest hash mismatch.'
+    }
+    $rejected = $false
+    try { & $backupScript -InstallRoot $root -BackupDirectory $backup } catch { $rejected = $true }
+    Assert-True $rejected 'Existing backup was not rejected.'
+    $blockedBackup = Join-Path $base 'blocked-backup'
+    New-Item -ItemType Directory -Path $blockedBackup | Out-Null
+    $lock = [IO.File]::Open((Join-Path $root 'deployment/deployment.lock'),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    try {
+        $rejected = $false
+        try { & $backupScript -InstallRoot $root -BackupDirectory $blockedBackup } catch { $rejected = $true }
+        Assert-True $rejected 'Concurrent deployment backup was not rejected.'
+        Assert-True (@(Get-ChildItem -LiteralPath $blockedBackup -Force).Count -eq 0) 'Blocked backup produced files.'
+    } finally { $lock.Dispose() }
+    Assert-True ((Get-FileHash -LiteralPath $apiPath).Hash -eq $apiHash -and (Get-FileHash -LiteralPath $dashboardPath).Hash -eq $dashboardHash) 'Live files modified during backup.'
     Write-Host 'Supervisor commissioning conformance PASS'
 } finally {
     if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
