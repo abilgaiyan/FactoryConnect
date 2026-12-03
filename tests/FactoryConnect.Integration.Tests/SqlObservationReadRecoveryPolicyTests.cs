@@ -19,6 +19,7 @@ public sealed class SqlObservationReadRecoveryPolicyTests
     [InlineData(10060)]
     [InlineData(10061)]
     [InlineData(11001)]
+    [InlineData(18461)]
     public void TransientReadFailuresAreRetryable(int number) =>
         Assert.True(SqlObservationReadRetryPolicy.IsRetryableNumber(number));
 
