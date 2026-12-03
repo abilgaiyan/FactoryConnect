@@ -99,6 +99,51 @@ public sealed class SqlServerQuantityAdmissionTests
         }
     }
 
+    [Fact]
+    public async Task ConflictingBatchRollsBackEarlierFactAndPreservesCheckpoint()
+    {
+        await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
+        await using var connection = new SqlConnection(database.ConnectionString);
+        await connection.OpenAsync();
+        await SqlServerMigrationEngine.CreateDefault().ApplyAsync(
+            connection, TimeSpan.FromMinutes(2), CancellationToken.None);
+        var machine = new MachineId(Guid.NewGuid());
+        var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var store = new SqlServerProductionContextProcessingStore(database.ConnectionString);
+        var cncProcessor = new ObservationProcessorId("cnc");
+        var cncStream = new ObservationStreamId(machine, "cnc");
+        var supervisorProcessor = new ObservationProcessorId("supervisor");
+        var supervisorStream = new ObservationStreamId(machine, "supervisor");
+        var cnc = new ObservationProcessingCheckpoint(cncProcessor, cncStream, new ObservationPosition(1));
+        var previous = new ObservationProcessingCheckpoint(supervisorProcessor, supervisorStream, new ObservationPosition(1));
+        var next = new ObservationProcessingCheckpoint(supervisorProcessor, supervisorStream, new ObservationPosition(3));
+        await store.CommitAsync(Batch(null, cnc, Create(machine, start.AddHours(16), "cnc:1")), CancellationToken.None);
+        await store.CommitAsync(Batch(null, previous, Create(machine, start, "supervisor-publication:" + Guid.NewGuid().ToString("D"))), CancellationToken.None);
+        var independent = Create(machine, start.AddHours(8), "supervisor-publication:" + Guid.NewGuid().ToString("D"));
+        var conflict = Create(machine, start.AddHours(16), "supervisor-publication:" + Guid.NewGuid().ToString("D"));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.CommitAsync(Batch(previous, next, independent, conflict), CancellationToken.None));
+        Assert.Contains("admission held", error.Message);
+        Assert.Equal(previous, await store.ReadCheckpointAsync(supervisorProcessor, supervisorStream, CancellationToken.None));
+        Assert.Equal(cnc, await store.ReadCheckpointAsync(cncProcessor, cncStream, CancellationToken.None));
+        await using (var count = new SqlCommand("SELECT COUNT_BIG(*) FROM dbo.MetricInputFact", connection))
+            Assert.Equal(2L, (long)(await count.ExecuteScalarAsync())!);
+        await store.CommitAsync(Batch(previous, next, independent), CancellationToken.None);
+        Assert.Equal(next, await store.ReadCheckpointAsync(supervisorProcessor, supervisorStream, CancellationToken.None));
+        await using (var count = new SqlCommand("SELECT COUNT_BIG(*) FROM dbo.MetricInputFact", connection))
+            Assert.Equal(3L, (long)(await count.ExecuteScalarAsync())!);
+
+        static ProductionContextProcessingCommit Batch(
+            ObservationProcessingCheckpoint? expected, ObservationProcessingCheckpoint next,
+            params DurableMetricInputAppend[] inputs) => new()
+        {
+            ExpectedCheckpoint = expected,
+            NextCheckpoint = next,
+            MetricInputs = inputs,
+            MetricFacts = inputs.Select(static input => input.Fact).ToArray(),
+        };
+    }
+
     private static DurableMetricInputAppend Create(MachineId machine, DateTimeOffset start, string source)
     {
         var site = new SiteId("site");
