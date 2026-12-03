@@ -64,7 +64,7 @@ public sealed class SqlServerQuantityAdmissionTests
         var second = Attempt(cnc);
         gate.SetResult(true);
         var outcomes = await Task.WhenAll(first, second);
-        Assert.Single(outcomes.Where(static accepted => accepted));
+        Assert.Single(outcomes, static accepted => accepted);
         await using var count = new SqlCommand("SELECT COUNT_BIG(*) FROM dbo.MetricInputFact", setup);
         Assert.Equal(1L, (long)(await count.ExecuteScalarAsync(timeout.Token))!);
 
