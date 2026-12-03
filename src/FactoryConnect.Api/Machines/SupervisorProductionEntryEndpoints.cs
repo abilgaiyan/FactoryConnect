@@ -446,8 +446,6 @@ public static class SupervisorProductionEntryEndpoints
             shiftStartsAtUtc.Offset != TimeSpan.Zero || shiftEndsAtUtc.Offset != TimeSpan.Zero ||
             shiftStartsAtUtc >= shiftEndsAtUtc || shiftEndsAtUtc - shiftStartsAtUtc > TimeSpan.FromDays(1))
             return Results.BadRequest(new { reason = "InvalidExactShift" });
-        if (!configuration.GetValue<bool>("SupervisorDemo:EnableReads"))
-            return Results.Problem(statusCode: 403, title: "Supervisor demo reads disabled");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
             return Results.Problem(statusCode: 503, title: "Commissioning SQL reader not configured");
