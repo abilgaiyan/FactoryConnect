@@ -9,13 +9,15 @@ public sealed class MappedObservationProcessingRuntime
     private readonly IMappedMachineObservationProcessor _processor;
     private readonly ObservationStreamId _streamId;
     private readonly ObservationProcessingRuntimeOptions _options;
+    private readonly IObservationReadRetryPolicy? _readRetryPolicy;
 
     public MappedObservationProcessingRuntime(
         IDurableMappedObservationReader reader,
         IMachineStateActivityCursorReader cursorReader,
         IMappedMachineObservationProcessor processor,
         ObservationStreamId streamId,
-        ObservationProcessingRuntimeOptions options)
+        ObservationProcessingRuntimeOptions options,
+        IObservationReadRetryPolicy? readRetryPolicy = null)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(cursorReader);
@@ -29,6 +31,7 @@ public sealed class MappedObservationProcessingRuntime
         _processor = processor;
         _streamId = streamId;
         _options = options;
+        _readRetryPolicy = readRetryPolicy;
     }
 
     public MappedObservationProcessingRuntime(
@@ -49,16 +52,28 @@ public sealed class MappedObservationProcessingRuntime
     public async Task<MappedObservationReadBatch> RunCycleAsync(
         CancellationToken cancellationToken = default)
     {
-        var afterPosition = await _cursorReader.ReadAsync(
-            _processor.ProcessorId,
-            _streamId,
-            cancellationToken);
-        var batch = await _reader.ReadAsync(
-            new MappedObservationReadRequest(
-                _streamId,
-                afterPosition,
-                _options.BatchSize),
-            cancellationToken);
+        MappedObservationReadBatch batch;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var afterPosition = await _cursorReader.ReadAsync(
+                    _processor.ProcessorId, _streamId, cancellationToken);
+                batch = await _reader.ReadAsync(
+                    new MappedObservationReadRequest(
+                        _streamId, afterPosition, _options.BatchSize),
+                    cancellationToken);
+                break;
+            }
+            catch (Exception exception) when (
+                !cancellationToken.IsCancellationRequested &&
+                _readRetryPolicy is not null &&
+                _readRetryPolicy.ShouldRetry(exception))
+            {
+                await _readRetryPolicy.DelayAsync(exception, cancellationToken);
+            }
+        }
 
         if (batch.Observations.Count > 0)
         {
