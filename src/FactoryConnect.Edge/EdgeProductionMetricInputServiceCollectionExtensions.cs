@@ -2,6 +2,7 @@ using System.Globalization;
 using FactoryConnect.Abstractions;
 using FactoryConnect.Core;
 using FactoryConnect.Infrastructure;
+using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -119,6 +120,20 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
             throw new InvalidOperationException("Demo canonical inputs require part_count quantity streams.");
         }
 
+        var supervisorQuantities = bool.TryParse(
+            configuration["SupervisorAuthoritativeProduction:EnableQuantityProcessing"], out var supervisorEnabled) && supervisorEnabled;
+        var supervisorConnection = configuration["SupervisorAuthoritativeProduction:ReadConnectionString"];
+        if (supervisorQuantities && (demoCanonicalInputs || string.IsNullOrWhiteSpace(supervisorConnection) ||
+            configurations.Any(static item => item.QuantityStreamId.StreamKey != SupervisorPublicationQuantityEvidenceReader.StreamKey)))
+        {
+            throw new InvalidOperationException("Supervisor quantity processing requires an explicit SQL reader connection, dedicated supervisor quantity streams and disabled synthetic quantities.");
+        }
+        if (!supervisorQuantities && configurations.Any(static item =>
+            item.QuantityStreamId.StreamKey == SupervisorPublicationQuantityEvidenceReader.StreamKey))
+        {
+            throw new InvalidOperationException("Supervisor quantity streams require explicit supervisor quantity processing.");
+        }
+
         EnsureSchedulesExistForMachines(configurations, shifts);
 
         services.AddSingleton(
@@ -201,7 +216,13 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
         services.Add(activityReaderDescriptor);
         services.AddSingleton<InMemoryProductionQuantityEvidenceReader>();
         services.AddSingleton<IProductionQuantityEvidenceReader>(provider =>
-            demoCanonicalInputs
+            supervisorQuantities
+                ? new SupervisorPublicationQuantityEvidenceReader(
+                    new SqlServerSupervisorPublicationSourceReader(supervisorConnection!),
+                    provider.GetRequiredService<IProductionContextReader>(),
+                    provider.GetRequiredService<ShiftOccurrenceResolver>(),
+                    scopes.ToDictionary(static scope => scope.MachineId))
+                : demoCanonicalInputs
                 ? new DemoPartCountEvidenceReader(
                     provider.GetRequiredService<IObservationIngestionStore>() as IDurableObservationReader
                         ?? throw new InvalidOperationException("Demo quantity requires a durable observation reader."),
@@ -259,7 +280,7 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
                     quantityRuntimes.Add(
                         new ProductionQuantityFactProcessingRuntime(
                             new ObservationProcessorId(
-                                $"production-quantity:{processorSuffix}"),
+                                $"{(supervisorQuantities ? "supervisor-production-quantity" : "production-quantity")}:{processorSuffix}"),
                             quantityReader,
                             shiftResolver,
                             publicationStore,
