@@ -34,9 +34,14 @@ public static class EdgeApplicationServiceCollectionExtensions
         services.AddFactoryConnectOperationalMetrics(
             configuration,
             inventory.MachineIds);
-        services.AddFactoryConnectMtConnectAcquisition(
-            configuration,
-            inventory);
+        // Restored development databases can process retained evidence without
+        // contacting commissioned CNC endpoints. Production keeps its existing default.
+        if (!string.Equals(configuration["MTConnect:AcquisitionEnabled"], "false", StringComparison.OrdinalIgnoreCase))
+        {
+            services.AddFactoryConnectMtConnectAcquisition(
+                configuration,
+                inventory);
+        }
 
         return services;
     }
