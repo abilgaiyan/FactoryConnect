@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { SupervisorDemoOee } from "./SupervisorDemoOee.tsx";
 import { formatReportDate, formatReportTimestamp } from "./date-formatting.ts";
 import type {
   PresentedMetric,
@@ -35,7 +36,7 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
           <option value="">All machines</option>
           {machines.map(machine => <option key={machineKey(machine)} value={machineKey(machine)}>{machine.displayName} · {machine.productionLineId}</option>)}
         </select></label>
-        <label>Shift identifier <select aria-describedby="shift-filter-scope" value={shiftFilter} onChange={event => setShiftFilter(event.target.value)}>
+        <label>Shift <select aria-describedby="shift-filter-scope" value={shiftFilter} onChange={event => setShiftFilter(event.target.value)}>
           <option value="">All shifts</option>
           {shifts.map(shift => <option key={shift} value={shift}>{shift}</option>)}
         </select></label>
@@ -43,8 +44,10 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
       </div>}
       {showFilters && <p id="shift-filter-scope" className="report-scope-note">The shift filter includes every occurrence with that identifier. KPI cards appear only when exactly one machine and shift occurrence remains.</p>}
       <p className="report-scope-note">Each result belongs to one machine and exact shift interval. Group totals are not calculated.</p>
-      {selected.length > 0 && <section aria-label="OEE reporting coverage">
-        <h3>OEE reporting coverage</h3>
+      {showFilters && selected.length === 1 && <SupervisorDemoOee key={JSON.stringify([selected[0]!.machine.machineId, selected[0]!.shift.shift, selected[0]!.shift.sourceRevision])} machine={selected[0]!.machine} occurrence={selected[0]!.shift} />}
+      {showFilters && selected.length !== 1 && <p className="report-scope-note">Select one machine and exact shift to calculate supervisor-approved demonstration OEE.</p>}
+      {selected.length > 0 && <details className="performance-evidence" aria-label="OEE reporting coverage">
+        <summary>OEE reporting coverage</summary>
         <p className="report-scope-note">Counts of exact shift occurrences in the current filters, not a factory-wide OEE average or production total.</p>
         <dl>
           <dt>Shift occurrences</dt><dd>{selected.length}</dd>
@@ -53,9 +56,9 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
           <dt>Unavailable</dt><dd>{selected.filter(({ shift }) => shift.oee.state === "unavailable").length}</dd>
           <dt>Not returned</dt><dd>{selected.filter(({ shift }) => shift.oee.state === "missing").length}</dd>
         </dl>
-      </section>}
-      {selected.length > 0 && <section aria-label="OEE component evidence coverage">
-        <h3>OEE component readiness</h3>
+      </details>}
+      {selected.length > 0 && <details className="performance-evidence" aria-label="OEE component evidence coverage">
+        <summary>OEE component readiness</summary>
         <p className="report-scope-note">Calculated metrics per exact shift occurrence in the current filters. These counts are not percentages or an OEE average.</p>
         <dl>{(["availability", "performance", "quality"] as const).map(component => {
           const calculated = selected.filter(({ shift }) => shift[component].state === "calculated").length;
@@ -67,9 +70,9 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
             <dd>{calculated} of {selected.length} calculated · {insufficient} insufficient evidence · {unavailable} unavailable · {missing} not returned</dd>
           </div>;
         })}</dl>
-      </section>}
-      {selected.length > 0 && <section aria-label="OEE missing evidence reasons">
-        <h3>Reported OEE evidence gaps</h3>
+      </details>}
+      {selected.length > 0 && <details className="performance-evidence" aria-label="OEE missing evidence reasons">
+        <summary>Reported OEE evidence gaps</summary>
         <p className="report-scope-note">Reason codes from Availability, Performance, and Quality for the current filters. One shift can appear under several reasons; counts are not additive.</p>
         {(() => {
           const reasons = new Map<string, number>();
@@ -88,7 +91,7 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
                 <li key={reason}>{reason}: {count} shift occurrence(s)</li>)}</ul>
             : <p>No unresolved OEE evidence gaps reported for these shift occurrences.</p>;
         })()}
-      </section>}
+      </details>}
       {selected.length === 1 && <p className="report-scope-note">Selected: {selected[0]!.machine.displayName} · {selected[0]!.shift.shift.shiftId} · {formatReportTimestamp(selected[0]!.shift.shift.startsAtUtc)} – {formatReportTimestamp(selected[0]!.shift.shift.endsAtUtc)}</p>}
       {selected.length === 1 && <section className="performance-kpis" aria-label="Selected shift metrics">
         {[selected[0]!.shift.availability, selected[0]!.shift.utilization, selected[0]!.shift.performance, selected[0]!.shift.quality, selected[0]!.shift.oee].map(metric => {
@@ -167,9 +170,9 @@ function ShiftPerformanceMachineView({ machine }: { readonly machine: ShiftPerfo
   return (
     <section aria-label={machine.displayName}>
       <h4>{machine.displayName}</h4>
-      <p className="report-scope-note">{machine.siteId} · {machine.productionLineId}</p>
+      
       <details className="performance-evidence"><summary>{machine.displayName} evidence and scope</summary>
-        <dl><dt>Machine</dt><dd>{machine.machineId}</dd><dt>Processor</dt><dd>{machine.processorId}</dd></dl>
+        <dl><dt>Site</dt><dd>{machine.siteId}</dd><dt>Production line</dt><dd>{machine.productionLineId}</dd><dt>Machine</dt><dd>{machine.machineId}</dd><dt>Processor</dt><dd>{machine.processorId}</dd></dl>
         {machine.shifts.map(shift => <div key={JSON.stringify(shift.shift)}>
           <strong>{shift.shift.shiftId}</strong>
           <dl><dt>Interval (UTC)</dt><dd>{shift.shift.startsAtUtc} – {shift.shift.endsAtUtc}</dd>

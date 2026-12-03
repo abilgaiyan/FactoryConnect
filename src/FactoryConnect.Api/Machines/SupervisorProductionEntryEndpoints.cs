@@ -224,7 +224,7 @@ public static class SupervisorProductionEntryEndpoints
     }
 
     public sealed record VerificationRequest(Guid VerificationId, long VerifiedQuantity, string PopulationKey,
-        bool CompleteCoverageConfirmed, bool PopulationReconciled);
+        bool CompleteCoverageConfirmed, bool PopulationReconciled, bool OriginalDeclaration = false);
 
     private static async Task<IResult> VerifyQualificationAsync(Guid machineId, Guid receiptId,
         VerificationRequest request, HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
@@ -248,9 +248,12 @@ public static class SupervisorProductionEntryEndpoints
             return Results.Problem(statusCode: 503, title: "Verification writer not configured");
         try
         {
-            var inserted = await new SqlServerSupervisorVerificationWriter(connectionString)
-                .VerifyAsync(receiptId, request.VerificationId, request.VerifiedQuantity, request.PopulationKey,
-                    actor, machineId, actor, cancellationToken);
+            var writer = new SqlServerSupervisorVerificationWriter(connectionString);
+            var inserted = request.OriginalDeclaration
+                ? await writer.VerifyOriginalAsync(receiptId, request.VerificationId, request.VerifiedQuantity,
+                    request.PopulationKey, actor, machineId, actor, cancellationToken)
+                : await writer.VerifyAsync(receiptId, request.VerificationId, request.VerifiedQuantity,
+                    request.PopulationKey, actor, machineId, actor, cancellationToken);
             return inserted ? Results.Ok(new { request.VerificationId }) :
                 Results.Problem(statusCode: 409, title: "Receipt not eligible for verification");
         }
@@ -265,7 +268,7 @@ public static class SupervisorProductionEntryEndpoints
     }
 
     public sealed record QualificationRequest(Guid RevisionId, Guid ReceiptId, string PopulationKey,
-        bool PopulationReconciled);
+        bool PopulationReconciled, bool OriginalDeclaration = false);
 
     private static async Task<IResult> QualifyAsync(Guid machineId, Guid entryId, QualificationRequest request,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
@@ -286,8 +289,13 @@ public static class SupervisorProductionEntryEndpoints
             return Results.Problem(statusCode: 503, title: "Qualification writer not configured");
         try
         {
-            var inserted = await new SqlServerSupervisorQualificationWriter(connectionString)
-                .QualifyAsync(entryId, request.RevisionId, request.ReceiptId, request.PopulationKey,
+            if (request.OriginalDeclaration && request.RevisionId != Guid.Empty)
+                return Results.BadRequest(new { reason = "OriginalDeclarationCannotSpecifyRevision" });
+            var writer = new SqlServerSupervisorQualificationWriter(connectionString);
+            var inserted = request.OriginalDeclaration
+                ? await writer.QualifyOriginalAsync(entryId, request.ReceiptId, request.PopulationKey,
+                    actor, machineId, actor, cancellationToken)
+                : await writer.QualifyAsync(entryId, request.RevisionId, request.ReceiptId, request.PopulationKey,
                     actor, machineId, actor, cancellationToken);
             return inserted ? Results.Ok(new { request.ReceiptId }) :
                 Results.Problem(statusCode: 409, title: "Revision not eligible for qualification");

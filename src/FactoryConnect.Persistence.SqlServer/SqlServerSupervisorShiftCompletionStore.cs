@@ -60,6 +60,46 @@ public sealed class SqlServerSupervisorShiftCompletionStore(string connectionStr
         return new(current, items.Take(25).ToArray(), items.Count > 25);
     }
 
+    public sealed record CompletedEvidence(Guid CompletionRevisionId, Guid EntryId, Guid EvidenceId,
+        Guid DecisionId, long GoodQuantity, long RejectedQuantity, decimal IdealCycleSeconds);
+
+    // Read only the current completed occurrence. A reopened or legacy unsnapshotted
+    // occurrence is not eligible for automatic processing.
+    public async Task<CompletedEvidence?> ReadCompletedEvidenceAsync(Guid machineId, string assignmentId,
+        string shiftId, DateTimeOffset starts, DateTimeOffset ends, CancellationToken cancellationToken = default)
+    {
+        if (machineId == Guid.Empty || string.IsNullOrWhiteSpace(assignmentId) || assignmentId.Length > 200 ||
+            string.IsNullOrWhiteSpace(shiftId) || shiftId.Length > 200 || starts.Offset != TimeSpan.Zero ||
+            ends.Offset != TimeSpan.Zero || ends <= starts || ends - starts > TimeSpan.FromDays(1))
+            throw new ArgumentException("Invalid completion evidence scope.");
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.Parameters.Add("@Machine", SqlDbType.UniqueIdentifier).Value = machineId;
+        command.Parameters.Add("@Assignment", SqlDbType.NVarChar, 200).Value = assignmentId;
+        command.Parameters.Add("@Shift", SqlDbType.NVarChar, 200).Value = shiftId;
+        command.Parameters.Add("@Starts", SqlDbType.DateTimeOffset).Value = starts;
+        command.Parameters.Add("@Ends", SqlDbType.DateTimeOffset).Value = ends;
+        command.CommandText = """
+            SELECT h.CompletionRevisionId, e.EntryId, e.EvidenceId, e.DecisionId,
+                e.GoodQuantity, e.RejectedQuantity, e.IdealCycleSeconds
+            FROM (
+                SELECT TOP (1) CompletionRevisionId, IsCompleted
+                FROM dbo.SupervisorShiftCompletion
+                WHERE MachineId = @Machine AND ShiftScheduleAssignmentId = @Assignment
+                    AND ShiftId = @Shift AND ShiftStartsAtUtc = @Starts AND ShiftEndsAtUtc = @Ends
+                ORDER BY RevisionNumber DESC
+            ) h
+            JOIN dbo.SupervisorCompletionEvidence e ON e.CompletionRevisionId = h.CompletionRevisionId
+            WHERE h.IsCompleted = 1;
+            """;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new CompletedEvidence(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2),
+                reader.GetGuid(3), reader.GetInt64(4), reader.GetInt64(5), reader.GetDecimal(6))
+            : null;
+    }
+
     public async Task<bool> AppendAsync(SupervisorShiftCompletionRevision revision,
         Guid? expectedHeadRevisionId, CancellationToken cancellationToken = default)
     {
@@ -126,11 +166,24 @@ public sealed class SqlServerSupervisorShiftCompletionStore(string connectionStr
             ?? throw new InvalidOperationException("Missing completion head result."));
         if (append)
         {
+            // A published shift cannot be reopened until canonical replacement is supported.
+            // Preserve the accepted quantities rather than allowing an unpublishable correction.
+            if (!revision.IsCompleted)
+            {
+                command.CommandText = """
+                    SELECT COUNT_BIG(*) FROM dbo.SupervisorAcceptedShiftProduction
+                    WHERE MachineId = @Machine AND ShiftScheduleAssignmentId = @Assignment
+                        AND ShiftId = @Shift AND ShiftStartsAtUtc = @Starts AND ShiftEndsAtUtc = @Ends;
+                    """;
+                if ((long)(await command.ExecuteScalarAsync(cancellationToken))! != 0)
+                    throw new InvalidOperationException("Published production requires a supported correction workflow before reopening.");
+            }
             // Initial supported scope: exactly one approved current declaration with an effective cycle.
             // No canonical production or metric facts are published here.
+            SupervisorApprovedDemoEvidence? evidence = null;
             if (revision.IsCompleted)
             {
-                var evidence = await SqlServerSupervisorApprovedDemoEvidenceReader.ReadCoreAsync(connection, transaction,
+                evidence = await SqlServerSupervisorApprovedDemoEvidenceReader.ReadCoreAsync(connection, transaction,
                     revision.MachineId, revision.ShiftScheduleAssignmentId, revision.ShiftId,
                     revision.ShiftStartsAtUtc, revision.ShiftEndsAtUtc, cancellationToken);
                 if (evidence is null || evidence.IdealCycleSeconds is null or <= 0)
@@ -144,6 +197,24 @@ public sealed class SqlServerSupervisorShiftCompletionStore(string connectionStr
                     TODATETIMEOFFSET(SYSUTCDATETIME(), '+00:00'),@Reason);
                 """;
             await command.ExecuteNonQueryAsync(cancellationToken);
+            if (evidence is not null)
+            {
+                command.CommandText = """
+                    INSERT dbo.SupervisorCompletionEvidence
+                        (CompletionRevisionId, EntryId, EvidenceId, DecisionId, GoodQuantity, RejectedQuantity, IdealCycleSeconds)
+                    VALUES (@Id,@Entry,@Evidence,@Decision,@Good,@Rejected,@Cycle);
+                    """;
+                command.Parameters.Add("@Entry", SqlDbType.UniqueIdentifier).Value = evidence.EntryId;
+                command.Parameters.Add("@Evidence", SqlDbType.UniqueIdentifier).Value = evidence.EvidenceId;
+                command.Parameters.Add("@Decision", SqlDbType.UniqueIdentifier).Value = evidence.DecisionId;
+                command.Parameters.Add("@Good", SqlDbType.BigInt).Value = evidence.GoodQuantity;
+                command.Parameters.Add("@Rejected", SqlDbType.BigInt).Value = evidence.RejectedQuantity;
+                var cycle = command.Parameters.Add("@Cycle", SqlDbType.Decimal);
+                cycle.Precision = 38;
+                cycle.Scale = 12;
+                cycle.Value = evidence.IdealCycleSeconds!.Value;
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
         }
         await transaction.CommitAsync(cancellationToken);
         return append;

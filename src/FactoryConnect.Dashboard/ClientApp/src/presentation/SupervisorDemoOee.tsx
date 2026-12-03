@@ -52,7 +52,21 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
     {message && <p role="status">{message}</p>}
     {result && <dl style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,180px),1fr))",gap:"12px"}}>{(["availability", "performance", "quality", "oee"] as const).map(key =>
       <div key={key} style={{border:"1px solid #94a3b8",borderRadius:"8px",padding:"16px",minWidth:0}}><dt>{key === "oee" ? "OEE" : key[0]!.toUpperCase() + key.slice(1)}</dt><dd style={{fontSize:"1.65rem",fontWeight:700,margin:"8px 0 0"}}>{result[key] === null ? "Unavailable" : (result[key] * 100).toFixed(2) + "%"}</dd></div>)}</dl>}
-    {result && <><h3>Calculation inputs · demonstration evidence</h3><dl style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,220px),1fr))",gap:"12px"}}>
+    {result && <section aria-label="Demonstration OEE component chart">
+      <h3>Demonstration OEE components</h3>
+      <p>Supervisor-approved preview only. Unavailable or out-of-range ratios are not plotted; reported values remain visible in the cards.</p>
+      {(["availability", "performance", "quality", "oee"] as const).map(key => {
+        const value = result[key];
+        const label = key === "oee" ? "OEE" : key[0]!.toUpperCase() + key.slice(1);
+        const valid = value !== null && Number.isFinite(value) && value >= 0 && value <= 1;
+        return <div key={key} style={{display:"grid",gridTemplateColumns:"minmax(7rem,1fr) minmax(8rem,3fr) auto",gap:"0.75rem",alignItems:"center",marginBottom:"0.5rem"}}>
+          <span>{label}</span>
+          {valid ? <progress max={1} value={value} aria-label={label + " demonstration ratio"} style={{width:"100%"}} /> : <span>{value === null ? "Unavailable" : "Outside chart range"}</span>}
+          <span>{value === null ? "—" : (value * 100).toFixed(2) + "%"}</span>
+        </div>;
+      })}
+    </section>}
+    {result && <details className="performance-evidence"><summary>Calculation inputs · demonstration evidence</summary><dl style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,220px),1fr))",gap:"12px"}}>
       <div><dt>Effective ideal cycle</dt><dd>{result.cycle === null ? "Unavailable" : `${result.cycle} seconds/piece`}</dd></div>
       <div><dt>Planned operating time</dt><dd>{result.planned === null ? "Unavailable" : `${result.planned} seconds`}</dd></div>
       <div><dt>Actual production time</dt><dd>{result.actual === null ? "Unavailable" : `${result.actual} seconds`}</dd></div>
@@ -60,6 +74,6 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
       <div><dt>Good quantity</dt><dd>{result.good}</dd></div>
       <div><dt>Rejected quantity</dt><dd>{result.rejected}</dd></div>
       <div><dt>Total quantity</dt><dd>{result.good + result.rejected}</dd></div>
-    </dl></>}
+    </dl></details>}
   </section>;
 }
