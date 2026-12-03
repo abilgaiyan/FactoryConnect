@@ -46,6 +46,59 @@ public sealed class SqlServerQuantityAdmissionTests
         }
     }
 
+    [Fact]
+    public async Task ConcurrentConflictingSourcesCannotBothCommit()
+    {
+        await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
+        await using var setup = new SqlConnection(database.ConnectionString);
+        await setup.OpenAsync();
+        await SqlServerMigrationEngine.CreateDefault().ApplyAsync(
+            setup, TimeSpan.FromMinutes(2), CancellationToken.None);
+        var machine = new MachineId(Guid.NewGuid());
+        var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var supervisor = Create(machine, start, "supervisor-publication:" + Guid.NewGuid().ToString("D"));
+        var cnc = Create(machine, start, "cnc:1");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = Attempt(supervisor);
+        var second = Attempt(cnc);
+        gate.SetResult(true);
+        var outcomes = await Task.WhenAll(first, second);
+        Assert.Single(outcomes.Where(static accepted => accepted));
+        await using var count = new SqlCommand("SELECT COUNT_BIG(*) FROM dbo.MetricInputFact", setup);
+        Assert.Equal(1L, (long)(await count.ExecuteScalarAsync(timeout.Token))!);
+
+        async Task<bool> Attempt(DurableMetricInputAppend append)
+        {
+            await using var connection = new SqlConnection(database.ConnectionString);
+            await connection.OpenAsync(timeout.Token);
+            await gate.Task.WaitAsync(timeout.Token);
+            // A serializable deadlock victim may retry; it must then observe the winner.
+            for (var attempt = 0; ; attempt++)
+            {
+                await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
+                    IsolationLevel.Serializable, timeout.Token);
+                try
+                {
+                    await SqlServerMetricInputTransactionWriter.AppendAsync(
+                        connection, transaction, append, timeout.Token);
+                    await transaction.CommitAsync(timeout.Token);
+                    return true;
+                }
+                catch (SqlException exception) when (exception.Number == 1205 && attempt < 2)
+                {
+                    // SQL Server has already rolled back the victim transaction.
+                }
+                catch (InvalidOperationException exception) when (
+                    exception.Message.Contains("admission held", StringComparison.Ordinal))
+                {
+                    await transaction.RollbackAsync(timeout.Token);
+                    return false;
+                }
+            }
+        }
+    }
+
     private static DurableMetricInputAppend Create(MachineId machine, DateTimeOffset start, string source)
     {
         var site = new SiteId("site");
