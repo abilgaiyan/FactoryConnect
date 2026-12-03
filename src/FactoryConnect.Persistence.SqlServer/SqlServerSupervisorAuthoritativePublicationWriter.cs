@@ -17,6 +17,10 @@ public sealed class SqlServerSupervisorAuthoritativePublicationWriter(string con
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
+            DECLARE @lockResult int;
+            EXEC @lockResult = sys.sp_getapplock @Resource = N'FactoryConnect.SupervisorPublicationPosition',
+                @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000;
+            IF @lockResult < 0 THROW 51090, 'Supervisor publication sequence unavailable.', 1;
             IF EXISTS (SELECT 1 FROM dbo.SupervisorAcceptedShiftProduction p
                 JOIN dbo.SupervisorAcceptedShiftProductionSource ps ON ps.PublicationId = p.PublicationId
                 JOIN dbo.SupervisorProductionQualificationReceipt q ON q.ReceiptId = ps.ReceiptId
@@ -86,6 +90,9 @@ public sealed class SqlServerSupervisorAuthoritativePublicationWriter(string con
                 ProductionOrder, PartNumber, Operation, QuantityUnit, ProducedQuantity, N'Complete', @actor, @now
             FROM dbo.SupervisorProductionQualificationReceipt WHERE ReceiptId = @receipt;
             INSERT dbo.SupervisorAcceptedShiftProductionSource (PublicationId, ReceiptId) VALUES (@completion, @receipt);
+            UPDATE dbo.SupervisorAcceptedShiftProduction SET SupervisorSourcePosition =
+                (SELECT ISNULL(MAX(SupervisorSourcePosition), 0) + 1 FROM dbo.SupervisorAcceptedShiftProduction)
+                WHERE PublicationId = @completion;
             SELECT CAST(1 AS bit);
             """;
         command.Parameters.Add("@completion", SqlDbType.UniqueIdentifier).Value = completionRevisionId;
