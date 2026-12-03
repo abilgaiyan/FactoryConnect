@@ -8,7 +8,8 @@ namespace FactoryConnect.Persistence.SqlServer;
 public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionString)
 {
     public sealed record Evidence(Guid PublicationId, Guid CompletionRevisionId,
-        long ProducedQuantity, decimal IdealCycleSeconds, decimal IdealProductionSeconds);
+        long ProducedQuantity, decimal IdealCycleSeconds, decimal IdealProductionSeconds,
+        long GoodQuantity, long RejectedQuantity);
 
     public async Task<Evidence?> ReadAsync(Guid publicationId, CancellationToken cancellationToken = default)
     {
@@ -17,7 +18,7 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT h.CompletionRevisionId, p.AcceptedProducedQuantity, s.IdealCycleSeconds
+            SELECT h.CompletionRevisionId, p.AcceptedProducedQuantity, s.IdealCycleSeconds, s.GoodQuantity, s.RejectedQuantity
             FROM dbo.SupervisorAcceptedShiftProduction p
             JOIN dbo.SupervisorAcceptedShiftProductionSource ps ON ps.PublicationId = p.PublicationId
             JOIN dbo.SupervisorProductionQualificationReceipt q ON q.ReceiptId = ps.ReceiptId
@@ -50,11 +51,13 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         decimal cycle;
         try { cycle = sqlCycle.Value; }
         catch (OverflowException) { return null; }
+        var good = reader.GetInt64(3);
+        var rejected = reader.GetInt64(4);
         if (await reader.ReadAsync(cancellationToken)) return null;
-        if (quantity < 0 || cycle <= 0) return null;
+        if (quantity < 0 || cycle <= 0 || good < 0 || rejected < 0 || good > quantity || rejected != quantity - good) return null;
         // SQL decimal(38,12) and bigint can exceed the CLR decimal product range.
         if (quantity != 0 && cycle > decimal.MaxValue / quantity) return null;
-        try { return new Evidence(publicationId, completion, quantity, cycle, quantity * cycle); }
+        try { return new Evidence(publicationId, completion, quantity, cycle, quantity * cycle, good, rejected); }
         catch (OverflowException) { return null; }
     }
 }
