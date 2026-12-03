@@ -42,7 +42,10 @@ try {
     $engine = (Get-Process -Id $PID).Path
     function Assert-Validation([string]$Directory,[int]$Expected) {
         & $engine -NoProfile -NonInteractive -File $validator -CandidateDirectory $Directory | Out-Host
-        Assert-True ($LASTEXITCODE -eq $Expected) "Unexpected candidate validation exit code: $LASTEXITCODE"
+        $actual = $LASTEXITCODE
+        Assert-True ($actual -eq $Expected) "Unexpected candidate validation exit code: $actual"
+        # Consume the verified child exit status so CI does not inherit an expected rejection.
+        $global:LASTEXITCODE = 0
     }
     Assert-Validation $output 0
     $candidateApi = Join-Path $output 'api.production.json'
