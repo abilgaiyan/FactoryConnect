@@ -8,7 +8,7 @@ param(
     [switch]$ApplyPendingMigrations = $true,
     [bool]$SeparateServiceWindows = $true,
     [switch]$EnableSupervisorEntries = $true,
-    [switch]$EnableSupervisorAuthoritativeProduction,
+    [switch]$EnableSupervisorAuthoritativeProduction = $true,
     [switch]$EnableSupervisorShiftTargets = $true,
     [switch]$EnableSupervisorIdealCycles = $true,
     [switch]$EnablePartMaster = $true,
@@ -174,6 +174,18 @@ try {
     # report their own SQL errors when the selected database disallows writes.
 } finally { $connection.Dispose() }
 
+# Default to the normal supervisor workflow for writable development.
+# Preserve diagnostic/read-only startup and explicitly disabled entry/review modes.
+if (-not $PSBoundParameters.ContainsKey('EnableSupervisorAuthoritativeProduction') -and
+    (-not $EnableSupervisorEntries -or -not $EnableSupervisorReviews -or $updateability -ne 'READ_WRITE')) {
+    $configuredAuthority = $null
+    if ($null -ne (Get-Variable -Name settings -ErrorAction SilentlyContinue)) {
+        $configuredAuthority = $settings.PSObject.Properties['EnableSupervisorAuthoritativeProduction']
+    }
+    if ($null -eq $configuredAuthority -or $null -eq $configuredAuthority.Value) {
+        $EnableSupervisorAuthoritativeProduction = $false
+    }
+}
 if ($EnableSupervisorAuthoritativeProduction -and (-not $EnableSupervisorEntries -or -not $EnableSupervisorReviews -or $updateability -ne 'READ_WRITE')) {
     throw 'Supervisor authoritative production requires writable SQL, supervisor entries and reviews.'
 }
