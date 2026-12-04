@@ -245,7 +245,7 @@ test("two-page production route publishes no partial overview and atomically ren
   assert.doesNotMatch(finalText, /current machine|current state|running now|idle now|active now/i);
 });
 
-test("management demonstration charts preserve missing and out-of-range evidence without automatic reads", async () => {
+test("management demonstration charts preserve missing and out-of-range evidence with automatic reads", async () => {
   const { SupervisorDemoOee } = await vite.ssrLoadModule("/src/presentation/SupervisorDemoOee.tsx");
   const occurrence = {
     shift: { shiftScheduleAssignmentId: "assignment-a", shiftId: "Shift A", startsAtUtc: day+"T00:00:00Z", endsAtUtc: day+"T08:00:00Z" },
@@ -265,10 +265,8 @@ test("management demonstration charts preserve missing and out-of-range evidence
       return { ok: true, json: async () => ({ status: "supervisor-approved-demo-evidence", actualProductionSeconds: 50, plannedOperatingSeconds: 100, evidence: { goodQuantity: 9, rejectedQuantity: 1, idealProductionSeconds: ideal, idealCycleSeconds: ideal === null ? null : ideal / 10 } }) };
     };
     harness = await mountInDom(React.createElement(SupervisorDemoOee, { machine: source, occurrence }));
-    assert.equal(calls, 0);
-    const button = harness.document.querySelector("button");
-    await harness.click(button);
     assert.equal(calls, 1);
+    const button = harness.document.querySelector("button");
     const chart = () => harness.document.querySelector('[aria-label="Demonstration OEE component chart"]');
     assert.deepEqual([...chart().querySelectorAll("progress")].map(p => Number(p.value.toFixed(6))), [0.5, 0.8, 0.9, 0.36]);
     ideal = 75;
@@ -283,6 +281,33 @@ test("management demonstration charts preserve missing and out-of-range evidence
     assert.equal(chart().querySelector('[aria-label="Performance demonstration ratio"]'), null);
     assert.equal(chart().querySelector('[aria-label="OEE demonstration ratio"]'), null);
     assert.match(chart().textContent, /Unavailable/);
+  } finally {
+    if (harness) await harness.dispose();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("canonical shift metrics suppress preview requests, including genuine zero OEE", async () => {
+  const { SupervisorDemoOee } = await vite.ssrLoadModule("/src/presentation/SupervisorDemoOee.tsx");
+  const calculated = value => ({ state: "calculated", unit: "Ratio", value });
+  const occurrence = {
+    shift: { shiftScheduleAssignmentId: "assignment-a", shiftId: "Shift A", startsAtUtc: day+"T00:00:00Z", endsAtUtc: day+"T08:00:00Z" },
+    sourceRevision: { ...exactRevision, streamKey: "metric-inputs" },
+    availability: calculated("0.5"),
+    performance: calculated("0.8"),
+    quality: calculated("0"),
+    oee: calculated("0"),
+  };
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let harness;
+  try {
+    globalThis.fetch = async () => { calls++; throw new Error("Unexpected preview request"); };
+    harness = await mountInDom(React.createElement(SupervisorDemoOee, { machine: source, occurrence }));
+    assert.equal(calls, 0);
+    assert.doesNotMatch(harness.document.body.textContent ?? "", /Shift OEE preview/);
+    assert.equal(harness.document.querySelector("button"), null);
   } finally {
     if (harness) await harness.dispose();
     globalThis.fetch = originalFetch;

@@ -76,6 +76,37 @@ public sealed class SqlServerProductionReferenceTimeConvergenceCoordinator
                 cancellationToken);
             if (transitionSources.Count != 0)
             {
+                foreach (var source in transitionSources)
+                {
+                    var evidence = source.Evidence;
+                    const string prefix = "supervisor-publication:";
+                    if (!evidence.Id.Value.StartsWith(prefix, StringComparison.Ordinal))
+                        continue;
+                    if (!Guid.TryParseExact(evidence.Id.Value[prefix.Length..], "D", out var publicationId) ||
+                        evidence.PartId is not { } part || evidence.OperationId is not { } operation)
+                        throw new InvalidDataException("Invalid supervisor reference-time source identity.");
+                    var frozen = await new SqlServerCompletedShiftIdealTimeReader(_connectionString)
+                        .ReadAsync(publicationId, cancellationToken);
+                    if (frozen is null || frozen.CompletionRevisionId != publicationId ||
+                        frozen.ProducedQuantity != evidence.PartCountIncrement ||
+                        frozen.GoodQuantity != evidence.GoodQuantity ||
+                        frozen.RejectedQuantity != evidence.RejectedQuantity)
+                        throw new InvalidDataException("Frozen supervisor completion does not match quantity evidence.");
+                    await _standardAuthority.PublishFrozenCompletionAsync(new ProductionStandardVersion
+                    {
+                        VersionId = evidence.Id.Value,
+                        SourceReference = evidence.Id.Value,
+                        CompanyId = evidence.CompanyId,
+                        SiteId = evidence.SiteId,
+                        MachineId = evidence.MachineId,
+                        PartId = part,
+                        OperationId = operation,
+                        SecondsPerUnit = frozen.IdealCycleSeconds,
+                        EffectiveFromUtc = evidence.OccurredAtUtc,
+                        EffectiveToUtc = evidence.OccurredAtUtc.AddTicks(1),
+                        PublishedRevision = 1
+                    }, cancellationToken);
+                }
                 standardCut = await _standardAuthority.ReadCurrentCutAsync(cancellationToken);
             }
 

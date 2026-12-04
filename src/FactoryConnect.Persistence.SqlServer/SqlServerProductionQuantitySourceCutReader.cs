@@ -54,8 +54,18 @@ internal sealed partial class SqlServerMetricAggregationStore : IProductionQuant
             processor.Value.RowId,
             processor.Value.StreamRowId,
             aggregationCheckpoint.Position,
-            cancellationToken);
+            cancellationToken,
+            quantityMachine: machineId);
 
+        return BuildProductionQuantitySourceCut(aggregationCheckpoint, machineId, periodId, contributions);
+    }
+
+    private static ProductionQuantitySourceCut BuildProductionQuantitySourceCut(
+        MetricAggregationCheckpoint aggregationCheckpoint,
+        MachineId machineId,
+        OperationalMetricPeriodId periodId,
+        IReadOnlyList<PositionedMetricInputFact> contributions)
+    {
         var relevant = contributions
             .Where(item => item.Fact.MachineId == machineId)
             .Where(item => BelongsToPeriod(item, periodId))
@@ -73,6 +83,23 @@ internal sealed partial class SqlServerMetricAggregationStore : IProductionQuant
             .OrderBy(entry => entry.ContributingPositions[0])
             .ThenBy(entry => entry.Evidence.Id.Value, StringComparer.Ordinal)
             .ToArray();
+
+        // Supervisor publications represent the entire machine shift population.
+        // A distinct source ID does not make another quantity source disjoint.
+        foreach (var occurrence in relevant.GroupBy(item => item.ShiftOccurrenceId))
+        {
+            var supervisorIds = occurrence
+                .Select(item => item.Fact.SourceQuantityEvidenceId!.Value)
+                .Where(id => id.Value.StartsWith("supervisor-publication:", StringComparison.Ordinal))
+                .Distinct().ToArray();
+            if (supervisorIds.Length > 1 ||
+                (supervisorIds.Length == 1 && occurrence.Any(item =>
+                    item.Fact.SourceQuantityEvidenceId!.Value != supervisorIds[0])))
+            {
+                throw new InvalidOperationException(
+                    "Conflicting supervisor and other quantity evidence in the same machine shift; reference-time convergence is held.");
+            }
+        }
 
         return new ProductionQuantitySourceCut(
             aggregationCheckpoint,

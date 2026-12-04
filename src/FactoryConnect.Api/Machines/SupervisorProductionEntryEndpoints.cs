@@ -154,7 +154,23 @@ public static class SupervisorProductionEntryEndpoints
                 request.RevisionNumber, request.IsCompleted, actor, request.Reason);
             var inserted = await new SqlServerSupervisorShiftCompletionStore(connectionString)
                 .AppendAsync(revision, request.ExpectedHeadRevisionId, cancellationToken);
-            return Results.Ok(new { request.CompletionRevisionId, alreadyExists = !inserted });
+            var publicationStatus = "not-requested";
+            if (request.IsCompleted && configuration.GetValue<bool>("SupervisorAuthoritativeProduction:EnableWrites"))
+            {
+                // Completion is already durable. Retrying the same request retries publication
+                // without appending another completion or inventing verification evidence.
+                try
+                {
+                    var published = await new SqlServerSupervisorAuthoritativePublicationWriter(connectionString)
+                        .PublishAsync(request.CompletionRevisionId, cancellationToken);
+                    publicationStatus = published ? "published" : "held";
+                }
+                catch (Microsoft.Data.SqlClient.SqlException)
+                {
+                    publicationStatus = "pending";
+                }
+            }
+            return Results.Ok(new { request.CompletionRevisionId, alreadyExists = !inserted, publicationStatus });
         }
         catch (ArgumentException)
         {
@@ -446,16 +462,19 @@ public static class SupervisorProductionEntryEndpoints
             shiftStartsAtUtc.Offset != TimeSpan.Zero || shiftEndsAtUtc.Offset != TimeSpan.Zero ||
             shiftStartsAtUtc >= shiftEndsAtUtc || shiftEndsAtUtc - shiftStartsAtUtc > TimeSpan.FromDays(1))
             return Results.BadRequest(new { reason = "InvalidExactShift" });
-        if (!configuration.GetValue<bool>("SupervisorDemo:EnableReads"))
-            return Results.Problem(statusCode: 403, title: "Supervisor demo reads disabled");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
             return Results.Problem(statusCode: 503, title: "Commissioning SQL reader not configured");
         try
         {
-            var result = await new SqlServerSupervisorApprovedDemoEvidenceReader(connectionString)
-                .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken);
-            if (result is null) return Results.Ok(new { status = "approved-demo-evidence-unavailable" });
+            var completed = await new SqlServerCompletedShiftIdealTimeReader(connectionString)
+                .ReadForShiftAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken);
+            var result = completed is null
+                ? await new SqlServerSupervisorApprovedDemoEvidenceReader(connectionString)
+                    .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken)
+                : null;
+            if (completed is null && result is null)
+                return Results.Ok(new { status = "approved-demo-evidence-unavailable" });
             var machine = new MachineId(machineId);
             var processor = new MetricAggregationProcessorId(processorId);
             var revision = new MetricAggregationCheckpoint(processor, MetricInputStreamId.ForMachine(machine), new MetricInputPosition(position));
@@ -465,8 +484,11 @@ public static class SupervisorProductionEntryEndpoints
                 BuiltInOperationalMetricDefinitions.AvailabilityId, OperationalMetricEvaluationContextKey.Unpartitioned);
             var time = await new SqlServerSupervisorDemoTimeReader(connectionString)
                 .ReadAsync(key, processor, revision, cancellationToken);
+            if (completed is not null)
+                return Results.Ok(new { status = "supervisor-approved-demo-evidence", evidence = completed,
+                    evidenceSource = "completed-publication", time.ActualProductionSeconds, time.PlannedOperatingSeconds });
             return Results.Ok(new { status = "supervisor-approved-demo-evidence", evidence = result,
-                time.ActualProductionSeconds, time.PlannedOperatingSeconds });
+                evidenceSource = "approved-entry-preview", time.ActualProductionSeconds, time.PlannedOperatingSeconds });
         }
         catch (ArgumentException)
         {

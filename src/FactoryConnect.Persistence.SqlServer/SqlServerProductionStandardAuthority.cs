@@ -65,6 +65,34 @@ public sealed class SqlServerProductionStandardAuthority
         }
     }
 
+    // Allocate the revision inside the authority transaction. A frozen completion
+    // may be retried after a crash without publishing another standard version.
+    internal async Task<long> PublishFrozenCompletionAsync(
+        ProductionStandardVersion version, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+        var existing = await ReadVersionAsync(connection, transaction, version.VersionId, cancellationToken);
+        if (existing is not null)
+        {
+            if (existing != version with { PublishedRevision = existing.PublishedRevision })
+                throw new InvalidOperationException("Frozen completion standard cannot be replaced.");
+            await transaction.CommitAsync(cancellationToken);
+            return existing.PublishedRevision;
+        }
+        var current = await ReadCurrentRevisionAsync(connection, transaction, cancellationToken);
+        var next = checked(current + 1);
+        var approved = version with { PublishedRevision = next };
+        approved.Validate();
+        await InsertRevisionAsync(connection, transaction, next, cancellationToken);
+        await InsertVersionAsync(connection, transaction, approved, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return next;
+    }
+
     public async Task<ProductionStandardAuthorityCut> ReadCutAsync(
         long revision,
         CancellationToken cancellationToken = default)

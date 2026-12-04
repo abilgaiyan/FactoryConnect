@@ -237,9 +237,11 @@ public sealed class SqlServerSupervisorQualificationWriterTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CompletedOriginalWorkflowPublishesOnlyCurrentCompletion(bool reopened)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task CompletedOriginalWorkflowPublishesOnlyCurrentCompletion(bool reopened, bool supervisorAuthoritative)
     {
         await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
         await using var connection = new SqlConnection(database.ConnectionString);
@@ -291,6 +293,40 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             Task.FromResult<SqlServerCompletedShiftBatchProcessor.VerifiedPopulation?>(null));
         Assert.Equal(reopened ? 0 : 1, held.Held);
         Assert.Equal(0, held.Published);
+        if (supervisorAuthoritative)
+        {
+            var writer = new SqlServerSupervisorAuthoritativePublicationWriter(database.ConnectionString);
+            Assert.Equal(!reopened, await writer.PublishAsync(completion));
+            Assert.Equal(!reopened, await writer.PublishAsync(completion));
+            var accepted = await new SqlServerAcceptedShiftQualityReader(database.ConnectionString).ReadAsync(completion);
+            var frozen = await new SqlServerCompletedShiftIdealTimeReader(database.ConnectionString).ReadAsync(completion);
+            if (reopened)
+            {
+                Assert.Null(accepted);
+                Assert.Null(frozen);
+            }
+            else
+            {
+                Assert.NotNull(accepted);
+                Assert.Null(accepted.VerificationId);
+                Assert.Equal(12L, accepted.ProducedQuantity);
+                Assert.Equal(10L, accepted.GoodQuantity);
+                Assert.Equal(2L, accepted.RejectedQuantity);
+                Assert.NotNull(frozen);
+                Assert.Equal(600m, frozen.IdealProductionSeconds);
+            }
+            await using var counts = new SqlCommand("""
+                SELECT COUNT_BIG(*) FROM dbo.SupervisorAcceptedShiftProduction;
+                SELECT COUNT_BIG(*) FROM dbo.SupervisorAcceptedProductionVerification;
+                """, connection);
+            await using var rows = await counts.ExecuteReaderAsync();
+            Assert.True(await rows.ReadAsync());
+            Assert.Equal(reopened ? 0L : 1L, rows.GetInt64(0));
+            Assert.True(await rows.NextResultAsync());
+            Assert.True(await rows.ReadAsync());
+            Assert.Equal(0L, rows.GetInt64(0));
+            return;
+        }
         var receipt = Guid.NewGuid();
         var verification = Guid.NewGuid();
         var publication = Guid.NewGuid();
@@ -301,15 +337,45 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         await using (var count = new SqlCommand(
             "SELECT COUNT_BIG(*) FROM dbo.SupervisorProductionQualificationReceipt", connection))
             Assert.Equal(0L, (long)(await count.ExecuteScalarAsync())!);
-        var expected = reopened ? SqlServerCompletedShiftProductionWorkflow.Outcome.Held
-            : SqlServerCompletedShiftProductionWorkflow.Outcome.Published;
-        Assert.Equal(expected, await workflow.ProcessVerifiedPopulationAsync(completion, receipt, verification,
-            publication, 12, "population", "qualifier", "verifier"));
-        Assert.Equal(reopened ? expected : SqlServerCompletedShiftProductionWorkflow.Outcome.AlreadyPublished,
+        var reconciled = await batch.ProcessAsync(from, before, 1, (candidate, _) =>
+        {
+            Assert.Equal(completion, candidate.CompletionRevisionId);
+            return Task.FromResult<SqlServerCompletedShiftBatchProcessor.VerifiedPopulation?>(
+                new(receipt, verification, publication, 12, "population", "qualifier", "verifier"));
+        });
+        Assert.Equal(reopened ? 0 : 1, reconciled.Published);
+        Assert.Equal(0, reconciled.Held);
+        Assert.Equal(0, reconciled.AlreadyPublished);
+        Assert.False(reconciled.HasMore);
+        Assert.Equal(reopened ? SqlServerCompletedShiftProductionWorkflow.Outcome.Held : SqlServerCompletedShiftProductionWorkflow.Outcome.AlreadyPublished,
             await workflow.ProcessVerifiedPopulationAsync(completion, receipt, verification,
                 publication, 12, "population", "qualifier", "verifier"));
         Assert.Empty((await discovery.ReadAsync(from, before, 1)).Items);
-        var ideal = await new SqlServerCompletedShiftIdealTimeReader(database.ConnectionString).ReadAsync(publication);
+        var idealReader = new SqlServerCompletedShiftIdealTimeReader(database.ConnectionString);
+        var ideal = await idealReader.ReadAsync(publication);
+        Guid machineId;
+        await using (var machine = new SqlCommand(
+            "SELECT MachineId FROM dbo.SupervisorShiftCompletion WHERE CompletionRevisionId = @completion", connection))
+        {
+            machine.Parameters.Add("@completion", System.Data.SqlDbType.UniqueIdentifier).Value = completion;
+            machineId = (Guid)(await machine.ExecuteScalarAsync())!;
+        }
+        Assert.Equal(ideal, await idealReader.ReadForShiftAsync(machineId, "assignment", "shift", from, from.AddHours(8)));
+        var acceptedIdeal = await new SqlServerSupervisorAcceptedIdealTimeReader(database.ConnectionString)
+            .ReadAsync(machineId, "assignment", "shift", from, from.AddHours(8));
+        if (reopened)
+            Assert.Null(acceptedIdeal.IdealProductionSeconds);
+        else
+        {
+            Assert.Equal(publication, acceptedIdeal.PublicationId);
+            Assert.Equal(600m, acceptedIdeal.IdealProductionSeconds);
+            Assert.Equal("completed-shift", acceptedIdeal.CycleSource);
+        }
+        Assert.Null(await idealReader.ReadForShiftAsync(Guid.NewGuid(), "assignment", "shift", from, from.AddHours(8)));
+        Assert.Null(await idealReader.ReadForShiftAsync(machineId, "other", "shift", from, from.AddHours(8)));
+        Assert.Null(await idealReader.ReadForShiftAsync(machineId, "assignment", "other", from, from.AddHours(8)));
+        Assert.Null(await idealReader.ReadForShiftAsync(machineId, "assignment", "shift", from.AddMinutes(1), from.AddHours(8)));
+        Assert.Null(await idealReader.ReadForShiftAsync(machineId, "assignment", "shift", from, from.AddHours(9)));
         if (reopened) Assert.Null(ideal);
         else
         {
@@ -319,6 +385,8 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             Assert.Equal(12L, ideal.ProducedQuantity);
             Assert.Equal(50m, ideal.IdealCycleSeconds);
             Assert.Equal(600m, ideal.IdealProductionSeconds);
+            Assert.Equal(10L, ideal.GoodQuantity);
+            Assert.Equal(2L, ideal.RejectedQuantity);
         }
         Assert.Null(await new SqlServerCompletedShiftIdealTimeReader(database.ConnectionString).ReadAsync(Guid.NewGuid()));
         var quality = await new SqlServerAcceptedShiftQualityReader(database.ConnectionString).ReadAsync(publication);

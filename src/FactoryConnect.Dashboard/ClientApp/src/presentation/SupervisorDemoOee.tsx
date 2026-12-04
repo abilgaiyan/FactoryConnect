@@ -6,15 +6,25 @@ function validSeconds(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: ShiftPerformanceMachine; readonly occurrence: ShiftPerformanceShift }) {
-  const [result, setResult] = useState<{ availability: number | null; performance: number | null; quality: number | null; oee: number | null; good: number; rejected: number; actual: number | null; planned: number | null; ideal: number | null; cycle: number | null } | null>(null);
+type PreviewProps = { readonly machine: ShiftPerformanceMachine; readonly occurrence: ShiftPerformanceShift };
+
+export function SupervisorDemoOee(props: PreviewProps) {
+  const { occurrence } = props;
+  const canonical = occurrence.sourceRevision !== null &&
+    [occurrence.availability, occurrence.performance, occurrence.quality, occurrence.oee].every(metric =>
+      metric?.state === "calculated" && metric.unit.toLowerCase() === "ratio" &&
+      Number.isFinite(Number(metric.value)));
+  return canonical ? null : <PendingShiftOeePreview {...props} />;
+}
+
+function PendingShiftOeePreview({ machine, occurrence }: PreviewProps) {
+  const [result, setResult] = useState<{ availability: number | null; performance: number | null; quality: number | null; oee: number | null; good: number; rejected: number; actual: number | null; planned: number | null; ideal: number | null; cycle: number | null; published: boolean } | null>(null);
   const [message, setMessage] = useState("");
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
-    if (!refresh) return;
     const controller = new AbortController();
     setResult(null);
-    setMessage("Loading demonstration evidence…");
+    setMessage("Loading shift OEE preview…");
     const shift = occurrence.shift;
     const revision = occurrence.sourceRevision;
     if (!revision) { setMessage("No reporting revision for this shift."); return; }
@@ -26,7 +36,7 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
       siteId: machine.siteId, processorId: revision.processorId, position: String(revision.position) });
     async function load() {
       const response = await fetch(`/api/supervisor/v1/machines/${encodeURIComponent(machine.machineId)}/approved-demo-evidence?${params}`, { signal: controller.signal, cache: "no-store" });
-      if (!response.ok) throw new Error("Demo evidence unavailable or disabled.");
+      if (!response.ok) throw new Error("Shift OEE preview unavailable.");
       const body = await response.json();
       if (body.status !== "supervisor-approved-demo-evidence") throw new Error("No single approved production entry for this closed shift.");
       const e = body.evidence;
@@ -40,16 +50,17 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
       const availability = Number.isFinite(av) && av >= 0 && av <= 1 ? av : null;
       const { performance, oee } = calculateDemoPerformance(availability, quality,
         body.actualProductionSeconds, body.plannedOperatingSeconds, e.idealProductionSeconds);
-      if (!controller.signal.aborted) { setResult({ availability, performance, quality, oee, good: e.goodQuantity, rejected: e.rejectedQuantity, actual: validSeconds(body.actualProductionSeconds), planned: validSeconds(body.plannedOperatingSeconds), ideal: validSeconds(e.idealProductionSeconds), cycle: validSeconds(e.idealCycleSeconds) }); setMessage(""); }
+      if (!controller.signal.aborted) { setResult({ availability, performance, quality, oee, good: e.goodQuantity, rejected: e.rejectedQuantity, actual: validSeconds(body.actualProductionSeconds), planned: validSeconds(body.plannedOperatingSeconds), ideal: validSeconds(e.idealProductionSeconds), cycle: validSeconds(e.idealCycleSeconds), published: body.evidenceSource === "completed-publication" }); setMessage(""); }
     }
-    void load().catch((error: unknown) => { if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "Demo evidence unavailable."); });
+    void load().catch((error: unknown) => { if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "Shift OEE preview unavailable."); });
     return () => controller.abort();
   }, [machine.machineId, machine.siteId, machine.processorId, occurrence, refresh]);
   return <section className="supervisor-detail" aria-label="Supervisor approved demo OEE">
-    <h2>Supervisor-approved OEE demonstration</h2>
+    <h2>Shift OEE preview</h2>
     <p>Preview only: reported Availability, revision-pinned production time and supervisor-approved quantities. Missing or conflicting evidence remains unavailable. Independent reads are not a canonical OEE publication.</p>
-    <button type="button" onClick={() => setRefresh(n => n + 1)}>Calculate demo OEE</button>
+    <button type="button" onClick={() => setRefresh(n => n + 1)}>Refresh OEE preview</button>
     {message && <p role="status">{message}</p>}
+    {result && <p role="status">{result.published ? "Production accepted · reporting calculation preview" : "Approved production · awaiting accepted publication"}</p>}
     {result && <dl style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,180px),1fr))",gap:"12px"}}>{(["availability", "performance", "quality", "oee"] as const).map(key =>
       <div key={key} style={{border:"1px solid #94a3b8",borderRadius:"8px",padding:"16px",minWidth:0}}><dt>{key === "oee" ? "OEE" : key[0]!.toUpperCase() + key.slice(1)}</dt><dd style={{fontSize:"1.65rem",fontWeight:700,margin:"8px 0 0"}}>{result[key] === null ? "Unavailable" : (result[key] * 100).toFixed(2) + "%"}</dd></div>)}</dl>}
     {result && <section aria-label="Demonstration OEE component chart">
@@ -66,7 +77,7 @@ export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: S
         </div>;
       })}
     </section>}
-    {result && <details className="performance-evidence"><summary>Calculation inputs · demonstration evidence</summary><dl style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,220px),1fr))",gap:"12px"}}>
+    {result && <details className="performance-evidence"><summary>Calculation inputs</summary><dl style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,220px),1fr))",gap:"12px"}}>
       <div><dt>Effective ideal cycle</dt><dd>{result.cycle === null ? "Unavailable" : `${result.cycle} seconds/piece`}</dd></div>
       <div><dt>Planned operating time</dt><dd>{result.planned === null ? "Unavailable" : `${result.planned} seconds`}</dd></div>
       <div><dt>Actual production time</dt><dd>{result.actual === null ? "Unavailable" : `${result.actual} seconds`}</dd></div>

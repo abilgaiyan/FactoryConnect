@@ -52,6 +52,8 @@ internal static class SqlServerMetricInputTransactionWriter
                 append.ProductionDayId);
         }
 
+        await RejectOverlappingQuantityAsync(connection, transaction, append, cancellationToken);
+
         var nextPosition = await AllocateNextPositionAsync(
             connection,
             transaction,
@@ -72,6 +74,45 @@ internal static class SqlServerMetricInputTransactionWriter
             append.Fact,
             append.ShiftOccurrenceId,
             append.ProductionDayId);
+    }
+
+    private static async Task RejectOverlappingQuantityAsync(
+        SqlConnection connection, SqlTransaction transaction,
+        DurableMetricInputAppend append, CancellationToken cancellationToken)
+    {
+        var fact = append.Fact;
+        if (fact.Key is not (MetricInputFactKeys.PartCountIncrement or
+            MetricInputFactKeys.GoodQuantity or MetricInputFactKeys.RejectedQuantity))
+            return;
+
+        var source = fact.SourceQuantityEvidenceId?.Value;
+        var supervisor = source?.StartsWith("supervisor-publication:", StringComparison.Ordinal) == true;
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT TOP (1) 1
+            FROM dbo.MetricInputFact WITH (UPDLOCK, HOLDLOCK)
+            WHERE MachineId = @Machine
+              AND OccurrenceStartsAtUtc < @End
+              AND OccurrenceEndsAtUtc > @Start
+              AND MetricInputKey IN (@Produced, @Good, @Rejected)
+              AND (
+                (@Supervisor = 1 AND (SourceQuantityEvidenceId IS NULL OR
+                    SourceQuantityEvidenceId COLLATE Latin1_General_100_BIN2 <> @Source))
+                OR (@Supervisor = 0 AND SourceQuantityEvidenceId COLLATE Latin1_General_100_BIN2
+                    LIKE N'supervisor-publication:%')
+              );
+            """;
+        command.Parameters.Add("@Machine", SqlDbType.UniqueIdentifier).Value = fact.MachineId.Value;
+        command.Parameters.Add("@Start", SqlDbType.DateTimeOffset).Value = append.ShiftOccurrenceId.StartsAtUtc;
+        command.Parameters.Add("@End", SqlDbType.DateTimeOffset).Value = append.ShiftOccurrenceId.EndsAtUtc;
+        command.Parameters.Add("@Supervisor", SqlDbType.Bit).Value = supervisor;
+        AddNullableString(command, "@Source", source);
+        AddString(command, "@Produced", MetricInputFactKeys.PartCountIncrement, 256);
+        AddString(command, "@Good", MetricInputFactKeys.GoodQuantity, 256);
+        AddString(command, "@Rejected", MetricInputFactKeys.RejectedQuantity, 256);
+        if (await command.ExecuteScalarAsync(cancellationToken) is not null)
+            throw new InvalidOperationException("Overlapping supervisor and other production quantity evidence; admission held.");
     }
 
     private static async Task<long> GetOrCreateStreamAsync(

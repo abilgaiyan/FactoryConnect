@@ -12,6 +12,12 @@ public sealed class SqlServerSupervisorAcceptedIdealTimeReader(string connection
     {
         SqlServerSupervisorCycleDefaultStore.Validate(new SupervisorCycleContext(machineId,
             assignmentId, shiftId, startsAtUtc, endsAtUtc, null, "validation", null));
+        var completed = await new SqlServerCompletedShiftIdealTimeReader(connectionString)
+            .ReadForShiftAsync(machineId, assignmentId, shiftId, startsAtUtc, endsAtUtc, cancellationToken);
+        if (completed is not null)
+            return new(completed.PublicationId, null, completed.IdealProductionSeconds,
+                "accepted-quantity-preview", "completed-shift");
+
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
@@ -32,6 +38,22 @@ public sealed class SqlServerSupervisorAcceptedIdealTimeReader(string connection
                 production.ShiftId != shiftId || production.ShiftStartsAtUtc != startsAtUtc ||
                 production.ShiftEndsAtUtc != endsAtUtc || production.PublishedAtUtc > cut)
                 throw new InvalidOperationException("Accepted production scope or time mismatch.");
+            await using (var completion = connection.CreateCommand())
+            {
+                completion.Transaction = transaction;
+                completion.CommandText = """
+                    SELECT COUNT_BIG(*) FROM dbo.SupervisorShiftCompletion
+                    WHERE MachineId = @machine AND ShiftScheduleAssignmentId = @assignment
+                        AND ShiftId = @shift AND ShiftStartsAtUtc = @starts AND ShiftEndsAtUtc = @ends;
+                    """;
+                completion.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machineId;
+                completion.Parameters.Add("@assignment", SqlDbType.NVarChar, 200).Value = assignmentId;
+                completion.Parameters.Add("@shift", SqlDbType.NVarChar, 200).Value = shiftId;
+                completion.Parameters.Add("@starts", SqlDbType.DateTimeOffset).Value = startsAtUtc;
+                completion.Parameters.Add("@ends", SqlDbType.DateTimeOffset).Value = endsAtUtc;
+                if ((long)(await completion.ExecuteScalarAsync(cancellationToken))! != 0)
+                    return new(production.PublicationId, null, null, "completion-evidence-unavailable");
+            }
             if (string.IsNullOrWhiteSpace(production.PartNumber))
                 return new(production.PublicationId, null, null, "publication-inapplicable");
             var context = new SupervisorCycleContext(machineId, assignmentId, shiftId, startsAtUtc, endsAtUtc,

@@ -61,7 +61,9 @@ internal sealed partial class SqlServerMetricAggregationStore
             processor.Value.RowId,
             processor.Value.StreamRowId,
             aggregationCheckpoint.Position,
-            cancellationToken);
+            cancellationToken,
+            quantityMachine: machineId,
+            previousQuantityPosition: previousCompletedAggregationPosition);
 
         return contributions
             .Where(item => item.Fact.MachineId == machineId)

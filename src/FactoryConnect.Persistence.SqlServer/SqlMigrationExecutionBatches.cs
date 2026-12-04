@@ -1,6 +1,6 @@
 namespace FactoryConnect.Persistence.SqlServer;
 
-/// <summary>Explicit compilation boundaries for reviewed migration 021 only.</summary>
+/// <summary>Explicit compilation boundaries for reviewed migrations.</summary>
 internal static class SqlMigrationExecutionBatches
 {
     internal const string Marker = "-- FACTORYCONNECT MIGRATION BATCH --";
@@ -9,6 +9,18 @@ internal static class SqlMigrationExecutionBatches
     public static string[] For(SqlMigrationDescriptor migration)
     {
         ArgumentNullException.ThrowIfNull(migration);
+        if (migration.MigrationId == 54)
+        {
+            if (migration.Name != "SupervisorPublicationPosition" ||
+                migration.ResourceName != SqlMigrationCatalog.ResourcePrefix + "054_SupervisorPublicationPosition.sql" ||
+                migration.TransactionPolicy != SqlMigrationTransactionPolicy.EngineOwned)
+                throw new InvalidDataException("Migration 054 does not match its reviewed execution identity.");
+            var publicationBatches = migration.CanonicalSql.ReplaceLineEndings("\n").Split("\n" + Marker + "\n", StringSplitOptions.None);
+            if (publicationBatches.Length != 2 || publicationBatches.Any(string.IsNullOrWhiteSpace))
+                throw new InvalidDataException("Migration 054 requires exactly two nonempty compilation batches.");
+            foreach (var batch in publicationBatches) SqlMigrationLexicalPolicy.Validate(batch, migration.TransactionPolicy);
+            return publicationBatches;
+        }
         if (migration.MigrationId != 21)
         {
             if (migration.CanonicalSql.Contains(Marker, StringComparison.Ordinal))

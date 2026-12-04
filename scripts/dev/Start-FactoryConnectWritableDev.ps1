@@ -8,6 +8,7 @@ param(
     [switch]$ApplyPendingMigrations = $true,
     [bool]$SeparateServiceWindows = $true,
     [switch]$EnableSupervisorEntries = $true,
+    [switch]$EnableSupervisorAuthoritativeProduction = $true,
     [switch]$EnableSupervisorShiftTargets = $true,
     [switch]$EnableSupervisorIdealCycles = $true,
     [switch]$EnablePartMaster = $true,
@@ -20,7 +21,8 @@ param(
     [string]$MoxaDeviceKey = 'MOXA-001',
     [ValidateRange(1024,65535)][int]$ApiPort = 5080,
     [ValidateRange(1024,65535)][int]$DashboardPort = 5090,
-    [string]$ConnectionStringEnvironmentVariable
+    [string]$ConnectionStringEnvironmentVariable,
+    [string]$OeeProcessingSettingsPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,7 +35,7 @@ if (Test-Path -LiteralPath $settingsPath) {
         SqlInstance = 'SqlInstance'; Database = 'Database';
         UiPort = 'UiPort'; ApiPort = 'ApiPort'; DashboardPort = 'DashboardPort';
         Gg003DeviceKey = 'Gg003DeviceKey'; MoxaDeviceKey = 'MoxaDeviceKey';
-        ConnectionStringEnvironmentVariable = 'ConnectionStringEnvironmentVariable'
+        ConnectionStringEnvironmentVariable = 'ConnectionStringEnvironmentVariable'; OeeProcessingSettingsPath = 'OeeProcessingSettingsPath'
     }
     foreach ($name in $settingsMap.Keys) {
         if (-not $PSBoundParameters.ContainsKey($name)) {
@@ -43,7 +45,7 @@ if (Test-Path -LiteralPath $settingsPath) {
             }
         }
     }
-    foreach ($name in @('Dashboard','ApiOnly','DevUi','ApplyPendingMigrations','SeparateServiceWindows','EnableSupervisorEntries','EnableSupervisorShiftTargets','EnableSupervisorIdealCycles','EnablePartMaster','EnableOperationMaster','EnableSupervisorReviews','EnableCncShiftPreview','EnableDowntimeReasonAdministration')) {
+    foreach ($name in @('Dashboard','ApiOnly','DevUi','ApplyPendingMigrations','SeparateServiceWindows','EnableSupervisorEntries','EnableSupervisorAuthoritativeProduction','EnableSupervisorShiftTargets','EnableSupervisorIdealCycles','EnablePartMaster','EnableOperationMaster','EnableSupervisorReviews','EnableCncShiftPreview','EnableDowntimeReasonAdministration')) {
         if (-not $PSBoundParameters.ContainsKey($name)) {
             $property = $settings.PSObject.Properties[$name]
             if ($null -ne $property -and $null -ne $property.Value) {
@@ -58,6 +60,7 @@ Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $apiProject = Join-Path $root 'src/FactoryConnect.Api/FactoryConnect.Api.csproj'
 $dashboardProject = Join-Path $root 'src/FactoryConnect.Dashboard/FactoryConnect.Dashboard.csproj'
+$edgeProject = Join-Path $root 'src/FactoryConnect.Edge/FactoryConnect.Edge.csproj'
 $owned = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 
 function Assert-PortAvailable([int]$port) {
@@ -100,7 +103,7 @@ function Start-Service([string]$project,[string]$url,[hashtable]$envOverrides,[b
     if ($SeparateServiceWindows) {
         $arguments = 'run --no-build --no-launch-profile --project "' + $project + '"'
         if ($skipClientBuild) { $arguments += ' -p:BuildDashboardClient=false' }
-        $arguments += ' -- --urls ' + $url
+        if ($url) { $arguments += ' -- --urls ' + $url }
         $command = '& dotnet ' + $arguments + '; Write-Host "Service stopped. Exit code: $LASTEXITCODE"'
         $windowEnvironment = @{ 'ASPNETCORE_ENVIRONMENT' = 'Development'; 'DOTNET_ENVIRONMENT' = 'Development' }
         foreach ($name in $envOverrides.Keys) { $windowEnvironment[$name] = $envOverrides[$name] }
@@ -115,7 +118,7 @@ function Start-Service([string]$project,[string]$url,[hashtable]$envOverrides,[b
     $quotedProject = '"' + $project.Replace('"', '\\"') + '"'
     $info.Arguments = "run --no-build --no-launch-profile --project $quotedProject"
     if ($skipClientBuild) { $info.Arguments += ' -p:BuildDashboardClient=false' }
-    $info.Arguments += " -- --urls $url"
+    if ($url) { $info.Arguments += " -- --urls $url" }
     $info.EnvironmentVariables['ASPNETCORE_ENVIRONMENT'] = 'Development'
     $info.EnvironmentVariables['DOTNET_ENVIRONMENT'] = 'Development'
     foreach ($name in $envOverrides.Keys) { $info.EnvironmentVariables[$name] = [string]$envOverrides[$name] }
@@ -173,6 +176,56 @@ try {
     # report their own SQL errors when the selected database disallows writes.
 } finally { $connection.Dispose() }
 
+# Default to the normal supervisor workflow for writable development.
+# Preserve diagnostic/read-only startup and explicitly disabled entry/review modes.
+if (-not $PSBoundParameters.ContainsKey('EnableSupervisorAuthoritativeProduction') -and
+    (-not $EnableSupervisorEntries -or -not $EnableSupervisorReviews -or $updateability -ne 'READ_WRITE')) {
+    $configuredAuthority = $null
+    if ($null -ne (Get-Variable -Name settings -ErrorAction SilentlyContinue)) {
+        $configuredAuthority = $settings.PSObject.Properties['EnableSupervisorAuthoritativeProduction']
+    }
+    if ($null -eq $configuredAuthority -or $null -eq $configuredAuthority.Value) {
+        $EnableSupervisorAuthoritativeProduction = $false
+    }
+}
+if ($EnableSupervisorAuthoritativeProduction -and (-not $EnableSupervisorEntries -or -not $EnableSupervisorReviews -or $updateability -ne 'READ_WRITE')) {
+    throw 'Supervisor authoritative production requires writable SQL, supervisor entries and reviews.'
+}
+
+# Discover the local configuration once; explicit paths remain authoritative.
+if (-not $PSBoundParameters.ContainsKey('OeeProcessingSettingsPath') -and
+    [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath) -and $EnableSupervisorAuthoritativeProduction) {
+    $defaultOeeSettings = Join-Path $PSScriptRoot 'oee-processing.settings.json'
+    if (Test-Path -LiteralPath $defaultOeeSettings -PathType Leaf) {
+        $OeeProcessingSettingsPath = $defaultOeeSettings
+    }
+}
+$startOeeProcessing = -not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath)
+if ($startOeeProcessing -and -not [IO.Path]::IsPathRooted($OeeProcessingSettingsPath)) {
+    $OeeProcessingSettingsPath = Join-Path $PSScriptRoot $OeeProcessingSettingsPath
+}
+$edgeEnvironment = @{}
+if ($startOeeProcessing) {
+    if (-not $EnableSupervisorAuthoritativeProduction) { throw 'OEE processing requires supervisor authoritative publication.' }
+    $edgeSettings = Get-Content -LiteralPath $OeeProcessingSettingsPath -Raw | ConvertFrom-Json
+    if ($null -eq $edgeSettings -or $edgeSettings -isnot [pscustomobject] -or
+        @($edgeSettings.PSObject.Properties).Count -eq 0) {
+        throw 'OEE processing settings must be a nonempty JSON object.'
+    }
+    foreach ($property in $edgeSettings.PSObject.Properties) {
+        if ($property.Name -notmatch '^(MTConnect__Machines__|ProductionProcessing__|MetricAggregation__|OperationalMetrics__|ObservationProcessing__|CurrentMachineState__)' -or
+            $property.Value -isnot [string]) {
+            throw 'OEE processing settings must contain only supported flattened runtime configuration strings.'
+        }
+        $edgeEnvironment[$property.Name] = $property.Value
+    }
+    $edgeEnvironment['Persistence__Provider'] = 'SqlServer'
+    $edgeEnvironment['PersistenceProviders__SqlServer__ConnectionString'] = $connectionString
+    $edgeEnvironment['MTConnect__AcquisitionEnabled'] = 'false'
+    $edgeEnvironment['DemoCanonicalInputs__Enabled'] = 'false'
+    $edgeEnvironment['SupervisorAuthoritativeProduction__EnableQuantityProcessing'] = 'true'
+    $edgeEnvironment['SupervisorAuthoritativeProduction__ReadConnectionString'] = $connectionString
+}
 if ($ApplyPendingMigrations -and $updateability -eq 'READ_WRITE') {
     $migrationProject = Join-Path $root 'src/FactoryConnect.Migrations/FactoryConnect.Migrations.csproj'
     if (-not (Test-Path -LiteralPath $migrationProject)) { throw 'Repository migration project not found.' }
@@ -212,6 +265,10 @@ if ($startDashboard) {
     & dotnet build $dashboardProject --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Dashboard build failed.' }
 }
+if ($startOeeProcessing) {
+    & dotnet build $edgeProject --nologo
+    if ($LASTEXITCODE -ne 0) { throw 'OEE processing host build failed.' }
+}
 $apiUrl = "http://127.0.0.1:$ApiPort"
 $dashUrl = "http://127.0.0.1:$DashboardPort"
 $uiUrl = "http://127.0.0.1:$UiPort"
@@ -231,6 +288,13 @@ try {
         'MTConnect__Machines__1__BaseUri' = 'http://127.0.0.1:5000'
         'MTConnect__Machines__1__FromSequence' = '1'
         'MTConnect__Machines__1__PollingInterval' = '00:00:01'
+    }
+    $apiEnvironment['SupervisorAuthoritativeProduction__EnableWrites'] = if ($EnableSupervisorAuthoritativeProduction) { 'true' } else { 'false' }
+    if ($EnableSupervisorAuthoritativeProduction) {
+        Write-Host 'Supervisor authoritative publication enabled.'
+        if (-not $startOeeProcessing) {
+            Write-Warning 'OEE processing is not configured; accepted publications will not be processed by this launcher.'
+        }
     }
     if ($EnableSupervisorEntries) {
         $apiEnvironment['SupervisorLocalEntry__EnableWrites'] = 'true'
@@ -277,6 +341,10 @@ try {
     $apiProcess = Start-Service $apiProject $apiUrl $apiEnvironment $false
     Wait-Health "$apiUrl/health" $apiProcess 60
     Write-Host "API ready: $apiUrl"
+    if ($startOeeProcessing) {
+        $edgeProcess = Start-Service $edgeProject '' $edgeEnvironment $false
+        Write-Host "Retained-evidence OEE processing host launched (PID $($edgeProcess.Id)); live acquisition disabled."
+    }
     if ($startDashboard) {
         $dashboardEnvironment = @{
             'Dashboard__ReportingApiBaseAddress' = "$apiUrl/"
