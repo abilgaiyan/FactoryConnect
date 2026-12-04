@@ -88,6 +88,39 @@ public sealed class EdgeApplicationMultiMachineCompositionTests
                 .Select(static scope => scope.ProductionLineId.Value));
     }
 
+    [Fact]
+    public void AcquisitionOnlyRegistersBothMachinesWithoutDownstreamWorkers()
+    {
+        var configuration = CreateConfiguration(
+            new MachineId(Guid.NewGuid()), new MachineId(Guid.NewGuid()));
+        configuration["Edge:AcquisitionOnly"] = "true";
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddFactoryConnectEdgeApplication(configuration);
+
+        using var provider = services.BuildServiceProvider();
+        Assert.Equal(2, provider.GetServices<IMtConnectAcquisitionRuntimeFactory>().Count());
+        Assert.IsType<FactoryConnectWorker>(Assert.Single(provider.GetServices<IHostedService>()));
+        Assert.Null(provider.GetService<DurableObservationProcessingPipelineSet>());
+        Assert.Null(provider.GetService<ProductionMetricInputRuntimeSet>());
+        Assert.Null(provider.GetService<MetricAggregationProcessingRuntimeSet>());
+        Assert.Null(provider.GetService<OperationalMetricProjectionProcessingRuntimeSet>());
+        Assert.Null(provider.GetService<MachineShiftOccurrenceRosterMaterializationRuntimeSet>());
+        Assert.NotNull(provider.GetRequiredService<IObservationIngestionStore>());
+    }
+
+    [Fact]
+    public void AcquisitionOnlyRejectsDisabledAcquisition()
+    {
+        var configuration = CreateConfiguration(
+            new MachineId(Guid.NewGuid()), new MachineId(Guid.NewGuid()));
+        configuration["Edge:AcquisitionOnly"] = "true";
+        configuration["MTConnect:AcquisitionEnabled"] = "false";
+        var services = new ServiceCollection();
+        Assert.Throws<InvalidOperationException>(
+            () => services.AddFactoryConnectEdgeApplication(configuration));
+    }
+
     private static MachineId ParseMachineId(
         MetricAggregationProcessorId processorId)
     {
