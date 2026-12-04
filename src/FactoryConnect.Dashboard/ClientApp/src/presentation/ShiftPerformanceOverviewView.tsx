@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ProductionLineOeePanel } from "./ProductionLineOeePanel.tsx";
 import { SupervisorDemoOee } from "./SupervisorDemoOee.tsx";
 import { formatReportDate, formatReportTimestamp } from "./date-formatting.ts";
 import type {
@@ -52,6 +53,9 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
       </div>}
       {showFilters && <p id="shift-filter-scope" className="report-scope-note">The shift filter includes every occurrence with that identifier. KPI cards appear only when exactly one machine and shift occurrence remains.</p>}
       <p className="report-scope-note">Each result belongs to one machine and exact shift interval. Group totals are not calculated.</p>
+      {showFilters && <ProductionLineOeePanel key={JSON.stringify([overview.productionDay, lineFilter, machineFilter, machines.map(machineKey)])}
+        sources={lineMachines.filter(machine => !machineFilter || machineKey(machine) === machineFilter)
+          .map(machine => ({ machineId: machine.machineId, processorId: machine.processorId, siteId: machine.siteId, businessDate: overview.productionDay }))} />}
       {showFilters && selected.length === 1 && <SupervisorDemoOee key={JSON.stringify([selected[0]!.machine.machineId, selected[0]!.shift.shift, selected[0]!.shift.sourceRevision])} machine={selected[0]!.machine} occurrence={selected[0]!.shift} />}
       {showFilters && selected.length !== 1 && <p className="report-scope-note">Select one machine and shift to view detailed OEE metrics.</p>}
       {selected.length > 0 && <details className="performance-evidence" aria-label="OEE reporting coverage">
