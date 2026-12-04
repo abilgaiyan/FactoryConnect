@@ -42,7 +42,7 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
         </select></label>
         <button type="button" onClick={() => { setMachineFilter(""); setShiftFilter(""); }}>Reset filters</button>
       </div>}
-      {showFilters && <p id="shift-filter-scope" className="report-scope-note">Select a machine and shift to view individual KPI cards.</p>}
+      {showFilters && <p id="shift-filter-scope" className="report-scope-note">The shift filter includes every occurrence with that identifier. KPI cards appear only when exactly one machine and shift occurrence remains.</p>}
       <p className="report-scope-note">Each result belongs to one machine and exact shift interval. Group totals are not calculated.</p>
       {showFilters && selected.length === 1 && <SupervisorDemoOee key={JSON.stringify([selected[0]!.machine.machineId, selected[0]!.shift.shift, selected[0]!.shift.sourceRevision])} machine={selected[0]!.machine} occurrence={selected[0]!.shift} />}
       {showFilters && selected.length !== 1 && <p className="report-scope-note">Select one machine and shift to view detailed OEE metrics.</p>}
