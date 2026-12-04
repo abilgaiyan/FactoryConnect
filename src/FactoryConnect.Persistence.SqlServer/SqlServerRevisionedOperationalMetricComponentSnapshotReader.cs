@@ -261,13 +261,15 @@ internal sealed partial class SqlServerMetricAggregationStore
             (quantityMachine is null ? "" :
                 "AND f.MachineId = @QuantityMachine AND f.SourceQuantityEvidenceId IS NOT NULL " +
                 "AND f.MetricInputKey IN (@ProducedKey, @GoodKey, @RejectedKey) " +
+                "" +
+                (previousQuantityPosition is null ? "" :
                 "AND EXISTS (SELECT 1 FROM dbo.MetricAggregationContribution qc " +
                 "JOIN dbo.MetricInputFact qf ON qf.MetricInputFactRowId = qc.MetricInputFactRowId " +
                 "WHERE qc.MetricAggregationProcessorRowId = @ProcessorRowId " +
                 "AND qc.MetricInputStreamRowId = @StreamRowId AND qc.Position <= @ThroughPosition " +
                 "AND qc.Position > @PreviousQuantityPosition AND qf.MachineId = @QuantityMachine " +
                 "AND qf.MetricInputKey = @ProducedKey " +
-                "AND qf.SourceQuantityEvidenceId = f.SourceQuantityEvidenceId) ") +
+                "AND qf.SourceQuantityEvidenceId = f.SourceQuantityEvidenceId) ")) +
             "ORDER BY c.Position ASC;";
         if (quantityMachine is { } machine)
         {
@@ -275,8 +277,8 @@ internal sealed partial class SqlServerMetricAggregationStore
             command.Parameters.Add("@ProducedKey", SqlDbType.NVarChar, 256).Value = MetricInputFactKeys.PartCountIncrement;
             command.Parameters.Add("@GoodKey", SqlDbType.NVarChar, 256).Value = MetricInputFactKeys.GoodQuantity;
             command.Parameters.Add("@RejectedKey", SqlDbType.NVarChar, 256).Value = MetricInputFactKeys.RejectedQuantity;
-            command.Parameters.Add(SqlServerUInt64.CreateParameter("@PreviousQuantityPosition",
-                previousQuantityPosition?.Value ?? 0));
+            if (previousQuantityPosition is { } previous)
+                command.Parameters.Add(SqlServerUInt64.CreateParameter("@PreviousQuantityPosition", previous.Value));
         }
         command.Parameters.Add("@ProcessorRowId", SqlDbType.BigInt).Value = processorRowId;
         command.Parameters.Add("@StreamRowId", SqlDbType.BigInt).Value = streamRowId;
