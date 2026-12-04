@@ -16,13 +16,17 @@ export interface ShiftPerformanceOverviewViewProps {
 }
 
 export function ShiftPerformanceOverviewView({ overview, showFilters = true }: ShiftPerformanceOverviewViewProps) {
+  const [lineFilter, setLineFilter] = useState("");
   const [machineFilter, setMachineFilter] = useState("");
   const [shiftFilter, setShiftFilter] = useState("");
   const machines = overview.groups.flatMap(group => group.machines);
-  const shifts = [...new Set(machines.flatMap(machine => machine.shifts.map(shift => shift.shift.shiftId)))];
+  const lineKey = (machine: ShiftPerformanceMachine) => JSON.stringify([machine.siteId, machine.productionLineId]);
+  const lines = [...new Map(machines.map(machine => [lineKey(machine), machine])).entries()];
+  const lineMachines = machines.filter(machine => !lineFilter || lineKey(machine) === lineFilter);
+  const shifts = [...new Set(lineMachines.flatMap(machine => machine.shifts.map(shift => shift.shift.shiftId)))];
   const visibleGroups = overview.groups.map(group => ({
     ...group,
-    machines: group.machines.filter(machine => !machineFilter || machineKey(machine) === machineFilter)
+    machines: group.machines.filter(machine => (!lineFilter || lineKey(machine) === lineFilter) && (!machineFilter || machineKey(machine) === machineFilter))
       .map(machine => ({ ...machine, shifts: machine.shifts.filter(shift => !shiftFilter || shift.shift.shiftId === shiftFilter) }))
       .filter(machine => !shiftFilter || machine.shifts.length > 0),
   })).filter(group => group.machines.length > 0);
@@ -32,15 +36,19 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
       <h2 id="shift-performance-title">Shift performance</h2>
       <p className="report-eyebrow">Equipment performance · Production day: {formatReportDate(overview.productionDay)}</p>
       {showFilters && <div className="report-filters" role="group" aria-label="Equipment performance filters">
+        <label>Production line <select value={lineFilter} onChange={event => { setLineFilter(event.target.value); setMachineFilter(""); setShiftFilter(""); }}>
+          <option value="">All production lines</option>
+          {lines.map(([key, machine]) => <option key={key} value={key}>{machine.productionLineId} · {machine.siteId}</option>)}
+        </select></label>
         <label>Machine <select value={machineFilter} onChange={event => setMachineFilter(event.target.value)}>
           <option value="">All machines</option>
-          {machines.map(machine => <option key={machineKey(machine)} value={machineKey(machine)}>{machine.displayName} · {machine.productionLineId}</option>)}
+          {lineMachines.map(machine => <option key={machineKey(machine)} value={machineKey(machine)}>{machine.displayName} · {machine.productionLineId}</option>)}
         </select></label>
         <label>Shift <select aria-describedby="shift-filter-scope" value={shiftFilter} onChange={event => setShiftFilter(event.target.value)}>
           <option value="">All shifts</option>
           {shifts.map(shift => <option key={shift} value={shift}>{shift}</option>)}
         </select></label>
-        <button type="button" onClick={() => { setMachineFilter(""); setShiftFilter(""); }}>Reset filters</button>
+        <button type="button" onClick={() => { setLineFilter(""); setMachineFilter(""); setShiftFilter(""); }}>Reset filters</button>
       </div>}
       {showFilters && <p id="shift-filter-scope" className="report-scope-note">The shift filter includes every occurrence with that identifier. KPI cards appear only when exactly one machine and shift occurrence remains.</p>}
       <p className="report-scope-note">Each result belongs to one machine and exact shift interval. Group totals are not calculated.</p>
@@ -142,7 +150,7 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
           </div>;
         })}
       </section>}
-      {machines.length > 0 && selected.length === 0 && (machineFilter || shiftFilter) && <p role="status">No shift occurrences match these filters.</p>}
+      {machines.length > 0 && selected.length === 0 && (lineFilter || machineFilter || shiftFilter) && <p role="status">No shift occurrences match these filters.</p>}
       {overview.groups.length === 0
         ? <p>No configured machines.</p>
         : visibleGroups.map((group, index) => (
