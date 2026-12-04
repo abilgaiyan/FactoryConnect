@@ -57,6 +57,15 @@ internal sealed partial class SqlServerMetricAggregationStore : IProductionQuant
             cancellationToken,
             quantityMachine: machineId);
 
+        return BuildProductionQuantitySourceCut(aggregationCheckpoint, machineId, periodId, contributions);
+    }
+
+    private static ProductionQuantitySourceCut BuildProductionQuantitySourceCut(
+        MetricAggregationCheckpoint aggregationCheckpoint,
+        MachineId machineId,
+        OperationalMetricPeriodId periodId,
+        IReadOnlyList<PositionedMetricInputFact> contributions)
+    {
         var relevant = contributions
             .Where(item => item.Fact.MachineId == machineId)
             .Where(item => BelongsToPeriod(item, periodId))

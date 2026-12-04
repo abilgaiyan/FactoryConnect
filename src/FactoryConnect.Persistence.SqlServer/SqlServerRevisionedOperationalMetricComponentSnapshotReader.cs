@@ -72,6 +72,7 @@ internal sealed partial class SqlServerMetricAggregationStore
                 aggregate = await ReadCompletedReferenceTimeAggregateAsync(
                     request,
                     requiredRevision,
+                    inputs,
                     cancellationToken);
                 aggregateKey = source.ComponentKey;
             }
@@ -118,6 +119,7 @@ internal sealed partial class SqlServerMetricAggregationStore
     private async Task<MetricAggregateValue?> ReadCompletedReferenceTimeAggregateAsync(
         OperationalMetricComponentSnapshotRequest request,
         MetricAggregationCheckpoint requiredRevision,
+        IReadOnlyList<PositionedMetricInputFact> inputs,
         CancellationToken cancellationToken)
     {
         var transitionStore = new SqlServerProductionReferenceTimePublicationTransitionStore(
@@ -133,11 +135,11 @@ internal sealed partial class SqlServerMetricAggregationStore
             return null;
         }
 
-        var sourceCut = await ReadProductionQuantitySourceCutAsync(
+        var sourceCut = BuildProductionQuantitySourceCut(
             requiredRevision,
             request.EvaluationKey.MachineId,
             request.EvaluationKey.PeriodId,
-            cancellationToken);
+            inputs);
         var producedSources = sourceCut.Sources
             .Select(static source => source.Evidence.Id)
             .ToArray();
