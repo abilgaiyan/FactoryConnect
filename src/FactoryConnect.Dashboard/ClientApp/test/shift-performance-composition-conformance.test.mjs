@@ -286,3 +286,30 @@ test("management demonstration charts preserve missing and out-of-range evidence
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("canonical shift metrics suppress preview requests, including genuine zero OEE", async () => {
+  const { SupervisorDemoOee } = await vite.ssrLoadModule("/src/presentation/SupervisorDemoOee.tsx");
+  const calculated = value => ({ state: "calculated", unit: "Ratio", value });
+  const occurrence = {
+    shift: { shiftScheduleAssignmentId: "assignment-a", shiftId: "Shift A", startsAtUtc: day+"T00:00:00Z", endsAtUtc: day+"T08:00:00Z" },
+    sourceRevision: { ...exactRevision, streamKey: "metric-inputs" },
+    availability: calculated("0.5"),
+    performance: calculated("0.8"),
+    quality: calculated("0"),
+    oee: calculated("0"),
+  };
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let harness;
+  try {
+    globalThis.fetch = async () => { calls++; throw new Error("Unexpected preview request"); };
+    harness = await mountInDom(React.createElement(SupervisorDemoOee, { machine: source, occurrence }));
+    assert.equal(calls, 0);
+    assert.doesNotMatch(harness.document.body.textContent ?? "", /Shift OEE preview/);
+    assert.equal(harness.document.querySelector("button"), null);
+  } finally {
+    if (harness) await harness.dispose();
+    globalThis.fetch = originalFetch;
+  }
+});
