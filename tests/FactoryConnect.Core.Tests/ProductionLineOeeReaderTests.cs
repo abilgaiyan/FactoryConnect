@@ -1,0 +1,52 @@
+using FactoryConnect.Abstractions;
+using FactoryConnect.Core.Metrics;
+
+namespace FactoryConnect.Core.Tests;
+
+public sealed class ProductionLineOeeReaderTests
+{
+    [Fact]
+    public async Task MissingPublicationRetainsLineAndOccurrenceCount()
+    {
+        var (query, row) = Fixture();
+        var reader = new ProductionLineOeeReader(new Rows([row]), new AggregateOeeEvidenceReader(null!));
+        var result = Assert.Single(await reader.ReadAsync(query, default));
+        Assert.Equal(row.ProductionLineId, result.ProductionLineId);
+        Assert.Equal(1, result.ExpectedOccurrences);
+        Assert.Equal(0, result.QualifiedOccurrences);
+        Assert.Null(result.Metrics.Oee);
+    }
+
+    [Fact]
+    public async Task DuplicateOccurrenceFailsInsteadOfDoubleCounting()
+    {
+        var (query, row) = Fixture();
+        var reader = new ProductionLineOeeReader(new Rows([row, row]), new AggregateOeeEvidenceReader(null!));
+        await Assert.ThrowsAsync<InvalidDataException>(() => reader.ReadAsync(query, default).AsTask());
+    }
+
+    [Fact]
+    public async Task EmptyRosterDoesNotInventLineMembership()
+    {
+        var (query, _) = Fixture();
+        var reader = new ProductionLineOeeReader(new Rows([]), new AggregateOeeEvidenceReader(null!));
+        Assert.Empty(await reader.ReadAsync(query, default));
+    }
+
+    private static (ProductionDayShiftOperationalMetricQuery, ProductionDayShiftOperationalMetricReport) Fixture()
+    {
+        var site = new SiteId("site");
+        var day = new ProductionDayId(site, new DateOnly(2026, 12, 1));
+        var source = new OperationalMetricReportingSource(MachineId.New(), new OperationalMetricProjectionProcessorId("projection"));
+        var start = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var shift = new ShiftOccurrenceId(site, new ShiftScheduleAssignmentId("assignment"), new ShiftId("shift"), start, start.AddHours(8));
+        var context = OperationalMetricEvaluationContextKey.Unpartitioned;
+        return (new([new(source, day)], context), new(source, day, new ProductionLineId("line"), shift, context, null, []));
+    }
+
+    private sealed class Rows(IReadOnlyList<ProductionDayShiftOperationalMetricReport> rows) : IProductionDayShiftOperationalMetricReader
+    {
+        public ValueTask<IReadOnlyList<ProductionDayShiftOperationalMetricReport>> ReadAsync(
+            ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken) => ValueTask.FromResult(rows);
+    }
+}
