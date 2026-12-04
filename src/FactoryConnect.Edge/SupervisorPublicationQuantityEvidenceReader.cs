@@ -44,35 +44,46 @@ public sealed class SupervisorPublicationQuantityEvidenceReader(
             if (matches.Length != 1 || intersecting.Length != 1)
                 throw new InvalidDataException("Supervisor publication requires one exact shift and production context.");
             var context = intersecting[0];
-            if (!context.Contains(start) || !context.Contains(end.AddTicks(-1)) ||
-                context.CompanyId != scope.CompanyId || context.SiteId != scope.SiteId ||
-                context.ProductionLineId != scope.ProductionLineId || context.MachineId != scope.MachineId ||
-                (context.ProductionOrderId is { } order && order.Value != publication.ProductionOrder) ||
-                (context.PartId is { } part && part.Value != publication.PartNumber) ||
-                (context.OperationId is { } operation && operation.Value != publication.Operation))
-                throw new InvalidDataException("Supervisor publication conflicts with the configured production context.");
-
-            var evidence = new ProductionQuantityEvidence
-            {
-                Id = new ProductionQuantityEvidenceId($"supervisor-publication:{publication.PublicationId:D}"),
-                CompanyId = scope.CompanyId,
-                SiteId = scope.SiteId,
-                ProductionLineId = scope.ProductionLineId,
-                MachineId = scope.MachineId,
-                ShiftId = matches[0].ShiftId,
-                ProductionContextAssignmentId = context.Id,
-                ProductionOrderId = new ProductionOrderId(publication.ProductionOrder),
-                PartId = new PartId(publication.PartNumber),
-                OperationId = new OperationId(publication.Operation),
-                OperatorId = context.OperatorId,
-                OccurredAtUtc = end.AddTicks(-1),
-                PartCountIncrement = checked(publication.GoodQuantity + publication.RejectedQuantity),
-                GoodQuantity = publication.GoodQuantity,
-                RejectedQuantity = publication.RejectedQuantity,
-            };
-            evidence.Validate();
+            var evidence = CreateEvidence(publication, scope, context);
             result.Add(new DurableProductionQuantityEvidence(publication.Position, streamId, evidence));
         }
         return result;
+    }
+    public static ProductionQuantityEvidence CreateEvidence(
+        SqlServerSupervisorPublicationSourceReader.Publication publication,
+        ProductionContextProcessingScope scope, ProductionContextAssignment context)
+    {
+        var start = publication.StartsAtUtc;
+        var end = publication.EndsAtUtc;
+        if (end <= start || (scope.ProductionStartsAt is { } bound && start < bound))
+            throw new InvalidDataException("Supervisor publication is outside the admitted production scope.");
+    if (!context.Contains(start) || !context.Contains(end.AddTicks(-1)) ||
+        context.CompanyId != scope.CompanyId || context.SiteId != scope.SiteId ||
+        context.ProductionLineId != scope.ProductionLineId || context.MachineId != scope.MachineId ||
+        (context.ProductionOrderId is { } order && order.Value != publication.ProductionOrder) ||
+        (context.PartId is { } part && part.Value != publication.PartNumber) ||
+        (context.OperationId is { } operation && operation.Value != publication.Operation))
+        throw new InvalidDataException("Supervisor publication conflicts with the configured production context.");
+
+    var evidence = new ProductionQuantityEvidence
+    {
+        Id = new ProductionQuantityEvidenceId($"supervisor-publication:{publication.PublicationId:D}"),
+        CompanyId = scope.CompanyId,
+        SiteId = scope.SiteId,
+        ProductionLineId = scope.ProductionLineId,
+        MachineId = scope.MachineId,
+        ShiftId = new ShiftId(publication.ShiftId),
+        ProductionContextAssignmentId = context.Id,
+        ProductionOrderId = new ProductionOrderId(publication.ProductionOrder),
+        PartId = new PartId(publication.PartNumber),
+        OperationId = new OperationId(publication.Operation),
+        OperatorId = context.OperatorId,
+        OccurredAtUtc = end.AddTicks(-1),
+        PartCountIncrement = checked(publication.GoodQuantity + publication.RejectedQuantity),
+        GoodQuantity = publication.GoodQuantity,
+        RejectedQuantity = publication.RejectedQuantity,
+    };
+    evidence.Validate();
+        return evidence;
     }
 }
