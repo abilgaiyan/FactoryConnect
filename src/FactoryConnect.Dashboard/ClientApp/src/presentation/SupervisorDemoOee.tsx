@@ -6,7 +6,18 @@ function validSeconds(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-export function SupervisorDemoOee({ machine, occurrence }: { readonly machine: ShiftPerformanceMachine; readonly occurrence: ShiftPerformanceShift }) {
+type PreviewProps = { readonly machine: ShiftPerformanceMachine; readonly occurrence: ShiftPerformanceShift };
+
+export function SupervisorDemoOee(props: PreviewProps) {
+  const { occurrence } = props;
+  const canonical = occurrence.sourceRevision !== null &&
+    [occurrence.availability, occurrence.performance, occurrence.quality, occurrence.oee].every(metric =>
+      metric?.state === "calculated" && metric.unit.toLowerCase() === "ratio" &&
+      Number.isFinite(Number(metric.value)));
+  return canonical ? null : <PendingShiftOeePreview {...props} />;
+}
+
+function PendingShiftOeePreview({ machine, occurrence }: PreviewProps) {
   const [result, setResult] = useState<{ availability: number | null; performance: number | null; quality: number | null; oee: number | null; good: number; rejected: number; actual: number | null; planned: number | null; ideal: number | null; cycle: number | null; published: boolean } | null>(null);
   const [message, setMessage] = useState("");
   const [refresh, setRefresh] = useState(0);
