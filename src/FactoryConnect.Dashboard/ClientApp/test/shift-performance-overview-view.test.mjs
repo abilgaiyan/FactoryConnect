@@ -201,7 +201,10 @@ test("filters select one exact occurrence, retain state distinctions and reset w
   const h = await mountInDom(createElement(ShiftPerformanceOverviewView, { overview: data }));
   t.after(() => h.dispose());
   assert.equal(h.document.querySelector(".performance-kpis"), null);
-  const [machineSelect, shiftSelect] = h.document.querySelectorAll("select");
+  const machineSelect = [...h.document.querySelectorAll("select")].find(control => control.closest("label")?.textContent.startsWith("Machine"));
+  const shiftSelect = h.document.querySelector('select[aria-describedby="shift-filter-scope"]');
+  assert.ok(machineSelect);
+  assert.ok(shiftSelect);
   async function select(control, value) {
     await act(async () => { control.value = value; control.dispatchEvent(new h.window.Event("change", { bubbles: true })); });
   }
