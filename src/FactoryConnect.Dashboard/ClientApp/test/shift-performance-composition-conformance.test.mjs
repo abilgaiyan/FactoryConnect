@@ -313,3 +313,47 @@ test("canonical shift metrics suppress preview requests, including genuine zero 
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("production line filter isolates site-qualified lines and resets dependent selections", async (t) => {
+  const { ShiftPerformanceOverviewView } = await vite.ssrLoadModule("/src/presentation/ShiftPerformanceOverviewView.tsx");
+  const missing = metricKey => ({ metricKey, version: "1.0", state: "missing" });
+  const occurrence = {
+    shift: { siteId: "factory-1", shiftScheduleAssignmentId: "assignment-a", shiftId: "Shift A", startsAtUtc: day+"T00:00:00Z", endsAtUtc: day+"T08:00:00Z" },
+    sourceRevision: null, availability: missing("availability"), utilization: missing("utilization.elr"),
+    performance: missing("performance"), quality: missing("quality"), oee: missing("oee"),
+  };
+  const machine = (machineId, siteId, productionLineId, displayName) => ({
+    ...source, machineId, siteId, productionLineId, displayName,
+    shifts: [{ ...occurrence, productionLineId, shift: { ...occurrence.shift, siteId } }],
+  });
+  const overview = { productionDay: day, groups: [{ groupName: null, machines: [
+    machine("a", "factory-1", "line-1", "Machine Alpha"),
+    machine("b", "factory-2", "line-1", "Machine Beta"),
+    machine("c", "factory-1", "line-2", "Machine Gamma"),
+  ] }] };
+  const harness = await mountInDom(React.createElement(ShiftPerformanceOverviewView, { overview }));
+  t.after(() => harness.dispose());
+  const [line, machineSelect, shift] = harness.document.querySelectorAll("select");
+  assert.equal(line.options.length, 4);
+  await act(async () => {
+    machineSelect.value = JSON.stringify(["b", source.processorId]);
+    machineSelect.dispatchEvent(new harness.window.Event("change", { bubbles: true }));
+    shift.value = "Shift A";
+    shift.dispatchEvent(new harness.window.Event("change", { bubbles: true }));
+  });
+  await act(async () => {
+    line.value = JSON.stringify(["factory-1", "line-1"]);
+    line.dispatchEvent(new harness.window.Event("change", { bubbles: true }));
+  });
+  assert.equal(machineSelect.value, "");
+  assert.equal(shift.value, "");
+  assert.equal(machineSelect.options.length, 2);
+  assert.ok(harness.document.querySelector('section[aria-label="Machine Alpha"]'));
+  assert.equal(harness.document.querySelector('section[aria-label="Machine Beta"]'), null);
+  assert.equal(harness.document.querySelector('section[aria-label="Machine Gamma"]'), null);
+  await harness.click([...harness.document.querySelectorAll("button")].find(button => button.textContent === "Reset filters"));
+  assert.equal(line.value, "");
+  assert.equal(machineSelect.options.length, 4);
+  assert.ok(harness.document.querySelector('section[aria-label="Machine Beta"]'));
+});
