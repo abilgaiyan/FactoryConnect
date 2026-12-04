@@ -47,9 +47,9 @@ public sealed class SupervisorPublicationQuantityEvidenceReader(
             if (!context.Contains(start) || !context.Contains(end.AddTicks(-1)) ||
                 context.CompanyId != scope.CompanyId || context.SiteId != scope.SiteId ||
                 context.ProductionLineId != scope.ProductionLineId || context.MachineId != scope.MachineId ||
-                context.ProductionOrderId?.Value != publication.ProductionOrder ||
-                context.PartId?.Value != publication.PartNumber ||
-                context.OperationId?.Value != publication.Operation)
+                (context.ProductionOrderId is { } order && order.Value != publication.ProductionOrder) ||
+                (context.PartId is { } part && part.Value != publication.PartNumber) ||
+                (context.OperationId is { } operation && operation.Value != publication.Operation))
                 throw new InvalidDataException("Supervisor publication conflicts with the configured production context.");
 
             var evidence = new ProductionQuantityEvidence
@@ -61,9 +61,9 @@ public sealed class SupervisorPublicationQuantityEvidenceReader(
                 MachineId = scope.MachineId,
                 ShiftId = matches[0].ShiftId,
                 ProductionContextAssignmentId = context.Id,
-                ProductionOrderId = context.ProductionOrderId,
-                PartId = context.PartId,
-                OperationId = context.OperationId,
+                ProductionOrderId = new ProductionOrderId(publication.ProductionOrder),
+                PartId = new PartId(publication.PartNumber),
+                OperationId = new OperationId(publication.Operation),
                 OperatorId = context.OperatorId,
                 OccurredAtUtc = end.AddTicks(-1),
                 PartCountIncrement = checked(publication.GoodQuantity + publication.RejectedQuantity),
