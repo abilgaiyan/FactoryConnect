@@ -1,4 +1,5 @@
 using FactoryConnect.Abstractions;
+using FactoryConnect.Core.Metrics;
 using Microsoft.AspNetCore.Mvc;
 
 namespace FactoryConnect.Api.Reporting;
@@ -39,7 +40,53 @@ public static class OperationalMetricReportingEndpoints
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        group.MapPost("/production-lines/query", QueryProductionLinesAsync)
+            .WithName("QueryProductionLineOee")
+            .Produces<ProductionLineOeeResponse[]>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ExcludeFromDescription(); // Publish generated client contract with dashboard integration.
+
         return endpoints;
+    }
+
+    internal static async Task<IResult> QueryProductionLinesAsync(
+        ProductionLineOeeRequest request,
+        [FromServices] ProductionLineOeeReader reader,
+        CancellationToken cancellationToken)
+    {
+        ProductionDayShiftOperationalMetricQuery query;
+        try
+        {
+            if (request.Sources is null || request.Sources.Count is < 1 or > 100 ||
+                request.Sources.Any(x => x is null) ||
+                request.Sources.Select(x => x.BusinessDate).Distinct().Count() != 1)
+                return OperationalMetricReportingProblemDetails.InvalidRequest();
+            query = new(request.Sources.Select(x => new ProductionDayShiftReportingSource(
+                new OperationalMetricReportingSource(new MachineId(x.MachineId),
+                    new OperationalMetricProjectionProcessorId(x.ProcessorId)),
+                new ProductionDayId(new SiteId(x.SiteId), x.BusinessDate))),
+                OperationalMetricEvaluationContextKey.Unpartitioned);
+        }
+        catch (ArgumentException)
+        {
+            return OperationalMetricReportingProblemDetails.InvalidRequest();
+        }
+
+        try
+        {
+            var reports = await reader.ReadAsync(query, cancellationToken);
+            return Results.Ok(reports.Select(x => new ProductionLineOeeResponse(
+                x.ProductionDayId.SiteId.Value, x.ProductionDayId.BusinessDate,
+                x.ProductionLineId.Value, x.ExpectedOccurrences, x.QualifiedOccurrences,
+                x.Metrics.Availability, x.Metrics.Performance, x.Metrics.Quality, x.Metrics.Oee,
+                "selected-machines")).ToArray());
+        }
+        catch (ProductionDayShiftRosterCoverageRequiredException)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                title: "Production-day shift roster coverage required");
+        }
     }
 
     internal static Task<IResult> QueryShiftsAsync(

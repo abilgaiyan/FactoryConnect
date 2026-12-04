@@ -33,6 +33,9 @@ public static class OperationalMetricReportingServiceCollectionExtensions
             static provider => new ProductionDayShiftOperationalMetricQueryReader(
                 provider.GetRequiredService<IProductionDayShiftOperationalMetricReader>()));
 
+        services.TryAddSingleton<AggregateOeeEvidenceReader>();
+        services.TryAddSingleton<ProductionLineOeeReader>();
+
         return services;
     }
 }
