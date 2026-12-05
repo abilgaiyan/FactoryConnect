@@ -83,7 +83,7 @@ export async function readShiftTargetAchievement(machine: ShiftPerformanceMachin
       } else {
         throw new Error("Invalid accepted-production publication response");
       }
-      return { result: calculateAcceptedTargetAttainment(head, publication), revision: head?.revisionNumber ?? null };
+      return { result: calculateAcceptedTargetAttainment(head, publication), revision: head?.revisionNumber ?? null, quantityUnit: head?.quantityUnit ?? "" };
 }
 
 export function SupervisorTargetAchievement({ machine, shift }: {
