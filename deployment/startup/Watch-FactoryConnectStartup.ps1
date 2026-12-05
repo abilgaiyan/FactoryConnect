@@ -40,10 +40,39 @@ function Start-ConfiguredComponent($c) {
     Start-Process -FilePath $c.executable -ArgumentList ([string]$c.arguments) -WorkingDirectory $c.workingDirectory -WindowStyle Hidden -ErrorAction Stop
   } catch { Log "ERROR $($c.name) start failed: $($_.Exception.Message)" }
 }
-# Limit automatic recovery to three attempts per supervisor lifetime.
-$script:edgeRecoveryAttempts=0
-$script:apiRecoveryAttempts=0
-$script:dashboardRecoveryAttempts=0
+# Reserve an attempt durably before starting a child. No automatic reset.
+function Reserve-RecoveryAttempt([string]$role) {
+  $directory=Join-Path $config.installRoot 'deployment'
+  $statePath=Join-Path $directory 'startup-recovery-budget.json'
+  $lockPath=Join-Path $directory 'startup-recovery-budget.lock'
+  $lock=$null
+  $temp=$null
+  try {
+    $lock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $state=[ordered]@{schemaVersion=1;edge=0;api=0;dashboard=0}
+    if ([IO.File]::Exists($statePath)) {
+      $saved=Get-Content -Raw -LiteralPath $statePath | ConvertFrom-Json
+      if ($saved.schemaVersion -ne 1) { throw 'Unknown recovery budget schema.' }
+      foreach ($name in @('edge','api','dashboard')) {
+        $value=$saved.$name
+        if (($value -isnot [int] -and $value -isnot [long]) -or $value -lt 0 -or $value -gt 3) { throw 'Invalid recovery budget counter.' }
+        $state[$name]=[int]$value
+      }
+    }
+    if ($state[$role] -ge 3) { return 0 }
+    $state[$role]++
+    $temp=$statePath+'.tmp.'+[Guid]::NewGuid().ToString('N')
+    $bytes=[Text.Encoding]::UTF8.GetBytes(($state | ConvertTo-Json -Compress))
+    $stream=[IO.File]::Open($temp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+    if ([IO.File]::Exists($statePath)) { [IO.File]::Replace($temp,$statePath,$null) }
+    else { [IO.File]::Move($temp,$statePath) }
+    return $state[$role]
+  } finally {
+    if ($null -ne $temp -and [IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    if ($null -ne $lock) { $lock.Dispose() }
+  }
+}
 function Cycle {
   try {
     if (Test-Path -LiteralPath (Join-Path $config.installRoot 'deployment\maintenance.flag')) { Log 'SKIP maintenance mode'; return }
@@ -66,29 +95,28 @@ function Cycle {
       $p=Start-Process -FilePath $ps -ArgumentList $args -WorkingDirectory $config.installRoot -PassThru -Wait -WindowStyle Hidden
       Log "Runtime launcher exit code $($p.ExitCode)"
     } elseif ($running.Count -eq 2 -and $running -notcontains 'FactoryConnect.Edge.exe' -and $config.enableEdgeRecovery -eq $true) {
-      if ($script:edgeRecoveryAttempts -ge 3) { Log 'WARNING Edge recovery attempt limit reached; operator intervention required'; return }
       $restart=Join-Path $config.installRoot 'current\Restart-FactoryConnectEdge.ps1'
       if (-not (Test-Path -LiteralPath $restart -PathType Leaf)) { Log 'ERROR Edge recovery authority missing'; return }
       if ($CheckOnly) { Log 'CHECK would recover absent Edge'; return }
-      $script:edgeRecoveryAttempts++
-      Log "START absent Edge recovery attempt $script:edgeRecoveryAttempts of 3"
+      $attempt=Reserve-RecoveryAttempt 'edge'
+      if ($attempt -eq 0) { Log 'WARNING Edge recovery attempt limit reached; operator intervention required'; return }
+      Log "START absent Edge recovery attempt $attempt of 3"
       $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
       $args='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -InstallRoot "{1}" -RecoverAbsentEdge' -f $restart,$config.installRoot
       $p=Start-Process -FilePath $ps -ArgumentList $args -WorkingDirectory $config.installRoot -PassThru -Wait -WindowStyle Hidden
       Log "Edge recovery exit code $($p.ExitCode)"
     } elseif ($running.Count -eq 2 -and $running -notcontains 'FactoryConnect.Api.exe' -and $config.enableApiRecovery -eq $true) {
-      if ($script:apiRecoveryAttempts -ge 3) { Log 'WARNING Api recovery attempt limit reached; operator intervention required'; return }
       $restart=Join-Path $config.installRoot 'current\Restart-FactoryConnectApi.ps1'
       if (-not (Test-Path -LiteralPath $restart -PathType Leaf)) { Log 'ERROR Api recovery authority missing'; return }
       if ($CheckOnly) { Log 'CHECK would recover absent Api'; return }
-      $script:apiRecoveryAttempts++
-      Log "START absent Api recovery attempt $script:apiRecoveryAttempts of 3"
+      $attempt=Reserve-RecoveryAttempt 'api'
+      if ($attempt -eq 0) { Log 'WARNING Api recovery attempt limit reached; operator intervention required'; return }
+      Log "START absent Api recovery attempt $attempt of 3"
       $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
       $args='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -InstallRoot "{1}" -RecoverAbsentApi' -f $restart,$config.installRoot
       $p=Start-Process -FilePath $ps -ArgumentList $args -WorkingDirectory $config.installRoot -PassThru -Wait -WindowStyle Hidden
       Log "Api recovery exit code $($p.ExitCode)"
     } elseif ($running.Count -eq 2 -and $running -notcontains 'FactoryConnect.Dashboard.exe' -and $config.enableDashboardRecovery -eq $true) {
-      if ($script:dashboardRecoveryAttempts -ge 3) { Log 'WARNING Dashboard recovery attempt limit reached; operator intervention required'; return }
       $restart=Join-Path $config.installRoot 'current\Restart-FactoryConnectDashboard.ps1'
       if (-not (Test-Path -LiteralPath $restart -PathType Leaf)) { Log 'ERROR Dashboard recovery authority missing'; return }
       $machine=[Guid]::Empty
@@ -96,8 +124,9 @@ function Cycle {
       $processor=[string]$config.dashboardRecoveryProcessorId
       if ($processor -notmatch ('^operational-metrics:' + [regex]::Escape($machine.ToString()) + ':[A-Za-z0-9._-]+\z')) { Log 'ERROR Dashboard recovery processor identity invalid'; return }
       if ($CheckOnly) { Log 'CHECK would recover absent Dashboard'; return }
-      $script:dashboardRecoveryAttempts++
-      Log "START absent Dashboard recovery attempt $script:dashboardRecoveryAttempts of 3"
+      $attempt=Reserve-RecoveryAttempt 'dashboard'
+      if ($attempt -eq 0) { Log 'WARNING Dashboard recovery attempt limit reached; operator intervention required'; return }
+      Log "START absent Dashboard recovery attempt $attempt of 3"
       $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
       $args='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -InstallRoot "{1}" -RecoverAbsentDashboard -MachineId "{2}" -ExpectedProcessorId "{3}"' -f $restart,$config.installRoot,$machine,$processor
       $p=Start-Process -FilePath $ps -ArgumentList $args -WorkingDirectory $config.installRoot -PassThru -Wait -WindowStyle Hidden
