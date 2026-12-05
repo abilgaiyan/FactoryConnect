@@ -1,0 +1,8 @@
+namespace FactoryConnect.Api.Reporting;
+
+public sealed record HistoricalFactoryOeeRequest(IReadOnlyList<ProductionDayShiftReportingSourceRequest> Sources);
+public sealed record HistoricalFactoryOeeResponse(
+    string SiteId, DateOnly From, DateOnly Through,
+    int ExpectedOccurrences, int QualifiedOccurrences,
+    decimal? Availability, decimal? Performance, decimal? Quality, decimal? Oee,
+    string Scope);
