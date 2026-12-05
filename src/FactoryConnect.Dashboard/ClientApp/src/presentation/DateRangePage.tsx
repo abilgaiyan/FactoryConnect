@@ -1,3 +1,4 @@
+import { reportPeriod } from '../application/report-period-presets.ts';
 import { exportRangeCsv } from '../application/range-csv-export.ts';
 import { formatRatioAsPercentage } from '../application/production-day-metric-formatting.ts';
 import { formatReportDate } from "./date-formatting.ts";
@@ -26,6 +27,10 @@ export function DateRangePage({ runtime }: {
     const generation = useRef(0);
     useEffect(() => () => { ++generation.current; active.current?.abort(); }, []);
     function invalidate() { ++generation.current; active.current?.abort(); setState({ kind: 'idle' }); }
+    function selectPeriod(period: "week" | "month") {
+        const range = reportPeriod(defaultDate, period);
+        invalidate(); setFrom(range.from); setThrough(range.through);
+    }
     async function submit() {
         active.current?.abort();
         const controller = new AbortController();
@@ -70,6 +75,7 @@ export function DateRangePage({ runtime }: {
     }
     return <section className="fleet-range"><h1>Date-range results and trends</h1><p>Ongoing day: Undetermined — calendar provenance unavailable. Range ratios withheld — operand evidence unavailable.</p>
     <p>Selection limit: {maximumRangeDays} inclusive days and {maximumSourceDays} reporting-source/day combinations. Each configured processor counts as a reporting source.</p>
+    <div aria-label="Reporting period presets"><button type="button" onClick={() => selectPeriod("week")}>This calendar week</button> <button type="button" onClick={() => selectPeriod("month")}>This calendar month</button><p>Presets select civil dates only (Monday–Sunday for weeks). Edit dates for a custom period; existing source/day limits apply.</p></div>
     <form onSubmit={e => { e.preventDefault(); void submit(); }}><label>From <input type="date" required value={from} onChange={e => { invalidate(); setFrom(e.target.value); }}/></label>
     <label>Through (inclusive) <input type="date" required value={through} onChange={e => { invalidate(); setThrough(e.target.value); }}/></label>
     <fieldset><legend>Machines</legend>{[...new Set(runtime.configuration.sources.map(s => s.machineId.toLowerCase()))].map(id => <label key={id}><input type="checkbox" checked={machines.includes(id)} onChange={e => { invalidate(); setMachines(old => e.target.checked ? [...old, id] : old.filter(x => x !== id)); }}/>{id}</label>)}</fieldset>
