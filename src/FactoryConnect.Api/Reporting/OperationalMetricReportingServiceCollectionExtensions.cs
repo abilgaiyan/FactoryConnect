@@ -35,6 +35,8 @@ public static class OperationalMetricReportingServiceCollectionExtensions
 
         services.TryAddSingleton<AggregateOeeEvidenceReader>();
         services.TryAddSingleton<ProductionLineOeeReader>();
+        services.TryAddSingleton<QualityRejectionEvidenceReader>();
+        services.TryAddSingleton<QualityRejectionReportReader>();
 
         return services;
     }
