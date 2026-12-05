@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory = $true)][string]$InstallRoot,
     [Parameter(Mandatory = $true)][Guid]$MachineId,
     [Parameter(Mandatory = $true)][string]$ExpectedProcessorId,
+    [switch]$RecoverAbsentDashboard,
     [Parameter()][ValidateRange(1,300)][int]$DashboardStabilizationSeconds = 5,
     [Parameter()][ValidateRange(1,300)][int]$HealthTimeoutSeconds = 60,
     [Parameter()][ValidateRange(1,600)][int]$ShutdownTimeoutSeconds
@@ -118,7 +119,7 @@ function Start-OwnedProcess {
             if (-not $saved.ContainsKey($nameKey)) { $saved[$nameKey]=[Environment]::GetEnvironmentVariable($nameKey,'Process') }
             [Environment]::SetEnvironmentVariable($nameKey,'Production','Process')
         }
-        $process=Start-Process -FilePath $Executable -WorkingDirectory (Split-Path $Executable -Parent) -PassThru `
+        $process=Start-Process -FilePath $Executable -WorkingDirectory (Split-Path $Executable -Parent) -PassThru -WindowStyle Hidden `
             -RedirectStandardOutput (Join-Path $Log "$Name.out.log") -RedirectStandardError (Join-Path $Log "$Name.err.log")
         return [ordered]@{name=$Name;pid=$process.Id;executablePath=[IO.Path]::GetFullPath($Executable);startTimeUtc=$process.StartTime.ToUniversalTime().ToString('o')}
     } finally {
@@ -177,6 +178,12 @@ function New-DashboardRestartRuntime {
     foreach ($name in $changes.Keys) { $value | Add-Member -MemberType NoteProperty -Name $name -Value $changes[$name] -Force }
     return $value
 }
+function Assert-DashboardAbsent {
+    if ((Get-RecordedProcessState $oldRuntime.dashboard).State -ne 'Absent') { throw 'Dashboard absence is not proven.' }
+    if (@(Get-Process -ErrorAction Stop | Where-Object { $_.ProcessName -eq 'FactoryConnect.Dashboard' }).Count -gt 0) {
+        throw 'Unrecorded Dashboard process detected; recovery blocked.'
+    }
+}
 function Assert-PreservedRuntime {
     foreach ($name in @('edge','api')) {
         if ((Get-RecordedProcessState $oldRuntime.$name).State -ne 'Owned') { throw "Preserved $name ownership verification failed." }
@@ -208,6 +215,9 @@ try {
     try { $lock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None) }
     catch { throw "Another FactoryConnect operation holds the deployment lock, or it is unavailable: $lockPath" }
     if (Test-Path -LiteralPath (Join-Path $deployment 'moxa-maintenance.intent.json')) { throw 'Unresolved MOXA maintenance blocks this operation.' }
+    foreach ($barrier in @('supervisor-configuration.intent.json','maintenance.flag')) {
+        if (Test-Path -LiteralPath (Join-Path $deployment $barrier)) { throw "Maintenance barrier blocks Dashboard recovery: $barrier" }
+    }
     if (Test-Path -LiteralPath $intentPath) { throw 'Unresolved runtime-start intent requires explicit reconciliation before Dashboard restart.' }
     $oldRuntime=Read-JsonFile $runtimePath
     if ([string]$oldRuntime.deploymentStatus -cne 'Succeeded') { throw 'Dashboard restart requires a successfully published runtime; reconcile interrupted operations first.' }
@@ -237,7 +247,7 @@ try {
         $record=$oldRuntime.$name
         if ($null -eq $record -or [string]$record.name -cne $name -or
             (Get-CanonicalPath ([string]$record.executablePath)) -ne (Get-CanonicalPath $expected[$name]) -or
-            (Get-RecordedProcessState $record).State -ne 'Owned') {
+            (Get-RecordedProcessState $record).State -ne $(if ($name -eq 'dashboard' -and $RecoverAbsentDashboard) { 'Absent' } else { 'Owned' })) {
             throw "Runtime identity mismatch or absence for $name; no process will be terminated."
         }
     }
@@ -254,17 +264,20 @@ try {
     $dashboardBase=Get-BaseAddressFromConfiguration $dashboardConfiguration 'Dashboard'
     $dashboardLive=$dashboardBase+'/health/live';$dashboardReady=$dashboardBase+'/health/ready'
     Assert-PreservedRuntime
-    if ((Get-RecordedProcessState $oldRuntime.dashboard).State -ne 'Owned') { throw 'Dashboard ownership changed during preflight.' }
+    if ($RecoverAbsentDashboard) { Assert-DashboardAbsent }
+    elseif ((Get-RecordedProcessState $oldRuntime.dashboard).State -ne 'Owned') { throw 'Dashboard ownership changed during preflight.' }
     if ((Get-FileHash -LiteralPath $dashboardPath -Algorithm SHA256).Hash -cne $configurationHash) { throw 'Dashboard configuration changed during preflight.' }
     $attemptLog=Join-Path $deployment "logs/$attempt"
     New-Item -ItemType Directory -Path $attemptLog -Force | Out-Null
     $dashboardRecord=$oldRuntime.dashboard;$phase='Termination'
     Write-JsonFileAtomic $runtimePath (New-DashboardRestartRuntime 'DashboardRestarting' $phase)
     $transitionPublished=$true
-    Stop-RecordedOwnedProcess $oldRuntime.dashboard
+    if ($RecoverAbsentDashboard) { Assert-DashboardAbsent }
+    else { Stop-RecordedOwnedProcess $oldRuntime.dashboard }
     $terminationConfirmed=$true;$dashboardRecord=$null;$dashboardState='Absent';$phase='AbsencePublication'
     Write-JsonFileAtomic $runtimePath (New-DashboardRestartRuntime 'DashboardRestarting' $phase)
     Assert-PreservedRuntime
+    if ($RecoverAbsentDashboard) { Assert-DashboardAbsent }
     $phase='LaunchIntent'
     Write-JsonFileAtomic $intentPath ([ordered]@{
         schemaVersion='1.0';attemptId=$attempt;processName='dashboard';operation='DashboardRestart'
