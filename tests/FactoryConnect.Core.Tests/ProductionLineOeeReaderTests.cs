@@ -93,6 +93,31 @@ public sealed class ProductionLineOeeReaderTests
         await Assert.ThrowsAsync<ArgumentException>(() => reader.ReadHistoricalFactoryAsync(selection, default).AsTask());
     }
 
+    [Fact]
+    public async Task HistoricalMachineAndLineGroupsPreserveMissingEvidence()
+    {
+        var (query, row) = Fixture();
+        var otherSource = new OperationalMetricReportingSource(MachineId.New(), row.Source.ProcessorId);
+        var other = new ProductionDayShiftOperationalMetricReport(otherSource, row.ProductionDayId,
+            row.ProductionLineId, row.ShiftOccurrenceId, row.ContextKey, null, []);
+        var selection = new ProductionDayShiftOperationalMetricQuery(
+            [.. query.Sources, new ProductionDayShiftReportingSource(otherSource, row.ProductionDayId)], query.ContextKey);
+        var reader = new ProductionLineOeeReader(new Rows([row, other]), new AggregateOeeEvidenceReader(null!));
+        var machines = await reader.ReadHistoricalMachinesAsync(selection, default);
+        Assert.Equal(2, machines.Count);
+        Assert.All(machines, machine => {
+            Assert.Equal(1, machine.ExpectedOccurrences);
+            Assert.Null(machine.Metrics.Oee);
+        });
+        var line = Assert.Single(await reader.ReadHistoricalLinesAsync(selection, default));
+        Assert.Equal(2, line.ExpectedOccurrences);
+        Assert.Equal(0, line.QualifiedOccurrences);
+        Assert.Null(line.Metrics.Oee);
+        var incomplete = new ProductionLineOeeReader(new Rows([row]), new AggregateOeeEvidenceReader(null!));
+        Assert.Empty(await incomplete.ReadHistoricalMachinesAsync(selection, default));
+        Assert.Empty(await incomplete.ReadHistoricalLinesAsync(selection, default));
+    }
+
     private static (ProductionDayShiftOperationalMetricQuery, ProductionDayShiftOperationalMetricReport) Fixture()
     {
         var site = new SiteId("site");
