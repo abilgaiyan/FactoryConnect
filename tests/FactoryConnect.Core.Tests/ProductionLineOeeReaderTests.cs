@@ -33,6 +33,32 @@ public sealed class ProductionLineOeeReaderTests
         Assert.Empty(await reader.ReadAsync(query, default));
     }
 
+    [Fact]
+    public async Task FactoryGroupsMultipleLinesWithoutInventingMissingEvidence()
+    {
+        var (query, row) = Fixture();
+        var otherSource = new OperationalMetricReportingSource(MachineId.New(), row.Source.ProcessorId);
+        var other = new ProductionDayShiftOperationalMetricReport(otherSource, row.ProductionDayId,
+            new ProductionLineId("other-line"), row.ShiftOccurrenceId, row.ContextKey, null, []);
+        var selection = new ProductionDayShiftOperationalMetricQuery(
+            [.. query.Sources, new ProductionDayShiftReportingSource(otherSource, row.ProductionDayId)], query.ContextKey);
+        var reader = new ProductionLineOeeReader(new Rows([row, other]), new AggregateOeeEvidenceReader(null!));
+        var result = Assert.Single(await reader.ReadFactoryAsync(selection, default));
+        Assert.Equal(row.ProductionDayId, result.ProductionDayId);
+        Assert.Equal(2, result.ExpectedOccurrences);
+        Assert.Equal(0, result.QualifiedOccurrences);
+        Assert.Null(result.Metrics.Oee);
+        Assert.Equal(2, (await reader.ReadAsync(selection, default)).Count);
+    }
+
+    [Fact]
+    public async Task FactoryRejectsDuplicateOccurrences()
+    {
+        var (query, row) = Fixture();
+        var reader = new ProductionLineOeeReader(new Rows([row, row]), new AggregateOeeEvidenceReader(null!));
+        await Assert.ThrowsAsync<InvalidDataException>(() => reader.ReadFactoryAsync(query, default).AsTask());
+    }
+
     private static (ProductionDayShiftOperationalMetricQuery, ProductionDayShiftOperationalMetricReport) Fixture()
     {
         var site = new SiteId("site");
