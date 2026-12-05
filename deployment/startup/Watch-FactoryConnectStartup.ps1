@@ -42,6 +42,7 @@ function Start-ConfiguredComponent($c) {
 }
 # Limit automatic recovery to three attempts per supervisor lifetime.
 $script:edgeRecoveryAttempts=0
+$script:dashboardRecoveryAttempts=0
 function Cycle {
   try {
     if (Test-Path -LiteralPath (Join-Path $config.installRoot 'deployment\maintenance.flag')) { Log 'SKIP maintenance mode'; return }
@@ -74,6 +75,35 @@ function Cycle {
       $args='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -InstallRoot "{1}" -RecoverAbsentEdge' -f $restart,$config.installRoot
       $p=Start-Process -FilePath $ps -ArgumentList $args -WorkingDirectory $config.installRoot -PassThru -Wait -WindowStyle Hidden
       Log "Edge recovery exit code $($p.ExitCode)"
+    } elseif ($running.Count -eq 2 -and $running -notcontains 'FactoryConnect.Dashboard.exe' -and $config.enableDashboardRecovery -eq $true) {
+      if ($script:dashboardRecoveryAttempts -ge 3) { Log 'WARNING Dashboard recovery attempt limit reached; operator intervention required'; return }
+      $restart=Join-Path $config.installRoot 'current\Restart-FactoryConnectDashboard.ps1'
+      if (-not (Test-Path -LiteralPath $restart -PathType Leaf)) { Log 'ERROR Dashboard recovery authority missing'; return }
+      $machine=[Guid]::Empty
+      if (-not [Guid]::TryParse([string]$config.dashboardRecoveryMachineId,[ref]$machine) -or $machine -eq [Guid]::Empty) { Log 'ERROR Dashboard recovery machine identity invalid'; return }
+      $processor=[string]$config.dashboardRecoveryProcessorId
+      if ($processor -notmatch ('^operational-metrics:' + [regex]::Escape($machine.ToString()) + ':[A-Za-z0-9._-]+
+      Log 'WARNING partial runtime; manual investigation required, no forced restart'
+    }
+    foreach ($url in @($config.runtimeHealthUrls)) {
+      if (-not (Check-Http $url)) { Log "WARNING runtime endpoint unavailable: $url" }
+    }
+  } catch { Log "ERROR cycle: $($_.Exception.Message)" }
+}
+Log 'FactoryConnect startup supervisor launched'
+do {
+  Cycle
+  if ($Once -or $CheckOnly) { break }
+  Start-Sleep -Seconds $IntervalSeconds
+} while ($true)
+)) { Log 'ERROR Dashboard recovery processor identity invalid'; return }
+      if ($CheckOnly) { Log 'CHECK would recover absent Dashboard'; return }
+      $script:dashboardRecoveryAttempts++
+      Log "START absent Dashboard recovery attempt $script:dashboardRecoveryAttempts of 3"
+      $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+      $args='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -InstallRoot "{1}" -RecoverAbsentDashboard -MachineId "{2}" -ExpectedProcessorId "{3}"' -f $restart,$config.installRoot,$machine,$processor
+      $p=Start-Process -FilePath $ps -ArgumentList $args -WorkingDirectory $config.installRoot -PassThru -Wait -WindowStyle Hidden
+      Log "Dashboard recovery exit code $($p.ExitCode)"
     } elseif ($running.Count -ne 3) {
       Log 'WARNING partial runtime; manual investigation required, no forced restart'
     }
