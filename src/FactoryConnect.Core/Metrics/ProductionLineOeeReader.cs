@@ -6,12 +6,36 @@ public sealed record ProductionLineOeeReport(
     ProductionDayId ProductionDayId, ProductionLineId ProductionLineId,
     int ExpectedOccurrences, int QualifiedOccurrences, AggregateOeeResult Metrics);
 
+public sealed record FactoryOeeReport(
+    ProductionDayId ProductionDayId, int ExpectedOccurrences, int QualifiedOccurrences,
+    AggregateOeeResult Metrics);
+
 /// <summary>Aggregates the requested machine roster, not an inferred complete factory inventory.</summary>
 public sealed class ProductionLineOeeReader(
     IProductionDayShiftOperationalMetricReader shifts,
     AggregateOeeEvidenceReader evidence)
 {
     public async ValueTask<IReadOnlyList<ProductionLineOeeReport>> ReadAsync(
+        ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken)
+    {
+        var rows = await ReadOperandsAsync(query, cancellationToken);
+        return rows.GroupBy(x => (x.Report.ProductionDayId, x.Report.ProductionLineId))
+            .Select(group => new ProductionLineOeeReport(group.Key.ProductionDayId, group.Key.ProductionLineId,
+                group.Count(), group.Count(x => x.Operands is not null),
+                AggregateOeeCalculator.Calculate(group.Select(x => x.Operands).ToArray()))).ToArray();
+    }
+
+    public async ValueTask<IReadOnlyList<FactoryOeeReport>> ReadFactoryAsync(
+        ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken)
+    {
+        var rows = await ReadOperandsAsync(query, cancellationToken);
+        return rows.GroupBy(x => x.Report.ProductionDayId)
+            .Select(group => new FactoryOeeReport(group.Key, group.Count(),
+                group.Count(x => x.Operands is not null),
+                AggregateOeeCalculator.Calculate(group.Select(x => x.Operands).ToArray()))).ToArray();
+    }
+
+    private async ValueTask<IReadOnlyList<(ProductionDayShiftOperationalMetricReport Report, AggregateOeeOperands? Operands)>> ReadOperandsAsync(
         ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -31,20 +55,15 @@ public sealed class ProductionLineOeeReader(
         if (!selected.SetEquals(reports.Select(x => (x.Source, x.ProductionDayId))))
             return [];
 
-        var results = new List<ProductionLineOeeReport>();
-        foreach (var group in reports.GroupBy(x => (x.ProductionDayId, x.ProductionLineId)))
+        var results = new List<(ProductionDayShiftOperationalMetricReport, AggregateOeeOperands?)>();
+        foreach (var row in reports)
         {
-            var operands = new List<AggregateOeeOperands?>();
-            foreach (var row in group)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                operands.Add(row.SourceRevision is null ? null : await evidence.ReadAsync(
-                    new ShiftOperationalMetricReport(row.Source.ProcessorId, row.Source.MachineId,
-                        row.ShiftOccurrenceId, row.ContextKey, row.SourceRevision, row.Metrics),
-                    cancellationToken));
-            }
-            results.Add(new(group.Key.ProductionDayId, group.Key.ProductionLineId,
-                operands.Count, operands.Count(x => x is not null), AggregateOeeCalculator.Calculate(operands)));
+            cancellationToken.ThrowIfCancellationRequested();
+            var operands = row.SourceRevision is null ? null : await evidence.ReadAsync(
+                new ShiftOperationalMetricReport(row.Source.ProcessorId, row.Source.MachineId,
+                    row.ShiftOccurrenceId, row.ContextKey, row.SourceRevision, row.Metrics),
+                cancellationToken);
+            results.Add((row, operands));
         }
         return results;
     }
