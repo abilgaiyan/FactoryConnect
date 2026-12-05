@@ -1,0 +1,74 @@
+import { useEffect, useState } from "react";
+import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
+
+type Report = {siteId:string; machineId:string; from:string; through:string;
+  expectedOccurrences:number; qualifiedOccurrences:number; quantityUnit:string; scope:string;
+  totalQuantity:number|null; goodQuantity:number|null; rejectedQuantity:number|null;
+  quality:number|null; rejectionRate:number|null};
+const identity = (site:string,machine:string) => JSON.stringify([site,machine.toLowerCase()]);
+const fields = ["totalQuantity","goodQuantity","rejectedQuantity","quality","rejectionRate"] as const;
+export function HistoricalQualityPanel({rows,from,through}: {rows:readonly RangeRow[];from:string;through:string}) {
+  const [attempt,setAttempt] = useState(0);
+  const [page,setPage] = useState(0);
+  const [state,setState] = useState<{attempt:number;reports?:Report[];error?:string}>();
+  const machines = new Map(rows.map(r=>[identity(r.source.siteId,r.source.machineId),r.source.displayName]));
+  const eligible = rows.length>0 && rows.length<=3100 && selectedDays(from,through).length<=31 &&
+    machines.size<=100;
+  useEffect(()=>{
+    if(!attempt||!eligible) return;
+    const controller=new AbortController();
+    void (async()=>{
+      try {
+        const response=await fetch("/api/reporting/v1/operational-metrics/historical-machine-quality/query",{
+          method:"POST",headers:{"Content-Type":"application/json"},signal:controller.signal,
+          body:JSON.stringify({sources:rows.map(r=>({machineId:r.source.machineId,processorId:r.source.processorId,siteId:r.source.siteId,businessDate:r.day}))})
+        });
+        if(!response.ok) throw new Error(response.status===409?"Required shift roster coverage unavailable":"Request failed ("+response.status+")");
+        const reports:Report[]=await response.json();
+        if(!Array.isArray(reports)||reports.length!==machines.size||
+          new Set(reports.map(r=>identity(r.siteId,r.machineId))).size!==machines.size||
+          reports.some(r=>{
+            if(!machines.has(identity(r.siteId,r.machineId))||r.from!==from||r.through!==through||
+              r.scope!=="machine-operation-counts"||r.quantityUnit!=="count"||
+              !Number.isSafeInteger(r.expectedOccurrences)||r.expectedOccurrences<=0||
+              !Number.isSafeInteger(r.qualifiedOccurrences)||r.qualifiedOccurrences<0||r.qualifiedOccurrences>r.expectedOccurrences||
+              fields.some(f=>r[f]!==null&&(typeof r[f]!=="number"||!Number.isFinite(r[f])||r[f]!<0))) return true;
+            if(r.qualifiedOccurrences!==r.expectedOccurrences) return fields.some(f=>r[f]!==null);
+            const {totalQuantity:t,goodQuantity:g,rejectedQuantity:b,quality:q,rejectionRate:j}=r;
+            if(t===null||g===null||b===null||Math.abs(t-g-b)>1e-8) return true;
+            if(t===0) return g!==0||b!==0||q!==null||j!==null;
+            return q===null||j===null||q>1||j>1||Math.abs(q-g/t)>1e-8||Math.abs(j-b/t)>1e-8;
+          })) throw new Error("Quality response does not match selection or qualified quantities");
+        if(!controller.signal.aborted) setState({attempt,reports});
+      } catch(error) {
+        if(!controller.signal.aborted) setState({attempt,error:error instanceof Error?error.message:"Request failed"});
+      }
+    })();
+    return ()=>controller.abort();
+  },[attempt,eligible,rows,from,through]);
+  const current=state?.attempt===attempt?state:undefined;
+  const reports=current?.reports??[];
+  const count=(v:number|null)=>v===null?"Unavailable":v.toLocaleString(undefined,{maximumFractionDigits:8});
+  const ratio=(v:number|null)=>v===null?"Unavailable":(v*100).toFixed(2)+"%";
+  return <section aria-label="Historical machine quality">
+    <h2>Quality and rejection — machine operation counts</h2>
+    <p>Non-good quantity is total minus good quantity, not necessarily scrap. Counts are not unique finished parts and are not summed across machines.</p>
+    {!eligible&&<p>Select at most 31 days and 100 machines.</p>}
+    <button type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh quality report":"Load quality report"}</button>
+    {!!attempt&&!current&&<p role="status">Loading quality report…</p>}
+    {current?.error&&<p role="alert">Quality report unavailable: {current.error}</p>}
+    {reports.length>0&&<>
+      <div className="report-table-scroll"><table><caption>Machine quality comparison</caption>
+      <thead><tr><th>Machine</th><th>Coverage</th><th>Total</th><th>Good</th><th>Non-good</th><th>Quality</th><th>Rejection</th></tr></thead>
+      <tbody>{reports.slice(page*10,(page+1)*10).map(r=><tr key={identity(r.siteId,r.machineId)}>
+        <td>{machines.get(identity(r.siteId,r.machineId))} · {r.siteId}</td><td>{r.qualifiedOccurrences}/{r.expectedOccurrences}</td>
+        <td>{count(r.totalQuantity)}</td><td>{count(r.goodQuantity)}</td><td>{count(r.rejectedQuantity)}</td>
+        <td>{ratio(r.quality)}{r.quality!==null&&<meter min={0} max={1} value={r.quality} aria-label="Quality"/>}</td>
+        <td>{ratio(r.rejectionRate)}{r.rejectionRate!==null&&<meter min={0} max={1} value={r.rejectionRate} aria-label="Rejection rate"/>}</td>
+      </tr>)}</tbody></table></div>
+      <p>Page {page+1} of {Math.ceil(reports.length/10)}</p>
+      <button type="button" disabled={page===0} onClick={()=>setPage(n=>n-1)}>Previous quality page</button>
+      <button type="button" disabled={(page+1)*10>=reports.length} onClick={()=>setPage(n=>n+1)}>Next quality page</button>
+    </>}
+  </section>;
+}
