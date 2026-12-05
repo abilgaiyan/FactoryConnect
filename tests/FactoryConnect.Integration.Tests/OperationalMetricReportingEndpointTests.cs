@@ -320,7 +320,7 @@ public sealed class OperationalMetricReportingEndpointTests
             .Where(endpoint => endpoint.RoutePattern.RawText?.Contains("operational-metrics", StringComparison.Ordinal) == true)
             .ToArray();
 
-        Assert.Equal(6, endpoints.Length);
+        Assert.Equal(8, endpoints.Length);
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/shifts/query" &&
             endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryShiftOperationalMetrics");
@@ -343,6 +343,13 @@ public sealed class OperationalMetricReportingEndpointTests
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-factories/query" &&
             endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryHistoricalFactoryOee");
 
+        Assert.Contains(endpoints, endpoint =>
+            endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-machines/query" &&
+            endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryHistoricalMachineOee");
+        Assert.Contains(endpoints, endpoint =>
+            endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-lines/query" &&
+            endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryHistoricalLineOee");
+
         foreach (var endpoint in endpoints)
         {
             var tags = endpoint.Metadata.GetMetadata<ITagsMetadata>();
@@ -356,6 +363,8 @@ public sealed class OperationalMetricReportingEndpointTests
                 "/api/reporting/v1/operational-metrics/production-lines/query" => typeof(ProductionLineOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/factories/query" => typeof(FactoryOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-factories/query" => typeof(HistoricalFactoryOeeResponse[]),
+                "/api/reporting/v1/operational-metrics/historical-machines/query" => typeof(HistoricalMachineOeeResponse[]),
+                "/api/reporting/v1/operational-metrics/historical-lines/query" => typeof(HistoricalLineOeeResponse[]),
                 _ => typeof(OperationalMetricPageResponse),
             };
             Assert.Contains(responses, metadata =>
@@ -367,7 +376,9 @@ public sealed class OperationalMetricReportingEndpointTests
             if (expectedResponseType == typeof(ProductionDayShiftOperationalMetricPageResponse) ||
                 expectedResponseType == typeof(ProductionLineOeeResponse[]) ||
                 expectedResponseType == typeof(FactoryOeeResponse[]) ||
-                expectedResponseType == typeof(HistoricalFactoryOeeResponse[]))
+                expectedResponseType == typeof(HistoricalFactoryOeeResponse[]) ||
+                expectedResponseType == typeof(HistoricalMachineOeeResponse[]) ||
+                expectedResponseType == typeof(HistoricalLineOeeResponse[]))
             {
                 Assert.Contains(responses, metadata =>
                     metadata.StatusCode == StatusCodes.Status409Conflict);
