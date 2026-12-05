@@ -34,13 +34,7 @@ function isAccepted(value: unknown): value is AcceptedShiftProduction {
     (a.operation === null || typeof a.operation === "string");
 }
 
-export function SupervisorTargetAchievement({ machine, shift }: {
-  readonly machine: ShiftPerformanceMachine; readonly shift: ShiftPerformanceShift;
-}) {
-  const [refresh, setRefresh] = useState(0);
-  const [state, setState] = useState<ReadState>({ kind: "loading" });
-  useEffect(() => {
-    const controller = new AbortController();
+export async function readShiftTargetAchievement(machine: ShiftPerformanceMachine, shift: ShiftPerformanceShift, signal: AbortSignal) {
     const scope = shift.shift;
     const base = `/api/supervisor/v1/machines/${encodeURIComponent(machine.machineId)}`;
     const targetQuery = new URLSearchParams({
@@ -51,11 +45,10 @@ export function SupervisorTargetAchievement({ machine, shift }: {
       assignmentId: scope.shiftScheduleAssignmentId, shiftId: scope.shiftId,
       shiftStartsAtUtc: scope.startsAtUtc, shiftEndsAtUtc: scope.endsAtUtc
     });
-    setState({ kind: "loading" });
-    void Promise.all([
-      fetch(`${base}/shift-targets?${targetQuery}`, { signal: controller.signal }),
-      fetch(`${base}/accepted-shift-production?${actualQuery}`, { signal: controller.signal })
-    ]).then(async ([targetResponse, actualResponse]) => {
+    const [targetResponse, actualResponse] = await Promise.all([
+      fetch(`${base}/shift-targets?${targetQuery}`, { signal: signal }),
+      fetch(`${base}/accepted-shift-production?${actualQuery}`, { signal: signal })
+    ]);
       if (!targetResponse.ok || !actualResponse.ok)
         throw new Error(`Planning or accepted-production SQL read unavailable (HTTP ${targetResponse.status}/${actualResponse.status})`);
       const targets: unknown = await targetResponse.json();
@@ -90,9 +83,19 @@ export function SupervisorTargetAchievement({ machine, shift }: {
       } else {
         throw new Error("Invalid accepted-production publication response");
       }
-      const result = calculateAcceptedTargetAttainment(head, publication);
-      if (!controller.signal.aborted)
-        setState({ kind: "ready", result, revision: head?.revisionNumber ?? null });
+      return { result: calculateAcceptedTargetAttainment(head, publication), revision: head?.revisionNumber ?? null };
+}
+
+export function SupervisorTargetAchievement({ machine, shift }: {
+  readonly machine: ShiftPerformanceMachine; readonly shift: ShiftPerformanceShift;
+}) {
+  const [refresh, setRefresh] = useState(0);
+  const [state, setState] = useState<ReadState>({ kind: "loading" });
+  useEffect(() => {
+    const controller = new AbortController();
+    setState({ kind: "loading" });
+    void readShiftTargetAchievement(machine, shift, controller.signal).then(({ result, revision }) => {
+      if (!controller.signal.aborted) setState({ kind: "ready", result, revision });
     }).catch(error => {
       if (!controller.signal.aborted) setState({ kind: "error", message: String(error) });
     });
