@@ -61,6 +61,20 @@ public static class OperationalMetricReportingEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ExcludeFromDescription();
 
+        group.MapPost("/historical-machines/query", QueryHistoricalMachinesAsync)
+            .WithName("QueryHistoricalMachineOee")
+            .Produces<HistoricalMachineOeeResponse[]>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ExcludeFromDescription();
+
+        group.MapPost("/historical-lines/query", QueryHistoricalLinesAsync)
+            .WithName("QueryHistoricalLineOee")
+            .Produces<HistoricalLineOeeResponse[]>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ExcludeFromDescription();
+
         return endpoints;
     }
 
@@ -167,6 +181,84 @@ public static class OperationalMetricReportingEndpoints
                     title: "Historical production-day shift roster coverage required");
             return Results.Ok(reports.Select(x => new HistoricalFactoryOeeResponse(
                 x.SiteId.Value, x.From, x.Through, x.ExpectedOccurrences, x.QualifiedOccurrences,
+                x.Metrics.Availability, x.Metrics.Performance, x.Metrics.Quality, x.Metrics.Oee,
+                "selected-machines")).ToArray());
+        }
+        catch (ArgumentException)
+        {
+            return OperationalMetricReportingProblemDetails.InvalidRequest();
+        }
+        catch (ProductionDayShiftRosterCoverageRequiredException)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                title: "Historical production-day shift roster coverage required");
+        }
+    }
+
+    internal static async Task<IResult> QueryHistoricalMachinesAsync(
+        HistoricalFactoryOeeRequest request,
+        [FromServices] ProductionLineOeeReader reader,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (request.Sources is null || request.Sources.Count is < 1 or > 3100 ||
+                request.Sources.Any(x => x is null) ||
+                request.Sources.Select(x => x.MachineId).Distinct().Count() > 100 ||
+                request.Sources.Select(x => x.BusinessDate).Distinct().Count() > 31)
+                return OperationalMetricReportingProblemDetails.InvalidRequest();
+
+            var query = new ProductionDayShiftOperationalMetricQuery(
+                request.Sources.Select(x => new ProductionDayShiftReportingSource(
+                    new OperationalMetricReportingSource(new MachineId(x.MachineId),
+                        new OperationalMetricProjectionProcessorId(x.ProcessorId)),
+                    new ProductionDayId(new SiteId(x.SiteId), x.BusinessDate))),
+                OperationalMetricEvaluationContextKey.Unpartitioned);
+            var reports = await reader.ReadHistoricalMachinesAsync(query, cancellationToken);
+            if (reports.Count == 0)
+                return Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                    title: "Historical production-day shift roster coverage required");
+            return Results.Ok(reports.Select(x => new HistoricalMachineOeeResponse(
+                x.SiteId.Value, x.MachineId.Value, x.From, x.Through, x.ExpectedOccurrences, x.QualifiedOccurrences,
+                x.Metrics.Availability, x.Metrics.Performance, x.Metrics.Quality, x.Metrics.Oee,
+                "selected-machines")).ToArray());
+        }
+        catch (ArgumentException)
+        {
+            return OperationalMetricReportingProblemDetails.InvalidRequest();
+        }
+        catch (ProductionDayShiftRosterCoverageRequiredException)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                title: "Historical production-day shift roster coverage required");
+        }
+    }
+
+    internal static async Task<IResult> QueryHistoricalLinesAsync(
+        HistoricalFactoryOeeRequest request,
+        [FromServices] ProductionLineOeeReader reader,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (request.Sources is null || request.Sources.Count is < 1 or > 3100 ||
+                request.Sources.Any(x => x is null) ||
+                request.Sources.Select(x => x.MachineId).Distinct().Count() > 100 ||
+                request.Sources.Select(x => x.BusinessDate).Distinct().Count() > 31)
+                return OperationalMetricReportingProblemDetails.InvalidRequest();
+
+            var query = new ProductionDayShiftOperationalMetricQuery(
+                request.Sources.Select(x => new ProductionDayShiftReportingSource(
+                    new OperationalMetricReportingSource(new MachineId(x.MachineId),
+                        new OperationalMetricProjectionProcessorId(x.ProcessorId)),
+                    new ProductionDayId(new SiteId(x.SiteId), x.BusinessDate))),
+                OperationalMetricEvaluationContextKey.Unpartitioned);
+            var reports = await reader.ReadHistoricalLinesAsync(query, cancellationToken);
+            if (reports.Count == 0)
+                return Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                    title: "Historical production-day shift roster coverage required");
+            return Results.Ok(reports.Select(x => new HistoricalLineOeeResponse(
+                x.SiteId.Value, x.ProductionLineId.Value, x.From, x.Through, x.ExpectedOccurrences, x.QualifiedOccurrences,
                 x.Metrics.Availability, x.Metrics.Performance, x.Metrics.Quality, x.Metrics.Oee,
                 "selected-machines")).ToArray());
         }
