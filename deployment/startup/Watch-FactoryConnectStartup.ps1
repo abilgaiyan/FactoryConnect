@@ -42,6 +42,7 @@ function Start-ConfiguredComponent($c) {
 }
 # Limit automatic recovery to three attempts per supervisor lifetime.
 $script:edgeRecoveryAttempts=0
+$script:apiRecoveryAttempts=0
 $script:dashboardRecoveryAttempts=0
 function Cycle {
   try {
@@ -75,6 +76,17 @@ function Cycle {
       $args='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -InstallRoot "{1}" -RecoverAbsentEdge' -f $restart,$config.installRoot
       $p=Start-Process -FilePath $ps -ArgumentList $args -WorkingDirectory $config.installRoot -PassThru -Wait -WindowStyle Hidden
       Log "Edge recovery exit code $($p.ExitCode)"
+    } elseif ($running.Count -eq 2 -and $running -notcontains 'FactoryConnect.Api.exe' -and $config.enableApiRecovery -eq $true) {
+      if ($script:apiRecoveryAttempts -ge 3) { Log 'WARNING Api recovery attempt limit reached; operator intervention required'; return }
+      $restart=Join-Path $config.installRoot 'current\Restart-FactoryConnectApi.ps1'
+      if (-not (Test-Path -LiteralPath $restart -PathType Leaf)) { Log 'ERROR Api recovery authority missing'; return }
+      if ($CheckOnly) { Log 'CHECK would recover absent Api'; return }
+      $script:apiRecoveryAttempts++
+      Log "START absent Api recovery attempt $script:apiRecoveryAttempts of 3"
+      $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+      $args='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -InstallRoot "{1}" -RecoverAbsentApi' -f $restart,$config.installRoot
+      $p=Start-Process -FilePath $ps -ArgumentList $args -WorkingDirectory $config.installRoot -PassThru -Wait -WindowStyle Hidden
+      Log "Api recovery exit code $($p.ExitCode)"
     } elseif ($running.Count -eq 2 -and $running -notcontains 'FactoryConnect.Dashboard.exe' -and $config.enableDashboardRecovery -eq $true) {
       if ($script:dashboardRecoveryAttempts -ge 3) { Log 'WARNING Dashboard recovery attempt limit reached; operator intervention required'; return }
       $restart=Join-Path $config.installRoot 'current\Restart-FactoryConnectDashboard.ps1'
