@@ -38,7 +38,7 @@ function Log([string]$message) { $fixture.logs.Add($message) }
     Run-Case @('Edge','Dashboard') $true $true $false $true 0
     Run-Case @('Edge','Dashboard') $true $false $true $true 0
     Run-Case @('Edge','Api','Dashboard') $true $false $false $true 0
-    Run-Case @('Edge','Dashboard') $true $false $false $true 0
+    Run-Case @('Edge','Api') $true $false $false $true 0
     Run-Case @('Edge') $true $false $false $true 0
     Write-Host 'Startup Api recovery conformance PASS'
 } finally { $env:SystemRoot=$oldSystemRoot; Remove-Item -LiteralPath $root -Recurse -Force }
