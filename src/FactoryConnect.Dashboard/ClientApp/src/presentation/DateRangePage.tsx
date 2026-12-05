@@ -1,3 +1,4 @@
+import { HistoricalQualityPanel } from "./HistoricalQualityPanel.tsx";
 import { HistoricalOeeComparison } from "./HistoricalOeeComparison.tsx";
 import { HistoricalProductionPanel } from "./HistoricalProductionPanel.tsx";
 import { HistoricalOeePanel } from "./HistoricalOeePanel.tsx";
@@ -88,6 +89,7 @@ export function DateRangePage({ runtime }: {
     {state.kind === 'success' && state.rows && <HistoricalOeePanel rows={state.rows} from={from} through={through}/>}
     {state.kind === 'success' && state.rows && <HistoricalProductionPanel rows={state.rows} from={from} through={through} client={runtime.reportingClient}/>}
     {state.kind === 'success' && state.rows && <HistoricalOeeComparison rows={state.rows} from={from} through={through}/>}
+    {state.kind === 'success' && state.rows && <HistoricalQualityPanel rows={state.rows} from={from} through={through}/>}
     {series.size > 0 && <label>Trend charts <select aria-label="Trend chart focus" value={trendFocus} onChange={e => setTrendFocus(e.target.value as 'oee' | 'all')}><option value="oee">OEE only</option><option value="all">All metrics</option></select></label>}
     {[...series].map(([key, values]) => <section key={key}><h2>{values[0]!.source.displayName} — processor {values[0]!.source.processorId}</h2><p>Machine {values[0]!.source.machineId}; site {values[0]!.source.siteId}</p><p aria-label="Historical OEE reporting coverage">{(() => {
         const calculated = values.filter(row => row.items.some(item =>
