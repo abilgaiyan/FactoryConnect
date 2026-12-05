@@ -82,21 +82,7 @@ function Cycle {
       $machine=[Guid]::Empty
       if (-not [Guid]::TryParse([string]$config.dashboardRecoveryMachineId,[ref]$machine) -or $machine -eq [Guid]::Empty) { Log 'ERROR Dashboard recovery machine identity invalid'; return }
       $processor=[string]$config.dashboardRecoveryProcessorId
-      if ($processor -notmatch ('^operational-metrics:' + [regex]::Escape($machine.ToString()) + ':[A-Za-z0-9._-]+
-      Log 'WARNING partial runtime; manual investigation required, no forced restart'
-    }
-    foreach ($url in @($config.runtimeHealthUrls)) {
-      if (-not (Check-Http $url)) { Log "WARNING runtime endpoint unavailable: $url" }
-    }
-  } catch { Log "ERROR cycle: $($_.Exception.Message)" }
-}
-Log 'FactoryConnect startup supervisor launched'
-do {
-  Cycle
-  if ($Once -or $CheckOnly) { break }
-  Start-Sleep -Seconds $IntervalSeconds
-} while ($true)
-)) { Log 'ERROR Dashboard recovery processor identity invalid'; return }
+      if ($processor -notmatch ('^operational-metrics:' + [regex]::Escape($machine.ToString()) + ':[A-Za-z0-9._-]+\z')) { Log 'ERROR Dashboard recovery processor identity invalid'; return }
       if ($CheckOnly) { Log 'CHECK would recover absent Dashboard'; return }
       $script:dashboardRecoveryAttempts++
       Log "START absent Dashboard recovery attempt $script:dashboardRecoveryAttempts of 3"
