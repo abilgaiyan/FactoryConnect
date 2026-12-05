@@ -264,7 +264,7 @@ try {
         Write-ProofRuntime $v; Assert-Rejected
         $proof=New-Proof
         $v=Read-ProofRuntime
-        $v | Add-Member -MemberType NoteProperty -Name processStates -Value @{extension='preserve';edge='Owned';api='Owned';api='Owned'}
+        $v | Add-Member -MemberType NoteProperty -Name processStates -Value @{extension='preserve';edge='Owned';api='Owned';dashboard='Owned'}
         Write-ProofRuntime $v; Invoke-Proof; Assert-Preserved
         Assert-True ((Read-ProofRuntime).processStates.extension -ceq 'preserve') 'Unrelated process state extension was lost.'
     }
