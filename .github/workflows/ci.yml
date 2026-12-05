@@ -20,6 +20,9 @@ jobs:
       - name: Verify Edge restart and absent recovery conformance
         shell: pwsh
         run: ./tests/deployment/Invoke-EdgeRestartConformance.ps1
+      - name: Startup Dashboard recovery conformance
+        shell: pwsh
+        run: ./tests/deployment/Invoke-StartupDashboardRecoveryConformance.ps1
 
       - name: Verify Supervisor commissioning configuration preservation
         shell: pwsh
