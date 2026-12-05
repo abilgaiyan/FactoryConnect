@@ -24,6 +24,10 @@ jobs:
         shell: pwsh
         run: ./tests/deployment/Invoke-ApiRestartConformance.ps1
 
+      - name: Startup API recovery conformance
+        shell: pwsh
+        run: ./tests/deployment/Invoke-StartupApiRecoveryConformance.ps1
+
       - name: Startup Dashboard recovery conformance
         shell: pwsh
         run: ./tests/deployment/Invoke-StartupDashboardRecoveryConformance.ps1
