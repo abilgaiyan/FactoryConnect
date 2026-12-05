@@ -19,6 +19,20 @@ public static class EdgeApplicationServiceCollectionExtensions
             configuration,
             PersistenceProviderCapabilities.All |
                 PersistenceProviderCapabilities.CurrentStateAuthorityReading);
+        // Explicit incident-recovery mode: retain the same persistence startup gate
+        // and acquisition identities, but do not start any downstream processors.
+        var acquisitionOnly = configuration.GetValue<bool>("Edge:AcquisitionOnly");
+        if (acquisitionOnly)
+        {
+            if (string.Equals(configuration["MTConnect:AcquisitionEnabled"], "false", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    "Edge:AcquisitionOnly requires MTConnect acquisition to be enabled.");
+            }
+
+            return services.AddFactoryConnectMtConnectAcquisition(configuration, inventory);
+        }
+
         services.AddFactoryConnectObservationProcessing(
             configuration,
             inventory.ActivityStreams);
