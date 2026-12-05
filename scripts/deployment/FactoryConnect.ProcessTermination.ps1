@@ -4,7 +4,9 @@ $script:TerminationObservations = New-Object 'Collections.Generic.List[object]'
 
 function Request-FactoryConnectTermination {
     param($Process)
-    Stop-Process -InputObject $Process -ErrorAction Stop
+    # Ownership has already been validated by the caller. Suppress the
+    # cross-account confirmation prompt in unattended SYSTEM sessions.
+    Stop-Process -InputObject $Process -Force -ErrorAction Stop
 }
 function Wait-FactoryConnectTermination {
     param($Process,[int]$TimeoutSeconds)
