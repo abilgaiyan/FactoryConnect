@@ -47,6 +47,7 @@ function Reserve-RecoveryAttempt([string]$role) {
   $lockPath=Join-Path $directory 'startup-recovery-budget.lock'
   $lock=$null
   $temp=$null
+  $backup=$null
   try {
     $lock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     $state=[ordered]@{schemaVersion=1;edge=0;api=0;dashboard=0}
@@ -65,12 +66,18 @@ function Reserve-RecoveryAttempt([string]$role) {
     $bytes=[Text.Encoding]::UTF8.GetBytes(($state | ConvertTo-Json -Compress))
     $stream=[IO.File]::Open($temp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
-    if ([IO.File]::Exists($statePath)) { [IO.File]::Replace($temp,$statePath,$null) }
+    if ([IO.File]::Exists($statePath)) {
+      $backup=$temp+'.backup'
+      [IO.File]::Replace($temp,$statePath,$backup)
+    }
     else { [IO.File]::Move($temp,$statePath) }
     return $state[$role]
   } finally {
-    if ($null -ne $temp -and [IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
-    if ($null -ne $lock) { $lock.Dispose() }
+    try {
+      foreach ($candidate in @($temp,$backup)) {
+        if ($null -ne $candidate -and [IO.File]::Exists($candidate)) { [IO.File]::Delete($candidate) }
+      }
+    } finally { if ($null -ne $lock) { $lock.Dispose() } }
   }
 }
 function Cycle {
