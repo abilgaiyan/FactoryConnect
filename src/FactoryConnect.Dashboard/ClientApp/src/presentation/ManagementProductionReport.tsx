@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { aggregateDailyProduction, type DailyProductionOccurrence } from "../application/daily-production-aggregation.ts";
+import { ProductionComparisonGraphs, type ComparisonRow } from "./ProductionComparisonGraphs.tsx";
+import { aggregateDailyProduction } from "../application/daily-production-aggregation.ts";
 import { readShiftTargetAchievement } from "./SupervisorTargetAchievement.tsx";
 import type { ShiftPerformanceMachine, ShiftPerformanceShift } from "./shift-performance-model.ts";
 
@@ -8,24 +9,26 @@ type Result = Awaited<ReturnType<typeof readShiftTargetAchievement>>["result"];
 const pageSize = 10;
 export function ManagementProductionReport({ occurrences }: { readonly occurrences: readonly Occurrence[] }) {
   const [dailyAttempt, setDailyAttempt] = useState(0);
-  const [daily, setDaily] = useState<{ key: string; result: ReturnType<typeof aggregateDailyProduction> }>();
+  const [daily, setDaily] = useState<{ key: string; result: ReturnType<typeof aggregateDailyProduction>; rows: ComparisonRow[] }>();
   const dailyKey = JSON.stringify([dailyAttempt, occurrences.map(({machine, shift}) => [machine.machineId, shift.shift])]);
   useEffect(() => {
     if (!dailyAttempt || occurrences.length > 300) return;
     const controller = new AbortController();
     void (async () => {
-      const rows: DailyProductionOccurrence[] = [];
+      const rows: ComparisonRow[] = [];
       for (const {machine, shift} of occurrences) {
         if (controller.signal.aborted) return;
         const occurrenceKey = JSON.stringify([machine.machineId, shift.shift]);
+        const group = { machineKey: machine.machineId, machineLabel: machine.displayName,
+          shiftKey: JSON.stringify([machine.siteId, shift.shift.shiftId]), shiftLabel: shift.shift.shiftId + " · " + machine.siteId };
         try {
           const {result, quantityUnit} = await readShiftTargetAchievement(machine, shift, controller.signal);
-          rows.push({occurrenceKey, result, quantityUnit});
+          rows.push({...group, occurrenceKey, result, quantityUnit});
         } catch {
-          rows.push({occurrenceKey, quantityUnit: "", result: {state:"unavailable", reason:"ReadFailed"}});
+          rows.push({...group, occurrenceKey, quantityUnit: "", result: {state:"unavailable", reason:"ReadFailed"}});
         }
       }
-      if (!controller.signal.aborted) setDaily({key: dailyKey, result: aggregateDailyProduction(rows)});
+      if (!controller.signal.aborted) setDaily({key: dailyKey, result: aggregateDailyProduction(rows), rows});
     })();
     return () => controller.abort();
   }, [dailyKey]);
@@ -70,6 +73,7 @@ export function ManagementProductionReport({ occurrences }: { readonly occurrenc
         <progress max={100} value={Math.min(100, dailyResult.percent)} aria-label="Production target achievement" /></dd>
       <dt>Compared occurrences</dt><dd>{dailyResult.occurrences}</dd>
     </dl>}
+    {daily?.key === dailyKey && <ProductionComparisonGraphs rows={daily.rows} />}
     <h3>Shift production report</h3>
     <p>Selected machine and shift occurrences. Accepted production is not necessarily good quantity. Missing evidence is not zero.</p>
     <button type="button" onClick={() => setAttempt(n => n + 1)}>{attempt ? "Refresh production report" : "Load production report"}</button>
