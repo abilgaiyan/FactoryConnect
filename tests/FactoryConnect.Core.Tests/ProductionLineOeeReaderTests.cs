@@ -59,6 +59,40 @@ public sealed class ProductionLineOeeReaderTests
         await Assert.ThrowsAsync<InvalidDataException>(() => reader.ReadFactoryAsync(query, default).AsTask());
     }
 
+    [Fact]
+    public async Task HistoricalFactoryRetainsMissingEvidenceAcrossDays()
+    {
+        var (query, row) = Fixture();
+        var day = new ProductionDayId(row.ProductionDayId.SiteId, new DateOnly(2026, 12, 2));
+        var start = new DateTimeOffset(2026, 12, 2, 0, 0, 0, TimeSpan.Zero);
+        var shift = new ShiftOccurrenceId(day.SiteId, new ShiftScheduleAssignmentId("assignment"),
+            new ShiftId("shift"), start, start.AddHours(8));
+        var other = new ProductionDayShiftOperationalMetricReport(row.Source, day,
+            row.ProductionLineId, shift, row.ContextKey, null, []);
+        var selection = new ProductionDayShiftOperationalMetricQuery(
+            [.. query.Sources, new ProductionDayShiftReportingSource(row.Source, day)], query.ContextKey);
+        var reader = new ProductionLineOeeReader(new Rows([row, other]), new AggregateOeeEvidenceReader(null!));
+        var result = Assert.Single(await reader.ReadHistoricalFactoryAsync(selection, default));
+        Assert.Equal(row.ProductionDayId.BusinessDate, result.From);
+        Assert.Equal(day.BusinessDate, result.Through);
+        Assert.Equal(2, result.ExpectedOccurrences);
+        Assert.Equal(0, result.QualifiedOccurrences);
+        Assert.Null(result.Metrics.Oee);
+        var incomplete = new ProductionLineOeeReader(new Rows([row]), new AggregateOeeEvidenceReader(null!));
+        Assert.Empty(await incomplete.ReadHistoricalFactoryAsync(selection, default));
+    }
+
+    [Fact]
+    public async Task HistoricalFactoryRejectsNoncontiguousDates()
+    {
+        var (query, row) = Fixture();
+        var day = new ProductionDayId(row.ProductionDayId.SiteId, new DateOnly(2026, 12, 3));
+        var selection = new ProductionDayShiftOperationalMetricQuery(
+            [.. query.Sources, new ProductionDayShiftReportingSource(row.Source, day)], query.ContextKey);
+        var reader = new ProductionLineOeeReader(new Rows([]), new AggregateOeeEvidenceReader(null!));
+        await Assert.ThrowsAsync<ArgumentException>(() => reader.ReadHistoricalFactoryAsync(selection, default).AsTask());
+    }
+
     private static (ProductionDayShiftOperationalMetricQuery, ProductionDayShiftOperationalMetricReport) Fixture()
     {
         var site = new SiteId("site");
