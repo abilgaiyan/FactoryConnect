@@ -1,0 +1,55 @@
+import { useEffect, useState } from "react";
+import { readHistoricalProduction } from "../application/historical-production-reader.ts";
+import { readShiftTargetAchievement } from "./SupervisorTargetAchievement.tsx";
+import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
+import type { ReportingClient } from "../api/reporting/index.ts";
+import { formatReportDate } from "./date-formatting.ts";
+
+type Report = Awaited<ReturnType<typeof readHistoricalProduction>>;
+export function HistoricalProductionPanel({rows,from,through,client}: {
+  rows:readonly RangeRow[]; from:string; through:string; client:ReportingClient;
+}) {
+  const sources = [...new Map(rows.map(r=>[JSON.stringify([r.source.machineId,r.source.processorId,r.source.siteId]),r.source])).values()];
+  const eligible = sources.length > 0 && selectedDays(from,through).length <= 31 && rows.length <= 300 &&
+    new Set(sources.map(s=>s.machineId.toLowerCase())).size === sources.length;
+  const [attempt,setAttempt] = useState(0);
+  const [state,setState] = useState<{attempt:number;report?:Report;error?:string}>();
+  useEffect(()=>{
+    if (!attempt || !eligible) return;
+    const controller = new AbortController();
+    void readHistoricalProduction(from,through,sources,client,readShiftTargetAchievement,controller.signal)
+      .then(report=>{if(!controller.signal.aborted) setState({attempt,report});})
+      .catch(error=>{if(!controller.signal.aborted) setState({attempt,error:error instanceof Error?error.message:"Request failed"});});
+    return ()=>controller.abort();
+  },[attempt,rows,from,through,client,eligible]);
+  const current = state?.attempt===attempt?state:undefined;
+  const report = current?.report;
+  const calculated = report?.daily.flatMap(d=>d.result.state==="calculated"?[d.result]:[])??[];
+  const comparable = calculated.length>0 && new Set(calculated.map(d=>d.quantityUnit)).size===1;
+  const scale = Math.max(1,...calculated.flatMap(d=>[d.planned,d.accepted]));
+  return <section aria-label="Historical production report">
+    <h2>Historical production — selected machines</h2>
+    <p>Planned versus accepted production, not good quantity or OEE Performance. Missing evidence is not zero.</p>
+    {!eligible && <p>Select at most 31 days, 300 source/day combinations and one reporting source per machine.</p>}
+    <button type="button" disabled={!eligible || (!!attempt&&!current)} onClick={()=>setAttempt(n=>n+1)}>
+      {attempt?"Refresh historical production":"Load historical production"}</button>
+    {!!attempt&&!current&&<p role="status">Loading historical production…</p>}
+    {current?.error&&<p role="alert">Historical production unavailable: {current.error}</p>}
+    {report&&<>
+      <p>Roster coverage: {report.coveredDays} of {report.expectedDays} days; qualified production: {report.qualifiedDays} days.</p>
+      {report.total.state==="calculated"?<dl>
+        <dt>Planned</dt><dd>{report.total.planned} {report.total.quantityUnit}</dd>
+        <dt>Accepted</dt><dd>{report.total.accepted} {report.total.quantityUnit}</dd>
+        <dt>Shortfall</dt><dd>{report.total.shortfall} {report.total.quantityUnit}</dd>
+        <dt>Achievement</dt><dd>{report.total.percent.toFixed(2)}%</dd>
+      </dl>:<p>Period totals unavailable: {report.total.reason}</p>}
+      <table><caption>Daily planned versus accepted production</caption><thead><tr><th>Day</th><th>Planned</th><th>Accepted</th><th>Shortfall</th><th>Achievement</th></tr></thead>
+      <tbody>{report.daily.map(({day,result})=><tr key={day}><td>{formatReportDate(day)}</td>
+        {result.state==="calculated"?<>
+          <td>{result.planned} {result.quantityUnit}{comparable&&<meter min={0} max={scale} value={result.planned} aria-label={day+" planned"}/>}</td>
+          <td>{result.accepted} {result.quantityUnit}{comparable&&<meter min={0} max={scale} value={result.accepted} aria-label={day+" accepted"}/>}</td>
+          <td>{result.shortfall}</td><td>{result.percent.toFixed(2)}%</td>
+        </>:<td colSpan={4}>Unavailable: {result.reason}</td>}</tr>)}</tbody></table>
+    </>}
+  </section>;
+}
