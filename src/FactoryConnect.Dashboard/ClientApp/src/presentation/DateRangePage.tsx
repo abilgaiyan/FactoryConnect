@@ -1,3 +1,4 @@
+import { HistoricalOeePanel } from "./HistoricalOeePanel.tsx";
 import { reportPeriod } from '../application/report-period-presets.ts';
 import { exportRangeCsv } from '../application/range-csv-export.ts';
 import { formatRatioAsPercentage } from '../application/production-day-metric-formatting.ts';
@@ -73,7 +74,7 @@ export function DateRangePage({ runtime }: {
         values.push(row);
         series.set(key, values);
     }
-    return <section className="fleet-range"><h1>Date-range results and trends</h1><p>Ongoing day: Undetermined — calendar provenance unavailable. Range ratios withheld — operand evidence unavailable.</p>
+    return <section className="fleet-range"><h1>Date-range results and trends</h1><p>Ongoing day: Undetermined — calendar provenance unavailable. Weighted period totals are available separately for qualified shift evidence.</p>
     <p>Selection limit: {maximumRangeDays} inclusive days and {maximumSourceDays} reporting-source/day combinations. Each configured processor counts as a reporting source.</p>
     <div aria-label="Reporting period presets"><button type="button" onClick={() => selectPeriod("week")}>This calendar week</button> <button type="button" onClick={() => selectPeriod("month")}>This calendar month</button><p>Presets select civil dates only (Monday–Sunday for weeks). Edit dates for a custom period; existing source/day limits apply.</p></div>
     <form onSubmit={e => { e.preventDefault(); void submit(); }}><label>From <input type="date" required value={from} onChange={e => { invalidate(); setFrom(e.target.value); }}/></label>
@@ -82,6 +83,7 @@ export function DateRangePage({ runtime }: {
     <button type="submit">Load range</button></form>
     {state.kind === 'loading' && <p role="status">Loading all selected reporting pages…</p>}{state.kind === 'failure' && <p role="alert">Request failed: {state.error}. Presence or absence has not been established for this selection.</p>}
     {state.kind === 'success' && <button type="button" onClick={downloadCsv}>Export exact reporting CSV</button>}
+    {state.kind === 'success' && state.rows && <HistoricalOeePanel rows={state.rows} from={from} through={through}/>}
     {series.size > 0 && <label>Trend charts <select aria-label="Trend chart focus" value={trendFocus} onChange={e => setTrendFocus(e.target.value as 'oee' | 'all')}><option value="oee">OEE only</option><option value="all">All metrics</option></select></label>}
     {[...series].map(([key, values]) => <section key={key}><h2>{values[0]!.source.displayName} — processor {values[0]!.source.processorId}</h2><p>Machine {values[0]!.source.machineId}; site {values[0]!.source.siteId}</p><p aria-label="Historical OEE reporting coverage">{(() => {
         const calculated = values.filter(row => row.items.some(item =>

@@ -29,7 +29,7 @@ test('fleet route exposes metadata conflict and keeps read-as-of evidence after 
     assert.match(h.document.body.textContent, /09\/10\/2026 05:30:00 IST/);
     assert.equal(h.document.querySelector("aside time").getAttribute("datetime"), evidence.evidence.readAsOf);
 });
-test('range route renders separate sources, exact decimal/revision, missing days, gaps and withheld totals', async (t) => {
+test('range route renders separate sources, exact decimal/revision, missing days, gaps and on-demand weighted totals', async (t) => {
     const r = runtime([source, { ...source, processorId: 'p2' }]);
     r.reportingClient.queryProductionDayMetrics = async (req) => ({ items: req.fromInclusive === '2026-10-09' ? [{ ...item, processorId: req.sources[0].processorId }] : [], continuationToken: null });
     const h = await mountInDom(React.createElement(App, { runtime: r }), 'http://factory-dashboard/reports/range');
@@ -45,7 +45,13 @@ test('range route renders separate sources, exact decimal/revision, missing days
     assert.match(text, /18446744073709551615/);
     assert.match(text, /No reporting result/);
     assert.match(text, /Undetermined/);
-    assert.match(text, /ratios withheld/);
+    assert.match(text, /Weighted period totals are available separately for qualified shift evidence/);
+    const weighted = h.document.querySelector('[aria-label="Historical weighted OEE"]');
+    assert.ok(weighted);
+    assert.match(weighted.textContent, /Load weighted OEE/);
+    assert.equal(weighted.querySelector('dl'), null);
+    assert.equal(weighted.querySelector('progress'), null);
+    assert.equal(weighted.querySelector('[role="status"]'), null);
     assert.equal(h.document.querySelectorAll('circle').length, 0); // OEE-only default; fixture has Availability.
     const focus = h.document.querySelector('select[aria-label="Trend chart focus"]');
     assert.equal(focus.value, 'oee');
