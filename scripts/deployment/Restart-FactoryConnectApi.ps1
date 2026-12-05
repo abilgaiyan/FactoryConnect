@@ -101,7 +101,7 @@ function Start-OwnedProcess {
     param([string]$Name,[string]$Executable,[hashtable]$Environment,[string]$Log)
     $saved=@{}
     try {
-        # Removed source-array entries must not survive through an operator shell's inherited environment.
+        # Removed configuration entries must not survive through an operator shell's inherited environment.
         foreach ($entry in [Environment]::GetEnvironmentVariables('Process').GetEnumerator()) {
             $key=[string]$entry.Key
             if ($key -match '^(Api(__|:)|Persistence(__|:)|PersistenceProviders(__|:)|MTConnect(__|:)|CurrentState(__|:)|Commissioning(__|:)|Supervisor[^_:]*(__|:)|Urls$|ASPNETCORE_URLS$|DOTNET_URLS$)') {
@@ -259,7 +259,7 @@ try {
     $terminationConfirmed=$true;$apiRecord=$null;$apiState='Absent';$phase='AbsencePublication'
     Write-JsonFileAtomic $runtimePath (New-ApiRestartRuntime 'ApiRestarting' $phase)
     Assert-PreservedRuntime
-    if ($RecoverAbsentApi) { Assert-ApiAbsent }
+    Assert-ApiAbsent
     $phase='LaunchIntent'
     Write-JsonFileAtomic $intentPath ([ordered]@{
         schemaVersion='1.0';attemptId=$attempt;processName='api';operation='ApiRestart'
