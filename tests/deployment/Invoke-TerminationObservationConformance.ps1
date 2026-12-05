@@ -12,8 +12,23 @@ function Parse([string]$Path) {
 }
 $deployAst=Parse $deploy; $runtimeAst=Parse $runtime; [void](Parse $helper)
 . $helper
+# Exercise the actual request wrapper before replacing it with the fixture.
+& {
+    $script:stopRequest = $null
+    function Stop-Process {
+        param($InputObject,[switch]$Force,$ErrorAction)
+        $script:stopRequest = @{Process=$InputObject;Force=$Force.IsPresent;ErrorAction=$ErrorAction}
+    }
+    $target = [pscustomobject]@{Id=42}
+    Request-FactoryConnectTermination $target
+    if (-not $script:stopRequest.Force -or
+        $script:stopRequest.ErrorAction -ne 'Stop' -or
+        -not [object]::ReferenceEquals($target,$script:stopRequest.Process)) {
+        throw 'Owned termination must suppress confirmation and preserve exact process identity.'
+    }
+}
 $ShutdownTimeoutSeconds=2
-$results=[ordered]@{}
+$results=[ordered]@{NoninteractiveRequest='PASS'}
 function Assert-True([bool]$Value,[string]$Message){if(-not $Value){throw $Message}}
 function Case([string]$Name,[scriptblock]$Body){& $Body;$results[$Name]='PASS';Write-Host "$Name PASS"}
 function New-Proof {
