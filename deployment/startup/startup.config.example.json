@@ -19,5 +19,6 @@
   ],
   "enableDashboardRecovery": false,
   "dashboardRecoveryMachineId": "",
-  "dashboardRecoveryProcessorId": ""
+  "dashboardRecoveryProcessorId": "",
+  "enableApiRecovery": false
 }
