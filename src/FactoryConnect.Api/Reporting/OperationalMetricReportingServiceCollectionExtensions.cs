@@ -37,6 +37,8 @@ public static class OperationalMetricReportingServiceCollectionExtensions
         services.TryAddSingleton<ProductionLineOeeReader>();
         services.TryAddSingleton<QualityRejectionEvidenceReader>();
         services.TryAddSingleton<QualityRejectionReportReader>();
+        services.TryAddSingleton<AvailabilityLossEvidenceReader>();
+        services.TryAddSingleton<AvailabilityLossReportReader>();
 
         return services;
     }
