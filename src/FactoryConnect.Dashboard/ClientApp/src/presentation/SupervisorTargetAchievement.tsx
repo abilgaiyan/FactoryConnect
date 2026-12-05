@@ -34,7 +34,7 @@ function isAccepted(value: unknown): value is AcceptedShiftProduction {
     (a.operation === null || typeof a.operation === "string");
 }
 
-export async function readShiftTargetAchievement(machine: ShiftPerformanceMachine, shift: ShiftPerformanceShift, signal: AbortSignal) {
+export async function readShiftTargetAchievement(machine: Pick<ShiftPerformanceMachine, "machineId">, shift: Pick<ShiftPerformanceShift, "shift">, signal: AbortSignal) {
     const scope = shift.shift;
     const base = `/api/supervisor/v1/machines/${encodeURIComponent(machine.machineId)}`;
     const targetQuery = new URLSearchParams({
