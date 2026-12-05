@@ -34,6 +34,10 @@ function Get-RecordedProcessState {
     }
     [pscustomobject]@{State=$state;Process=$null}
 }
+function Get-Process {
+    param($ErrorAction)
+    if ($proof.fault -eq 'ForeignDashboard') { [pscustomobject]@{ProcessName='FactoryConnect.Dashboard'} }
+}
 function Wait-HttpOk {
     param([string]$Uri,[int]$TimeoutSeconds)
     $proof.events.Add('Health')
@@ -130,10 +134,10 @@ function New-Proof([string]$Fault='') {
 }
 function Read-ProofRuntime { Get-Content -Raw (Join-Path $proof.root 'deployment/runtime.json') | ConvertFrom-Json }
 function Write-ProofRuntime($Value) { $Value | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $proof.root 'deployment/runtime.json') }
-function Invoke-Proof([bool]$ExpectFailure=$false) {
+function Invoke-Proof([bool]$ExpectFailure=$false,[switch]$RecoverAbsentDashboard) {
     $failed=$false
     $proof.lastError=''
-    try { & $operation -InstallRoot $proof.root -MachineId 00000000-0000-0000-0000-000000000001 -ExpectedProcessorId operational-metrics:00000000-0000-0000-0000-000000000001:builtins-v1-availability-containment-v1 -DashboardStabilizationSeconds 1 -HealthTimeoutSeconds 1 -ShutdownTimeoutSeconds 1 | Out-Null }
+    try { & $operation -RecoverAbsentDashboard:$RecoverAbsentDashboard -InstallRoot $proof.root -MachineId 00000000-0000-0000-0000-000000000001 -ExpectedProcessorId operational-metrics:00000000-0000-0000-0000-000000000001:builtins-v1-availability-containment-v1 -DashboardStabilizationSeconds 1 -HealthTimeoutSeconds 1 -ShutdownTimeoutSeconds 1 | Out-Null }
     catch { $failed=$true; $proof.lastError=$_.Exception.Message }
     Assert-True ($failed -eq $ExpectFailure) "Unexpected operation outcome; expectedFailure=$ExpectFailure; error=$($proof.lastError)."
 }
@@ -145,9 +149,9 @@ function Assert-Preserved {
     }
     Assert-True ($value.deploymentAttemptId -eq 'original-deployment' -and $value.migrationOutcome -eq 'Succeeded' -and $value.databaseMayHaveChanged) 'Deployment evidence was overwritten.'
 }
-function Assert-Rejected {
+function Assert-Rejected([switch]$RecoverAbsentDashboard) {
     $before=Get-Content -Raw (Join-Path $proof.root 'deployment/runtime.json')
-    Invoke-Proof $true
+    Invoke-Proof $true -RecoverAbsentDashboard:$RecoverAbsentDashboard
     Assert-True (-not $proof.events.Contains('StopDashboard') -and -not $proof.events.Contains('LaunchDashboard')) 'Preflight mutated a process.'
     Assert-True ($before -ceq (Get-Content -Raw (Join-Path $proof.root 'deployment/runtime.json'))) 'Rejection changed runtime evidence.'
 }
@@ -262,6 +266,20 @@ try {
         $v | Add-Member -MemberType NoteProperty -Name processStates -Value @{extension='preserve';edge='Owned';api='Owned';dashboard='Owned'}
         Write-ProofRuntime $v; Invoke-Proof; Assert-Preserved
         Assert-True ((Read-ProofRuntime).processStates.extension -ceq 'preserve') 'Unrelated process state extension was lost.'
+    }
+    Invoke-Case D15 {
+        $proof=New-Proof; $proof.live.Remove(101)
+        Invoke-Proof -RecoverAbsentDashboard; Assert-Preserved
+        $v=Read-ProofRuntime
+        Assert-True ($v.deploymentStatus -eq 'Succeeded' -and $v.dashboard.pid -ne 101 -and -not $proof.events.Contains('StopDashboard')) 'Absent recovery failed or attempted termination.'
+        $proof=New-Proof; Assert-Rejected -RecoverAbsentDashboard
+        $proof=New-Proof 'ForeignDashboard'; $proof.live.Remove(101); Assert-Rejected -RecoverAbsentDashboard
+        $proof=New-Proof; $proof.live.Remove(101); Assert-Rejected
+        foreach ($barrier in @('maintenance.flag','supervisor-configuration.intent.json')) {
+            $proof=New-Proof; $proof.live.Remove(101)
+            Set-Content (Join-Path $proof.root "deployment/$barrier") 'hold'
+            Assert-Rejected -RecoverAbsentDashboard
+        }
     }
     Invoke-Case D13 {
         foreach ($fault in @('Processor','ExpectedProcessor','Machine','MalformedJson','Placeholders','Timeout')) {
