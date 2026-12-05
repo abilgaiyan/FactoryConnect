@@ -24,6 +24,8 @@ function Log([string]$message) { $fixture.logs.Add($message) }
     $oldSystemRoot=$env:SystemRoot
     if (-not $env:SystemRoot) { $env:SystemRoot=$root }
     function Run-Case($roles,[bool]$enabled,[bool]$check,[bool]$maintenance,[bool]$valid,[int]$expected) {
+        $budget=Join-Path $root 'deployment/startup-recovery-budget.json'
+        if ([IO.File]::Exists($budget)) { [IO.File]::Delete($budget) }
         $cfg.enableDashboardRecovery=$enabled
         $cfg.dashboardRecoveryProcessorId=if($valid){"operational-metrics:${machine}:builtins-v1"}else{'invalid'}
         $cfg | ConvertTo-Json -Depth 8 | Set-Content $configPath
@@ -31,6 +33,14 @@ function Log([string]$message) { $fixture.logs.Add($message) }
         & $operation -ConfigPath $configPath -CheckOnly:$check | Out-Null
         if(@($fixture.logs | Where-Object { $_ -like 'ERROR cycle:*' }).Count -gt 0){throw ($fixture.logs -join '; ')}
         if($fixture.launches.Count -ne $expected){throw "Expected $expected launches; got $($fixture.launches.Count): $($fixture.logs -join '; ')"}
+        if ($expected -eq 3) {
+            $fixture.launches.Clear()
+            & $operation -ConfigPath $configPath | Out-Null
+            if ($fixture.launches.Count -ne 0) { throw 'Watcher restart bypassed persistent budget.' }
+            [IO.File]::WriteAllText($budget,'{broken')
+            & $operation -ConfigPath $configPath | Out-Null
+            if ($fixture.launches.Count -ne 0) { throw 'Corrupt budget allowed launch.' }
+        }
         foreach($arg in $fixture.launches){if($arg -notmatch '-RecoverAbsentDashboard' -or $arg -notmatch [regex]::Escape($machine)){throw "Unexpected launch: $arg"}}
     }
     Run-Case @('Edge','Api') $true $false $false $true 3
