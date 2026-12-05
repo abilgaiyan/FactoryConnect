@@ -52,7 +52,10 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
         <button type="button" onClick={() => { setLineFilter(""); setMachineFilter(""); setShiftFilter(""); }}>Reset filters</button>
       </div>}
       {showFilters && <p id="shift-filter-scope" className="report-scope-note">The shift filter includes every occurrence with that identifier. KPI cards appear only when exactly one machine and shift occurrence remains.</p>}
-      <p className="report-scope-note">Each result belongs to one machine and exact shift interval. Group totals are not calculated.</p>
+      <p className="report-scope-note">Each shift result belongs to one machine and exact shift interval. Aggregate panels use separate qualified evidence queries.</p>
+      {showFilters && machines.some(machine => machine.shifts.length > 0) && <ProductionLineOeePanel level="factory"
+        key={JSON.stringify(["factory", overview.productionDay, machines.map(machine => [machineKey(machine), machine.siteId])])}
+        sources={machines.map(machine => ({ machineId: machine.machineId, processorId: machine.processorId, siteId: machine.siteId, businessDate: overview.productionDay }))} />}
       {showFilters && lineMachines.some(machine => (!machineFilter || machineKey(machine) === machineFilter) && machine.shifts.length > 0) && <ProductionLineOeePanel key={JSON.stringify([overview.productionDay, lineFilter, machineFilter, machines.map(machineKey)])}
         sources={lineMachines.filter(machine => !machineFilter || machineKey(machine) === machineFilter)
           .map(machine => ({ machineId: machine.machineId, processorId: machine.processorId, siteId: machine.siteId, businessDate: overview.productionDay }))} />}
