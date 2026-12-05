@@ -14,6 +14,14 @@ public sealed record HistoricalFactoryOeeReport(
     SiteId SiteId, DateOnly From, DateOnly Through, int ExpectedOccurrences,
     int QualifiedOccurrences, AggregateOeeResult Metrics);
 
+public sealed record HistoricalMachineOeeReport(
+    SiteId SiteId, MachineId MachineId, DateOnly From, DateOnly Through,
+    int ExpectedOccurrences, int QualifiedOccurrences, AggregateOeeResult Metrics);
+
+public sealed record HistoricalLineOeeReport(
+    SiteId SiteId, ProductionLineId ProductionLineId, DateOnly From, DateOnly Through,
+    int ExpectedOccurrences, int QualifiedOccurrences, AggregateOeeResult Metrics);
+
 /// <summary>Aggregates the requested machine roster, not an inferred complete factory inventory.</summary>
 public sealed class ProductionLineOeeReader(
     IProductionDayShiftOperationalMetricReader shifts,
@@ -42,6 +50,44 @@ public sealed class ProductionLineOeeReader(
     public async ValueTask<IReadOnlyList<HistoricalFactoryOeeReport>> ReadHistoricalFactoryAsync(
         ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken)
     {
+        ValidateHistoricalSelection(query);
+        var rows = await ReadOperandsAsync(query, cancellationToken);
+        return rows.GroupBy(x => x.Report.ProductionDayId.SiteId)
+            .Select(group => new HistoricalFactoryOeeReport(group.Key,
+                group.Min(x => x.Report.ProductionDayId.BusinessDate),
+                group.Max(x => x.Report.ProductionDayId.BusinessDate),
+                group.Count(), group.Count(x => x.Operands is not null),
+                AggregateOeeCalculator.Calculate(group.Select(x => x.Operands).ToArray()))).ToArray();
+    }
+
+    public async ValueTask<IReadOnlyList<HistoricalMachineOeeReport>> ReadHistoricalMachinesAsync(
+        ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken)
+    {
+        ValidateHistoricalSelection(query);
+        var rows = await ReadOperandsAsync(query, cancellationToken);
+        return rows.GroupBy(x => (x.Report.ProductionDayId.SiteId, x.Report.Source.MachineId))
+            .Select(group => new HistoricalMachineOeeReport(group.Key.SiteId, group.Key.MachineId,
+                group.Min(x => x.Report.ProductionDayId.BusinessDate),
+                group.Max(x => x.Report.ProductionDayId.BusinessDate),
+                group.Count(), group.Count(x => x.Operands is not null),
+                AggregateOeeCalculator.Calculate(group.Select(x => x.Operands).ToArray()))).ToArray();
+    }
+
+    public async ValueTask<IReadOnlyList<HistoricalLineOeeReport>> ReadHistoricalLinesAsync(
+        ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken)
+    {
+        ValidateHistoricalSelection(query);
+        var rows = await ReadOperandsAsync(query, cancellationToken);
+        return rows.GroupBy(x => (x.Report.ProductionDayId.SiteId, x.Report.ProductionLineId))
+            .Select(group => new HistoricalLineOeeReport(group.Key.SiteId, group.Key.ProductionLineId,
+                group.Min(x => x.Report.ProductionDayId.BusinessDate),
+                group.Max(x => x.Report.ProductionDayId.BusinessDate),
+                group.Count(), group.Count(x => x.Operands is not null),
+                AggregateOeeCalculator.Calculate(group.Select(x => x.Operands).ToArray()))).ToArray();
+    }
+
+    private static void ValidateHistoricalSelection(ProductionDayShiftOperationalMetricQuery query)
+    {
         ArgumentNullException.ThrowIfNull(query);
         // Require a rectangular, contiguous selection per site: every selected source
         // must be represented on every requested production day.
@@ -52,13 +98,6 @@ public sealed class ProductionLineOeeReader(
                 site.GroupBy(x => x.Source).Any(g => g.Count() != dates.Length))
                 throw new ArgumentException("Historical reporting requires contiguous dates and complete source/day selection.", nameof(query));
         }
-        var rows = await ReadOperandsAsync(query, cancellationToken);
-        return rows.GroupBy(x => x.Report.ProductionDayId.SiteId)
-            .Select(group => new HistoricalFactoryOeeReport(group.Key,
-                group.Min(x => x.Report.ProductionDayId.BusinessDate),
-                group.Max(x => x.Report.ProductionDayId.BusinessDate),
-                group.Count(), group.Count(x => x.Operands is not null),
-                AggregateOeeCalculator.Calculate(group.Select(x => x.Operands).ToArray()))).ToArray();
     }
 
     private async ValueTask<IReadOnlyList<(ProductionDayShiftOperationalMetricReport Report, AggregateOeeOperands? Operands)>> ReadOperandsAsync(
