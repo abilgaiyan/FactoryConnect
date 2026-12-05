@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ManagementProductionReport } from "./ManagementProductionReport.tsx";
 import { ProductionLineOeePanel } from "./ProductionLineOeePanel.tsx";
 import { SupervisorDemoOee } from "./SupervisorDemoOee.tsx";
 import { formatReportDate, formatReportTimestamp } from "./date-formatting.ts";
@@ -59,6 +60,7 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
       {showFilters && lineMachines.some(machine => (!machineFilter || machineKey(machine) === machineFilter) && machine.shifts.length > 0) && <ProductionLineOeePanel key={JSON.stringify([overview.productionDay, lineFilter, machineFilter, machines.map(machineKey)])}
         sources={lineMachines.filter(machine => !machineFilter || machineKey(machine) === machineFilter)
           .map(machine => ({ machineId: machine.machineId, processorId: machine.processorId, siteId: machine.siteId, businessDate: overview.productionDay }))} />}
+      {showFilters && selected.length > 0 && <ManagementProductionReport key={JSON.stringify([overview.productionDay, lineFilter, machineFilter, shiftFilter, selected.map(x => [machineKey(x.machine), x.shift.shift])])} occurrences={selected} />}
       {showFilters && selected.length === 1 && <SupervisorDemoOee key={JSON.stringify([selected[0]!.machine.machineId, selected[0]!.shift.shift, selected[0]!.shift.sourceRevision])} machine={selected[0]!.machine} occurrence={selected[0]!.shift} />}
       {showFilters && selected.length !== 1 && <p className="report-scope-note">Select one machine and shift to view detailed OEE metrics.</p>}
       {selected.length > 0 && <details className="performance-evidence" aria-label="OEE reporting coverage">
