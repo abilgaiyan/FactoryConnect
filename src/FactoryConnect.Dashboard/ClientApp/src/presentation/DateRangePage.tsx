@@ -1,3 +1,4 @@
+import { HistoricalProductionPanel } from "./HistoricalProductionPanel.tsx";
 import { HistoricalOeePanel } from "./HistoricalOeePanel.tsx";
 import { reportPeriod } from '../application/report-period-presets.ts';
 import { exportRangeCsv } from '../application/range-csv-export.ts';
@@ -84,6 +85,7 @@ export function DateRangePage({ runtime }: {
     {state.kind === 'loading' && <p role="status">Loading all selected reporting pages…</p>}{state.kind === 'failure' && <p role="alert">Request failed: {state.error}. Presence or absence has not been established for this selection.</p>}
     {state.kind === 'success' && <button type="button" onClick={downloadCsv}>Export exact reporting CSV</button>}
     {state.kind === 'success' && state.rows && <HistoricalOeePanel rows={state.rows} from={from} through={through}/>}
+    {state.kind === 'success' && state.rows && <HistoricalProductionPanel rows={state.rows} from={from} through={through} client={runtime.reportingClient}/>}
     {series.size > 0 && <label>Trend charts <select aria-label="Trend chart focus" value={trendFocus} onChange={e => setTrendFocus(e.target.value as 'oee' | 'all')}><option value="oee">OEE only</option><option value="all">All metrics</option></select></label>}
     {[...series].map(([key, values]) => <section key={key}><h2>{values[0]!.source.displayName} — processor {values[0]!.source.processorId}</h2><p>Machine {values[0]!.source.machineId}; site {values[0]!.source.siteId}</p><p aria-label="Historical OEE reporting coverage">{(() => {
         const calculated = values.filter(row => row.items.some(item =>
