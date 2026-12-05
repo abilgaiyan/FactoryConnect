@@ -25,6 +25,16 @@ public sealed class QualityRejectionCalculatorTests
     }
 
     [Fact]
+    public void ConfirmedZeroDoesNotDiluteQualifiedProduction()
+    {
+        var result = QualityRejectionCalculator.Calculate([new(0,0),new(95,100)]);
+        Assert.Equal(100m,result.TotalQuantity);
+        Assert.Equal(95m,result.GoodQuantity);
+        Assert.Equal(5m,result.RejectedQuantity);
+        Assert.Equal(0.95m,result.Quality);
+    }
+
+    [Fact]
     public void MissingOrInvalidEvidenceWithholdsTotals()
     {
         Assert.Null(QualityRejectionCalculator.Calculate([new(90,100),null]).TotalQuantity);
