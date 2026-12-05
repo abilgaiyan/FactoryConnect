@@ -23,3 +23,7 @@ The installer does not start the task or change existing tasks. Installation ref
 
 ## Known limitations
 This is a process-presence and HTTP-level supervisor, not a full ingestion-freshness monitor. A partially running application is left untouched for investigation. Runtime launcher is invoked only when all three app processes are absent. Task Scheduler retries a failed supervisor, but cannot by itself prove recovery of every acquisition process. Do not replace a running site-specific supervisor before a planned maintenance window.
+
+## Optional Dashboard-only recovery
+
+Set `enableDashboardRecovery` to true only after commissioning `dashboardRecoveryMachineId` and `dashboardRecoveryProcessorId` to an exact configured Dashboard source. The watcher invokes the selected release's `Restart-FactoryConnectDashboard.ps1 -RecoverAbsentDashboard` only when Edge and API are present and Dashboard is absent. The recovery authority validates ownership, configuration, maintenance barriers and health. CheckOnly never launches recovery. Three attempts per watcher lifetime are allowed; restarting the watcher resets this budget. Existing site watchers are not overwritten. Validate under SYSTEM before enabling on site.
