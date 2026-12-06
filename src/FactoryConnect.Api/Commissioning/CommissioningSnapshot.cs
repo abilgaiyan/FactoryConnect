@@ -25,6 +25,22 @@ public static class CommissioningAccess
         !context.Request.Headers.Keys.Any(static key => key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase));
 }
 
+// Operational endpoints retain their explicit authorization policies and feature gates.
+// Only an explicitly configured transport peer may use the opt-in path.
+public static class SupervisorOperationalAccess
+{
+    public static bool Allows(HttpContext context, IConfiguration configuration) =>
+        CommissioningAccess.Allows(context, configuration) ||
+        (configuration.GetValue<bool>("Commissioning:Enabled") &&
+         configuration.GetValue<bool>("SupervisorOperationalAccess:EnableLanAccess") &&
+         context.User.Identity?.IsAuthenticated == true &&
+         IPAddress.TryParse(configuration["SupervisorOperationalAccess:TrustedDashboardAddress"], out var trusted) &&
+         context.Connection.RemoteIpAddress is { } remote &&
+         remote.MapToIPv6().Equals(trusted.MapToIPv6()) &&
+         !context.Request.Headers.ContainsKey("Forwarded") &&
+         !context.Request.Headers.Keys.Any(static key => key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)));
+}
+
 public sealed class CommissioningSnapshotReader(IConfiguration configuration) : IDisposable
 {
     private readonly SemaphoreSlim gate = new(1, 1);
