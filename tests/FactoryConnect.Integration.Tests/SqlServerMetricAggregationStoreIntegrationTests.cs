@@ -204,6 +204,37 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
     }
 
     [Fact]
+    public async Task DowntimeFactsRespectHistoricalRevisionAndPlannedMembership()
+    {
+        var machine = new MachineId(Guid.NewGuid());
+        var inputs = new SqlServerMetricInputStore(_fixture.ConnectionString);
+        var store = new SqlServerMetricAggregationStore(_fixture.ConnectionString);
+        async Task<PositionedMetricInputFact> Add(string key, int minute, bool planned)
+        {
+            var seed = CreateAppend(machine, $"downtime-{Guid.NewGuid():N}", 60m, minute);
+            var fact = seed.Fact with { Key = key, IsPlannedProductionTime = planned,
+                PlannedProductionScheduleAssignmentId = planned ? new("plan") : null };
+            return await inputs.AppendAsync(new DurableMetricInputAppend(seed.StreamId, fact,
+                seed.ShiftOccurrenceId, seed.ProductionDayId), CancellationToken.None);
+        }
+        var first = await Add(MetricInputFactKeys.StoppedDuration, 0, true);
+        var excluded = await Add(MetricInputFactKeys.StoppedDuration, 1, false);
+        var later = await Add(MetricInputFactKeys.IdleDuration, 2, true);
+        var processor = new MetricAggregationProcessorId($"downtime-{Guid.NewGuid():N}");
+        var early = new MetricAggregationCheckpoint(processor, first.StreamId, excluded.Position);
+        var late = new MetricAggregationCheckpoint(processor, first.StreamId, later.Position);
+        await store.CommitAsync(new MetricAggregationCommit(processor, null, early, [first, excluded]), CancellationToken.None);
+        await store.CommitAsync(new MetricAggregationCommit(processor, early, late, [later]), CancellationToken.None);
+        var historical = await store.ReadShiftDowntimeFactsAsync(early, first.ShiftOccurrenceId, CancellationToken.None);
+        Assert.Equal(first, Assert.Single(historical));
+        var current = await store.ReadShiftDowntimeFactsAsync(late, first.ShiftOccurrenceId, CancellationToken.None);
+        Assert.Equal(2, current.Count);
+        Assert.Contains(first, current);
+        Assert.Contains(later, current);
+        Assert.DoesNotContain(excluded, current);
+    }
+
+    [Fact]
     public async Task RevisionedSnapshotUsesExactLedgerRevisionAndHistoricalContributions()
     {
         var machineId = new MachineId(Guid.NewGuid());
