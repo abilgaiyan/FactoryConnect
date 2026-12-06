@@ -17,7 +17,8 @@ public static class ShiftDowntimeReconciliation
         ArgumentNullException.ThrowIfNull(published);
         var stops = ApprovedDowntimeActivityQualifier.Qualify(machineId,stream,processor,
             evaluatedThrough,activity,approved);
-        if (stops is null || published.RunningSeconds < 0 ||
+        if (stops is null || !DowntimeShiftCoverage.IsComplete(shiftStart,shiftEnd,planned,activity) ||
+            published.RunningSeconds < 0 ||
             published.PlannedSeconds < published.RunningSeconds)
             return null;
         // Unknown activity is not evidence of downtime. Idle remains unclassified unless
