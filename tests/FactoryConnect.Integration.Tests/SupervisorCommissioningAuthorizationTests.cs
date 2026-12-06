@@ -24,15 +24,26 @@ public sealed class SupervisorCommissioningAuthorizationTests
     [InlineData("Administrator", true, false, true, false, HttpStatusCode.Forbidden)]
     [InlineData("Supervisor", true, true, false, false, HttpStatusCode.Forbidden)]
     [InlineData("Administrator", true, true, true, true, HttpStatusCode.Forbidden)]
+    [InlineData("Supervisor", true, true, false, false, HttpStatusCode.ServiceUnavailable, true, "192.0.2.10")]
+    [InlineData("Administrator", true, true, false, false, HttpStatusCode.ServiceUnavailable, true, "192.0.2.10")]
+    [InlineData("Manager", true, true, false, false, HttpStatusCode.Forbidden, true, "192.0.2.10")]
+    [InlineData(null, true, true, false, false, HttpStatusCode.Unauthorized, true, "192.0.2.10")]
+    [InlineData("Supervisor", true, true, false, false, HttpStatusCode.Forbidden, true, "192.0.2.11")]
+    [InlineData("Supervisor", true, true, false, true, HttpStatusCode.Forbidden, true, "192.0.2.10")]
+    [InlineData("Supervisor", false, true, false, false, HttpStatusCode.Forbidden, true, "192.0.2.10")]
+    [InlineData("Supervisor", true, false, false, false, HttpStatusCode.Forbidden, true, "192.0.2.10")]
+    [InlineData("Supervisor", true, true, false, false, HttpStatusCode.Forbidden, true, "invalid")]
     public async Task EntryRequiresAuthorizedLocalCommissioning(
         string? role, bool commissioning, bool writes, bool loopback, bool forwarded,
-        HttpStatusCode expected)
+        HttpStatusCode expected, bool lan = false, string? trustedAddress = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Commissioning:Enabled"] = commissioning.ToString(),
+            ["SupervisorOperationalAccess:EnableLanAccess"] = lan.ToString(),
+            ["SupervisorOperationalAccess:TrustedDashboardAddress"] = trustedAddress,
             ["SupervisorLocalEntry:EnableWrites"] = writes.ToString(),
             ["SupervisorLocalEntry:WriteConnectionString"] = ""
         });
