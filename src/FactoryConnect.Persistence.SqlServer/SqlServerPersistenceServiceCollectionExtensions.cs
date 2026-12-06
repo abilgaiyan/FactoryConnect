@@ -1,4 +1,5 @@
 using FactoryConnect.Abstractions;
+using FactoryConnect.Core.Metrics;
 using FactoryConnect.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,6 +20,9 @@ public static class SqlServerPersistenceServiceCollectionExtensions
         var configurationSnapshot = new Lazy<SqlServerPersistenceConfigurationSnapshot>(
             () => SqlServerPersistenceConfigurationSnapshot.Create(configuration),
             LazyThreadSafetyMode.ExecutionAndPublication);
+
+        services.AddSingleton<IHistoricalShiftDowntimeReader>(provider => new SqlServerHistoricalShiftDowntimeReader(
+            configurationSnapshot.Value.ConnectionString, provider.GetRequiredService<AvailabilityLossEvidenceReader>()));
 
         return services.AddPersistenceProvider(
             new PersistenceProviderRegistration(
