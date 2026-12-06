@@ -3,7 +3,8 @@ param(
     [string]$InstallRoot = 'D:\FactoryConnect',
     [Parameter(Mandatory=$true)][string]$BackupDirectory,
     [Parameter(Mandatory=$true)][string]$CandidateDirectory,
-    [switch]$Activate
+    [switch]$Activate,
+    [switch]$RequireLanAccess
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -11,7 +12,7 @@ $root = [IO.Path]::GetFullPath($InstallRoot).TrimEnd([IO.Path]::DirectorySeparat
 $deployment = Join-Path $root 'deployment'
 $preflight = Join-Path $PSScriptRoot 'Test-FactoryConnectSupervisorActivation.ps1'
 if (-not $Activate) {
-    & $preflight -InstallRoot $root -BackupDirectory $BackupDirectory -CandidateDirectory $CandidateDirectory
+    & $preflight -InstallRoot $root -BackupDirectory $BackupDirectory -CandidateDirectory $CandidateDirectory -RequireLanAccess:$RequireLanAccess
     return
 }
 if (-not $PSCmdlet.ShouldProcess($root,'Replace Supervisor configuration pair without restarting runtime')) { return }
@@ -30,7 +31,7 @@ try {
     foreach ($name in $names) {
         [IO.File]::Copy((Join-Path $CandidateDirectory $name),(Join-Path $stage $name),$false)
     }
-    & $preflight -InstallRoot $root -BackupDirectory $BackupDirectory -CandidateDirectory $stage
+    & $preflight -InstallRoot $root -BackupDirectory $BackupDirectory -CandidateDirectory $stage -RequireLanAccess:$RequireLanAccess
     $manifest = Get-Content -Raw -LiteralPath (Join-Path $BackupDirectory 'backup-manifest.json') | ConvertFrom-Json
     $candidateHashes = [ordered]@{}
     foreach ($name in $names) {
@@ -63,7 +64,7 @@ try {
             if ((Get-FileHash -LiteralPath $live).Hash -ne $candidateHashes[$name]) { throw 'Unexpected live configuration; recovery intent retained.' }
             $original = Join-Path $stage "$name.original"
             if ((Get-FileHash -LiteralPath $original).Hash -ne $manifest.sha256.$name) { throw 'Rollback source mismatch; recovery intent retained.' }
-            [IO.File]::Replace($original,$live,$null)
+            [IO.File]::Replace($original,$live,(Join-Path $stage "$name.failed-candidate"))
             if ((Get-FileHash -LiteralPath $live).Hash -ne $manifest.sha256.$name) { throw 'Rollback verification failed; recovery intent retained.' }
         }
         foreach ($name in $names) {
