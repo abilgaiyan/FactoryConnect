@@ -27,6 +27,7 @@ public static class DowntimeOriginalActivityVerifier
                 context.ProductionOrderId != fact.ProductionOrderId || context.OperationId != fact.OperationId ||
                 context.PartId != fact.PartId || context.OperatorId != fact.OperatorId ||
                 fact.StartsAtUtc < context.StartsAtUtc || fact.EndsAtUtc > context.EndsAtUtc ||
+                source.InstanceId != context.SourceInstanceId || source.Sequence != context.SourceSequence ||
                 source.Period.MachineId != context.MachineId || source.Period.State != context.State ||
                 context.StartsAtUtc < source.Period.StartedAt || context.EndsAtUtc > source.Period.EndedAt)
                 return false;
