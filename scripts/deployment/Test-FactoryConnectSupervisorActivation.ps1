@@ -2,7 +2,8 @@
 param(
     [string]$InstallRoot = 'D:\FactoryConnect',
     [Parameter(Mandatory=$true)][string]$BackupDirectory,
-    [Parameter(Mandatory=$true)][string]$CandidateDirectory
+    [Parameter(Mandatory=$true)][string]$CandidateDirectory,
+    [switch]$RequireLanAccess
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -16,6 +17,12 @@ function Remove-AllowedSettings($Config,[string]$Name) {
         $sections["SupervisorLocal$feature"] = if ($Name -eq 'api') { @('EnableWrites','WriteConnectionString') } else { @('EnableGateway') }
     }
     if ($Name -eq 'api') { $sections['Commissioning'] = @('Enabled','ReadOnlyConnectionString') }
+    if ($RequireLanAccess) {
+        foreach ($feature in @('Part','Operation')) {
+            $sections["Local${feature}Master"] = if ($Name -eq 'api') { @('EnableWrites','WriteConnectionString') } else { @('EnableGateway') }
+        }
+        $sections['SupervisorOperationalAccess'] = if ($Name -eq 'api') { @('EnableLanAccess','TrustedDashboardAddress') } else { @('EnableLanAccess') }
+    }
     foreach ($section in $sections.Keys) {
         $property = $Config.PSObject.Properties[$section]
         if ($null -eq $property) { continue }
@@ -44,6 +51,8 @@ foreach ($name in @('api','dashboard')) {
 }
 $validator = Join-Path $PSScriptRoot 'Test-FactoryConnectSupervisorCommissioning.ps1'
 $engine = (Get-Process -Id $PID).Path
-& $engine -NoProfile -NonInteractive -File $validator -CandidateDirectory $CandidateDirectory
+$arguments = @('-NoProfile','-NonInteractive','-File',$validator,'-CandidateDirectory',$CandidateDirectory)
+if ($RequireLanAccess) { $arguments += '-RequireLanAccess' }
+& $engine @arguments
 if ($LASTEXITCODE -ne 0) { throw 'Candidate commissioning validation failed.' }
 Write-Host 'Activation preflight passed. No configuration or runtime changes made. Revalidate under deployment lock before activation.'
