@@ -2,10 +2,7 @@ import { useEffect, useState } from "react";
 import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
 
 type Level = "machines" | "lines" | "factories";
-type Reason = {reasonCode:string;seconds:number};
-type Report = {siteId:string;machineId:string|null;productionLineId:string|null;from:string;through:string;
-  expectedOccurrences:number;qualifiedOccurrences:number;classified:Reason[]|null;
-  unclassifiedSeconds:number|null;totalSeconds:number|null;unit:string;scope:string};
+import { exportDowntimeCsv, type DowntimeReport as Report } from "../application/downtime-csv-export.ts";
 const key = (site:string,id:string|null) => JSON.stringify([site,id]);
 export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly RangeRow[];from:string;through:string}) {
   const [level,setLevel] = useState<Level>("machines");
@@ -73,6 +70,13 @@ export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly Rang
     <label>Period detail <select value={daily?"daily":"total"} onChange={e=>{setDaily(e.target.value==="daily");setAttempt(0);setState(undefined);setPage(0);}}><option value="total">Selected period</option><option value="daily">Daily trend</option></select></label>
     {!eligible&&<p>Select at most 31 days and 100 machines.</p>}
     <button type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh downtime":"Load downtime"}</button>
+    {reports.length>0&&<button type="button" onClick={()=>{
+      const url=URL.createObjectURL(new Blob([exportDowntimeCsv(reports,level,daily?"daily":"period")],{type:"text/csv;charset=utf-8"}));
+      const link=document.createElement("a");
+      link.href=url;link.download="downtime-"+level+"-"+from+"-"+through+".csv";
+      document.body.appendChild(link);
+      try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),0);}
+    }}>Export all downtime rows (CSV)</button>}
     {!!attempt&&!current&&<p role="status">Loading downtime…</p>}
     {current?.error&&<p role="alert">Downtime unavailable: {current.error}</p>}
     {daily&&reports.length>0&&<div className="report-table-scroll"><table>
