@@ -9,6 +9,7 @@ type Report = {siteId:string;machineId:string|null;productionLineId:string|null;
 const key = (site:string,id:string|null) => JSON.stringify([site,id]);
 export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly RangeRow[];from:string;through:string}) {
   const [level,setLevel] = useState<Level>("machines");
+  const [daily,setDaily] = useState(false);
   const [attempt,setAttempt] = useState(0);
   const [page,setPage] = useState(0);
   const [state,setState] = useState<{attempt:number;level:Level;reports?:Report[];error?:string}>();
@@ -21,20 +22,26 @@ export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly Rang
     const controller=new AbortController();
     void (async()=>{
       try {
+        const reports:Report[]=[];
+        const batches=daily?selectedDays(from,through).map(day=>rows.filter(r=>r.day===day)):[rows];
+        for(const batch of batches){
+        const start=daily?batch[0]?.day??"":from;
+        const end=daily?start:through;
+        if(!batch.length) throw new Error("Missing daily selection");
         const response=await fetch("/api/reporting/v1/operational-metrics/historical-"+level+"-downtime/query",{
           method:"POST",headers:{"Content-Type":"application/json"},signal:controller.signal,
-          body:JSON.stringify({sources:rows.map(r=>({machineId:r.source.machineId,processorId:r.source.processorId,siteId:r.source.siteId,businessDate:r.day}))})
+          body:JSON.stringify({sources:batch.map(r=>({machineId:r.source.machineId,processorId:r.source.processorId,siteId:r.source.siteId,businessDate:r.day}))})
         });
         if(!response.ok) throw new Error(response.status===409?"Required shift roster coverage unavailable":"Request failed ("+response.status+")");
-        const reports:Report[]=await response.json();
-        if(!Array.isArray(reports)||!reports.length||new Set(reports.map(identity)).size!==reports.length||
-          (level==="machines"&&reports.length!==machines.size)||(level==="factories"&&reports.length!==sites.size)||
-          reports.some(r=>{
+        const received:Report[]=await response.json();
+        if(!Array.isArray(received)||!received.length||new Set(received.map(identity)).size!==received.length||
+          (level==="machines"&&received.length!==machines.size)||(level==="factories"&&received.length!==sites.size)||
+          received.some(r=>{
             if(!sites.has(r.siteId)||r.scope!=="selected-machines"||r.unit!=="machine-seconds"||
               (level==="machines"?typeof r.machineId!=="string"||!machines.has(identity(r))||r.productionLineId!==null:
                 level==="lines"?r.machineId!==null||typeof r.productionLineId!=="string"||!r.productionLineId:
                 r.machineId!==null||r.productionLineId!==null)||
-              (level==="lines"?r.from<from||r.through>through||r.from>r.through:r.from!==from||r.through!==through)||
+              (level==="lines"?r.from<start||r.through>end||r.from>r.through:r.from!==start||r.through!==end)||
               !Number.isSafeInteger(r.expectedOccurrences)||r.expectedOccurrences<=0||
               !Number.isSafeInteger(r.qualifiedOccurrences)||r.qualifiedOccurrences<0||r.qualifiedOccurrences>r.expectedOccurrences) return true;
             if(r.qualifiedOccurrences!==r.expectedOccurrences)
@@ -45,13 +52,15 @@ export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly Rang
               new Set(r.classified.map(x=>x.reasonCode)).size!==r.classified.length) return true;
             return Math.abs(r.classified.reduce((sum,x)=>sum+x.seconds,0)+r.unclassifiedSeconds-r.totalSeconds)>1e-6;
           })) throw new Error("Downtime response does not match selection or evidence");
+        reports.push(...received);
+        }
         if(!controller.signal.aborted) setState({attempt,level,reports});
       } catch(error) {
         if(!controller.signal.aborted) setState({attempt,level,error:error instanceof Error?error.message:"Request failed"});
       }
     })();
     return ()=>controller.abort();
-  },[attempt,level,eligible,rows,from,through]);
+  },[attempt,level,eligible,rows,from,through,daily]);
   const current=state?.attempt===attempt&&state.level===level?state:undefined;
   const reports=current?.reports??[];
   const hours=(v:number|null)=>v===null?"Unavailable":(v/3600).toFixed(2);
@@ -61,11 +70,21 @@ export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly Rang
     <label>Downtime reporting level <select value={level} onChange={e=>{setLevel(e.target.value as Level);setAttempt(0);setState(undefined);setPage(0);}}>
       <option value="machines">Machine</option><option value="lines">Production line</option><option value="factories">Factory</option>
     </select></label>
+    <label>Period detail <select value={daily?"daily":"total"} onChange={e=>{setDaily(e.target.value==="daily");setAttempt(0);setState(undefined);setPage(0);}}><option value="total">Selected period</option><option value="daily">Daily trend</option></select></label>
     {!eligible&&<p>Select at most 31 days and 100 machines.</p>}
     <button type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh downtime":"Load downtime"}</button>
     {!!attempt&&!current&&<p role="status">Loading downtime…</p>}
     {current?.error&&<p role="alert">Downtime unavailable: {current.error}</p>}
-    {reports.slice(page*10,(page+1)*10).map(r=>{
+    {daily&&reports.length>0&&<div className="report-table-scroll"><table>
+      <caption>Daily downtime trend (machine-hours; missing evidence is not zero)</caption>
+      <thead><tr><th>Day</th><th>Group</th><th>Coverage</th><th>Total</th><th>Classified</th><th>Unclassified</th></tr></thead>
+      <tbody>{reports.slice(page*10,(page+1)*10).map(r=><tr key={JSON.stringify([identity(r),r.from])}>
+        <td>{r.from}</td><td>{level==="machines"?machines.get(identity(r)):level==="lines"?r.productionLineId:"Selected factory machines"} · {r.siteId}</td>
+        <td>{r.qualifiedOccurrences}/{r.expectedOccurrences}</td>
+        <td>{hours(r.totalSeconds)}{r.totalSeconds!==null&&<meter min={0} max={Math.max(1,...reports.map(x=>x.totalSeconds??0))} value={r.totalSeconds} aria-label="Daily downtime relative to maximum"/>}</td>
+        <td>{hours(r.classified===null?null:r.classified.reduce((sum,x)=>sum+x.seconds,0))}</td><td>{hours(r.unclassifiedSeconds)}</td>
+      </tr>)}</tbody></table></div>}
+    {!daily&&reports.slice(page*10,(page+1)*10).map(r=>{
       const reasons=[...(r.classified??[])].sort((a,b)=>b.seconds-a.seconds||a.reasonCode.localeCompare(b.reasonCode));
       const classified=reasons.reduce((sum,x)=>sum+x.seconds,0);
       let cumulative=0;
