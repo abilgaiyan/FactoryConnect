@@ -40,6 +40,7 @@ public static class OperationalMetricReportingServiceCollectionExtensions
         services.TryAddSingleton<AvailabilityLossEvidenceReader>();
         services.TryAddSingleton<AvailabilityLossReportReader>();
 
+        services.TryAddSingleton<DowntimeReportReader>();
         return services;
     }
 }
