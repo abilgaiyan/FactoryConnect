@@ -38,7 +38,7 @@ public static class SupervisorShiftIdealCycleEndpoints
         string shiftId, DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
         HttpContext context, IConfiguration configuration, TimeProvider clock, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -57,7 +57,7 @@ public static class SupervisorShiftIdealCycleEndpoints
     private static async Task<IResult> ReviewCycleAsync(Guid machineId, LocalCycleReviewRequest request,
         HttpContext context, IConfiguration configuration, TimeProvider clock, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration) ||
+        if (!SupervisorOperationalAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("SupervisorLocalCycleReview:EnableWrites"))
             return Results.Problem(statusCode: 403, title: "Local cycle review writes disabled");
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -97,7 +97,7 @@ public static class SupervisorShiftIdealCycleEndpoints
         DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -123,7 +123,7 @@ public static class SupervisorShiftIdealCycleEndpoints
         HttpContext context, IConfiguration configuration, TimeProvider clock,
         CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration) ||
+        if (!SupervisorOperationalAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("SupervisorLocalShiftIdealCycle:EnableWrites"))
             return Results.Problem(statusCode: 403, title: "Local ideal cycle writes disabled");
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);

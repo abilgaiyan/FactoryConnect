@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$InstallRoot = 'D:\FactoryConnect',
-    [string]$CandidateDirectory
+    [string]$CandidateDirectory,
+    [switch]$RequireLanAccess
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -43,6 +44,20 @@ foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','CycleReview','Re
 }
 foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','DowntimeReasons')) {
     Test-Setting $dashboard 'Dashboard' "SupervisorLocal${feature}:EnableGateway" $true
+}
+if ($RequireLanAccess) {
+    foreach ($feature in @('Part','Operation')) {
+        Test-Setting $api 'API' "Local${feature}Master:EnableWrites" $true
+        Test-Setting $api 'API' "Local${feature}Master:WriteConnectionString" $false
+        Test-Setting $dashboard 'Dashboard' "Local${feature}Master:EnableGateway" $true
+    }
+    Test-Setting $api 'API' 'SupervisorOperationalAccess:EnableLanAccess' $true
+    Test-Setting $dashboard 'Dashboard' 'SupervisorOperationalAccess:EnableLanAccess' $true
+    $address = Get-Setting $api 'SupervisorOperationalAccess:TrustedDashboardAddress'
+    $parsed = $null
+    $valid = $address -is [string] -and [Net.IPAddress]::TryParse($address,[ref]$parsed) -and
+        -not $parsed.Equals([Net.IPAddress]::Any) -and -not $parsed.Equals([Net.IPAddress]::IPv6Any)
+    $checks.Add([pscustomobject]@{Component='API';Setting='SupervisorOperationalAccess:TrustedDashboardAddress';Configured=[bool]$valid})
 }
 $checks | Format-Table -AutoSize | Out-Host
 Write-Host 'Configuration presence only: SQL permissions, effective runtime settings, authenticated roles and loopback access require separate verification.'

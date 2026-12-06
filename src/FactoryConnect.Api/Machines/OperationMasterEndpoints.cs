@@ -32,7 +32,7 @@ public static class OperationMasterEndpoints
     private static async Task<IResult> ReadAsync(string partNumber, bool activeOnly, int offset, int limit,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         if (offset < 0 || limit is < 1 or > 100)
             return Results.BadRequest(new { reason = "InvalidOperationPage" });
@@ -57,7 +57,7 @@ public static class OperationMasterEndpoints
     private static async Task<IResult> SaveAsync(OperationMasterRecord operation, HttpContext context,
         IConfiguration configuration, TimeProvider clock, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration) ||
+        if (!SupervisorOperationalAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("LocalOperationMaster:EnableWrites"))
             return Results.Problem(statusCode: 403, title: "Local operation master writes disabled");
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);

@@ -110,6 +110,38 @@ try {
     $rejected = $false
     try { & $installer -InstallRoot $root -BackupDirectory $backup -CandidateDirectory $output -Activate } catch { $rejected = $true }
     Assert-True $rejected 'Stale baseline accepted.'
+    $lanOutput = Join-Path $base 'lan-candidate'
+    New-Item -ItemType Directory -Path $lanOutput | Out-Null
+    & $generator -InstallRoot $root -OutputDirectory $lanOutput -ReadOnlyConnectionString 'fixture-reader' -WriteConnectionString 'fixture-writer' -EnableLanAccess -TrustedDashboardAddress '192.0.2.10'
+    & $engine -NoProfile -NonInteractive -File $validator -CandidateDirectory $lanOutput -RequireLanAccess | Out-Host
+    Assert-True ($LASTEXITCODE -eq 0) 'LAN candidate validation failed.'
+    $global:LASTEXITCODE = 0
+    $lanBackup = Join-Path $base 'lan-backup'
+    New-Item -ItemType Directory -Path $lanBackup | Out-Null
+    & $backupScript -InstallRoot $root -BackupDirectory $lanBackup
+    $rejected = $false
+    try { & $installer -InstallRoot $root -BackupDirectory $lanBackup -CandidateDirectory $lanOutput } catch { $rejected = $true }
+    Assert-True $rejected 'LAN activation without explicit opt-in accepted.'
+    & $installer -InstallRoot $root -BackupDirectory $lanBackup -CandidateDirectory $lanOutput -RequireLanAccess
+    & $installer -InstallRoot $root -BackupDirectory $lanBackup -CandidateDirectory $lanOutput -RequireLanAccess -Activate
+    foreach ($name in @('api.production.json','dashboard.production.json')) {
+        Assert-True ((Get-FileHash (Join-Path $root "config/$name")).Hash -eq (Get-FileHash (Join-Path $lanOutput $name)).Hash) 'LAN activation mismatch.'
+    }
+    $iisSource = Join-Path $base 'web.config'
+    $iisOutput = Join-Path $base 'candidate.web.config'
+    Set-Content -LiteralPath $iisSource -Value '<configuration><system.webServer><rewrite><rules><rule name="Block Restricted Workspaces"><match url="^(supervisor|masters|commissioning)(/.*)?$"/><action type="CustomResponse" statusCode="403"/></rule><rule name="Block Other API Routes"><match url="^api(/.*)?$"/><action type="CustomResponse" statusCode="403"/></rule></rules></rewrite></system.webServer></configuration>'
+    $iisHash = (Get-FileHash $iisSource).Hash
+    & (Join-Path $PSScriptRoot '../../scripts/deployment/New-FactoryConnectSupervisorIisConfiguration.ps1') -SourceWebConfig $iisSource -OutputWebConfig $iisOutput
+    [xml]$iis = Get-Content -Raw -LiteralPath $iisOutput
+    $rules = @($iis.SelectNodes('/configuration/system.webServer/rewrite/rules/rule'))
+    Assert-True ($rules.Count -eq 6 -and $rules[0].name -eq 'Allow Operational Workspace Pages' -and $rules[5].name -eq 'Block Other API Routes') 'IIS rule order incorrect.'
+    $machine = 'api/supervisor/v1/machines/677b030b-1ede-4a67-82ae-6a494791357f'
+    $posts = $rules | Where-Object name -eq 'Allow Operational Posts'
+    Assert-True ("$machine/entries" -match $posts.match.url) 'Production entry not allowed.'
+    Assert-True ("$machine/entries/677b030b-1ede-4a67-82ae-6a494791357f/qualify" -notmatch $posts.match.url) 'Qualification exposed.'
+    Assert-True ("$machine/qualification-receipts/677b030b-1ede-4a67-82ae-6a494791357f/publish" -notmatch $posts.match.url) 'Publication exposed.'
+    Assert-True ('commissioning' -notmatch $rules[0].match.url) 'Commissioning workspace exposed.'
+    Assert-True ((Get-FileHash $iisSource).Hash -eq $iisHash) 'Live IIS source modified.'
     Write-Host 'Supervisor commissioning conformance PASS'
 } finally {
     if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
