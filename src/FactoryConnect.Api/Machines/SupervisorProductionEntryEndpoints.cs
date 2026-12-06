@@ -108,7 +108,7 @@ public static class SupervisorProductionEntryEndpoints
         string shiftId, DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc, int? beforeRevision,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -140,7 +140,7 @@ public static class SupervisorProductionEntryEndpoints
         if (context.Request.Headers["X-FC-Request"] != "shift-completion")
             return Results.BadRequest(new { reason = "MissingRequestProtection" });
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (!CommissioningAccess.Allows(context, configuration) ||
+        if (!SupervisorOperationalAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("SupervisorLocalEntry:EnableWrites") ||
             context.User.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(actor) || actor.Length > 200)
             return Results.Problem(statusCode: 403, title: "Local supervisor write authority required");
@@ -331,7 +331,7 @@ public static class SupervisorProductionEntryEndpoints
     private static async Task<IResult> ReadAllDowntimeReasonsAsync(
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -352,7 +352,7 @@ public static class SupervisorProductionEntryEndpoints
         HttpContext context, IConfiguration configuration, TimeProvider clock,
         CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration) ||
+        if (!SupervisorOperationalAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("SupervisorLocalDowntimeReasons:EnableWrites"))
             return Results.Problem(statusCode: 403, title: "Local downtime reason administration disabled");
         var connectionString = configuration["SupervisorLocalDowntimeReasons:WriteConnectionString"];
@@ -379,7 +379,7 @@ public static class SupervisorProductionEntryEndpoints
     private static async Task<IResult> ReadDowntimeReasonsAsync(
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -403,7 +403,7 @@ public static class SupervisorProductionEntryEndpoints
     {
         // Deliberately restricted to an explicitly enabled local commissioning session.
         // This is not a factory-network or authenticated supervisor write endpoint.
-        if (!CommissioningAccess.Allows(context, configuration) ||
+        if (!SupervisorOperationalAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("SupervisorLocalEntry:EnableWrites"))
             return Results.Problem(statusCode: 403, title: "Local supervisor writes are disabled");
 
@@ -455,7 +455,7 @@ public static class SupervisorProductionEntryEndpoints
         string siteId, string processorId, ulong position,
         HttpContext context, IConfiguration configuration, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         if (string.IsNullOrWhiteSpace(siteId) || string.IsNullOrWhiteSpace(processorId) || position == 0 || machineId == Guid.Empty || string.IsNullOrWhiteSpace(assignmentId) || assignmentId.Length > 200 ||
             string.IsNullOrWhiteSpace(shiftId) || shiftId.Length > 200 ||
@@ -507,7 +507,7 @@ public static class SupervisorProductionEntryEndpoints
         DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         if (machineId == Guid.Empty || string.IsNullOrWhiteSpace(assignmentId) || assignmentId.Length > 200 ||
             string.IsNullOrWhiteSpace(shiftId) || shiftId.Length > 200 ||
@@ -538,7 +538,7 @@ public static class SupervisorProductionEntryEndpoints
         DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         if (machineId == Guid.Empty || string.IsNullOrWhiteSpace(assignmentId) || assignmentId.Length > 200 ||
             string.IsNullOrWhiteSpace(shiftId) || shiftId.Length > 200 ||
@@ -569,7 +569,7 @@ public static class SupervisorProductionEntryEndpoints
         DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         if (machineId == Guid.Empty || string.IsNullOrWhiteSpace(assignmentId) || assignmentId.Length > 200 ||
             string.IsNullOrWhiteSpace(shiftId) || shiftId.Length > 200 ||
@@ -603,7 +603,7 @@ public static class SupervisorProductionEntryEndpoints
         string assignmentId, string shiftId, DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
         HttpContext context, IConfiguration configuration, TimeProvider clock, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         if (machineId == Guid.Empty || string.IsNullOrWhiteSpace(assignmentId) || assignmentId.Length > 200 ||
             string.IsNullOrWhiteSpace(shiftId) || shiftId.Length > 200 ||
@@ -655,7 +655,7 @@ public static class SupervisorProductionEntryEndpoints
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
         // No authenticated supervisor access model exists in V1 yet. Keep this local-only.
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
 
         if (machineId == Guid.Empty ||
@@ -683,7 +683,7 @@ public static class SupervisorProductionEntryEndpoints
         LocalSupervisorReviewRequest request, HttpContext context, IConfiguration configuration,
         TimeProvider clock, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration) ||
+        if (!SupervisorOperationalAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("SupervisorLocalReview:EnableWrites"))
             return Results.Problem(statusCode: 403, title: "Local review decisions are disabled");
         var reviewer = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -722,7 +722,7 @@ public static class SupervisorProductionEntryEndpoints
         DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -745,7 +745,7 @@ public static class SupervisorProductionEntryEndpoints
     private static async Task<IResult> ReadRevisionsAsync(Guid machineId, Guid entryId,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -769,7 +769,7 @@ public static class SupervisorProductionEntryEndpoints
         LocalSupervisorRevisionRequest request, HttpContext context, IConfiguration configuration,
         TimeProvider clock, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration) ||
+        if (!SupervisorOperationalAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("SupervisorLocalRevision:EnableWrites"))
             return Results.Problem(statusCode: 403, title: "Local correction writes are disabled");
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -809,7 +809,7 @@ public static class SupervisorProductionEntryEndpoints
         DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -833,7 +833,7 @@ public static class SupervisorProductionEntryEndpoints
         LocalSupervisorReviewRequest request, HttpContext context, IConfiguration configuration,
         TimeProvider clock, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration) ||
+        if (!SupervisorOperationalAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("SupervisorLocalReview:EnableWrites"))
             return Results.Problem(statusCode: 403, title: "Local review decisions are disabled");
         var reviewer = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -869,7 +869,7 @@ public static class SupervisorProductionEntryEndpoints
         Guid machineId, DateTimeOffset fromUtc, DateTimeOffset toUtc,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -900,7 +900,7 @@ public static class SupervisorProductionEntryEndpoints
         ICurrentStateOwnerResolver owners, ICurrentStateAuthorityCutProvider cuts,
         IProductionContextActivityReader reader, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration) ||
+        if (!SupervisorOperationalAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("SupervisorLocalDowntime:EnableWrites"))
             return Results.Problem(statusCode: 403, title: "Local downtime explanation writes disabled");
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -974,7 +974,7 @@ public static class SupervisorProductionEntryEndpoints
         Guid machineId, DateTimeOffset fromUtc, DateTimeOffset toUtc,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -999,7 +999,7 @@ public static class SupervisorProductionEntryEndpoints
         HttpContext context, IConfiguration configuration, TimeProvider clock,
         CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration) ||
+        if (!SupervisorOperationalAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("SupervisorLocalReview:EnableWrites"))
             return Results.Problem(statusCode: 403, title: "Local downtime review writes disabled");
         var reviewer = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
