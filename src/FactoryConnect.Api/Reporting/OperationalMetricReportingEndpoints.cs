@@ -103,6 +103,27 @@ public static class OperationalMetricReportingEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ExcludeFromDescription();
 
+        group.MapPost("/historical-machines-downtime/query", QueryHistoricalMachineDowntimeAsync)
+            .WithName("QueryHistoricalMachineDowntime")
+            .Produces<HistoricalDowntimeResponse[]>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ExcludeFromDescription();
+
+        group.MapPost("/historical-lines-downtime/query", QueryHistoricalLineDowntimeAsync)
+            .WithName("QueryHistoricalLineDowntime")
+            .Produces<HistoricalDowntimeResponse[]>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ExcludeFromDescription();
+
+        group.MapPost("/historical-factories-downtime/query", QueryHistoricalFactoryDowntimeAsync)
+            .WithName("QueryHistoricalFactoryDowntime")
+            .Produces<HistoricalDowntimeResponse[]>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ExcludeFromDescription();
+
         return endpoints;
     }
 
@@ -328,6 +349,123 @@ public static class OperationalMetricReportingEndpoints
                 x.SiteId.Value, x.MachineId!.Value.Value, x.From, x.Through, x.ExpectedOccurrences, x.QualifiedOccurrences,
                 x.Metrics.TotalQuantity, x.Metrics.GoodQuantity, x.Metrics.RejectedQuantity,
                 x.Metrics.Quality, x.Metrics.RejectionRate, "count", "machine-operation-counts")).ToArray());
+        }
+        catch (ArgumentException)
+        {
+            return OperationalMetricReportingProblemDetails.InvalidRequest();
+        }
+        catch (ProductionDayShiftRosterCoverageRequiredException)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                title: "Historical production-day shift roster coverage required");
+        }
+    }
+
+    internal static async Task<IResult> QueryHistoricalMachineDowntimeAsync(
+        HistoricalFactoryOeeRequest request,
+        [FromServices] DowntimeReportReader reader,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (request.Sources is null || request.Sources.Count is < 1 or > 3100 ||
+                request.Sources.Any(x => x is null) ||
+                request.Sources.Select(x => x.MachineId).Distinct().Count() > 100 ||
+                request.Sources.Select(x => x.BusinessDate).Distinct().Count() > 31)
+                return OperationalMetricReportingProblemDetails.InvalidRequest();
+
+            var query = new ProductionDayShiftOperationalMetricQuery(
+                request.Sources.Select(x => new ProductionDayShiftReportingSource(
+                    new OperationalMetricReportingSource(new MachineId(x.MachineId),
+                        new OperationalMetricProjectionProcessorId(x.ProcessorId)),
+                    new ProductionDayId(new SiteId(x.SiteId), x.BusinessDate))),
+                OperationalMetricEvaluationContextKey.Unpartitioned);
+            var reports = await reader.ReadAsync(query, DowntimeReportLevel.Machine, cancellationToken);
+            if (reports.Count == 0)
+                return Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                    title: "Historical production-day shift roster coverage required");
+            return Results.Ok(reports.Select(x => new HistoricalDowntimeResponse(
+                x.SiteId.Value, x.MachineId?.Value, x.ProductionLineId?.Value, x.From, x.Through, x.ExpectedOccurrences, x.QualifiedOccurrences,
+                x.Metrics?.Classified.Select(r => new DowntimeReasonResponse(r.ReasonCode,r.Seconds)).ToArray(),
+                x.Metrics?.UnclassifiedSeconds, x.Metrics is null ? null : x.Metrics.Classified.Sum(r => r.Seconds) + x.Metrics.UnclassifiedSeconds, "machine-seconds", "selected-machines")).ToArray());
+        }
+        catch (ArgumentException)
+        {
+            return OperationalMetricReportingProblemDetails.InvalidRequest();
+        }
+        catch (ProductionDayShiftRosterCoverageRequiredException)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                title: "Historical production-day shift roster coverage required");
+        }
+    }
+
+    internal static async Task<IResult> QueryHistoricalLineDowntimeAsync(
+        HistoricalFactoryOeeRequest request,
+        [FromServices] DowntimeReportReader reader,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (request.Sources is null || request.Sources.Count is < 1 or > 3100 ||
+                request.Sources.Any(x => x is null) ||
+                request.Sources.Select(x => x.MachineId).Distinct().Count() > 100 ||
+                request.Sources.Select(x => x.BusinessDate).Distinct().Count() > 31)
+                return OperationalMetricReportingProblemDetails.InvalidRequest();
+
+            var query = new ProductionDayShiftOperationalMetricQuery(
+                request.Sources.Select(x => new ProductionDayShiftReportingSource(
+                    new OperationalMetricReportingSource(new MachineId(x.MachineId),
+                        new OperationalMetricProjectionProcessorId(x.ProcessorId)),
+                    new ProductionDayId(new SiteId(x.SiteId), x.BusinessDate))),
+                OperationalMetricEvaluationContextKey.Unpartitioned);
+            var reports = await reader.ReadAsync(query, DowntimeReportLevel.Line, cancellationToken);
+            if (reports.Count == 0)
+                return Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                    title: "Historical production-day shift roster coverage required");
+            return Results.Ok(reports.Select(x => new HistoricalDowntimeResponse(
+                x.SiteId.Value, x.MachineId?.Value, x.ProductionLineId?.Value, x.From, x.Through, x.ExpectedOccurrences, x.QualifiedOccurrences,
+                x.Metrics?.Classified.Select(r => new DowntimeReasonResponse(r.ReasonCode,r.Seconds)).ToArray(),
+                x.Metrics?.UnclassifiedSeconds, x.Metrics is null ? null : x.Metrics.Classified.Sum(r => r.Seconds) + x.Metrics.UnclassifiedSeconds, "machine-seconds", "selected-machines")).ToArray());
+        }
+        catch (ArgumentException)
+        {
+            return OperationalMetricReportingProblemDetails.InvalidRequest();
+        }
+        catch (ProductionDayShiftRosterCoverageRequiredException)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                title: "Historical production-day shift roster coverage required");
+        }
+    }
+
+    internal static async Task<IResult> QueryHistoricalFactoryDowntimeAsync(
+        HistoricalFactoryOeeRequest request,
+        [FromServices] DowntimeReportReader reader,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (request.Sources is null || request.Sources.Count is < 1 or > 3100 ||
+                request.Sources.Any(x => x is null) ||
+                request.Sources.Select(x => x.MachineId).Distinct().Count() > 100 ||
+                request.Sources.Select(x => x.BusinessDate).Distinct().Count() > 31)
+                return OperationalMetricReportingProblemDetails.InvalidRequest();
+
+            var query = new ProductionDayShiftOperationalMetricQuery(
+                request.Sources.Select(x => new ProductionDayShiftReportingSource(
+                    new OperationalMetricReportingSource(new MachineId(x.MachineId),
+                        new OperationalMetricProjectionProcessorId(x.ProcessorId)),
+                    new ProductionDayId(new SiteId(x.SiteId), x.BusinessDate))),
+                OperationalMetricEvaluationContextKey.Unpartitioned);
+            var reports = await reader.ReadAsync(query, DowntimeReportLevel.Factory, cancellationToken);
+            if (reports.Count == 0)
+                return Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                    title: "Historical production-day shift roster coverage required");
+            return Results.Ok(reports.Select(x => new HistoricalDowntimeResponse(
+                x.SiteId.Value, x.MachineId?.Value, x.ProductionLineId?.Value, x.From, x.Through, x.ExpectedOccurrences, x.QualifiedOccurrences,
+                x.Metrics?.Classified.Select(r => new DowntimeReasonResponse(r.ReasonCode,r.Seconds)).ToArray(),
+                x.Metrics?.UnclassifiedSeconds, x.Metrics is null ? null : x.Metrics.Classified.Sum(r => r.Seconds) + x.Metrics.UnclassifiedSeconds, "machine-seconds", "selected-machines")).ToArray());
         }
         catch (ArgumentException)
         {
