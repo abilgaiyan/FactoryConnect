@@ -130,6 +130,43 @@ public sealed class SqlServerProductionContextHandoffIntegrationTests :
     }
 
     [Fact]
+    public async Task DowntimeLineageReadsPersistedContextAndRejectsMissingOrForeignIdentity()
+    {
+        var machine = new MachineId(Guid.NewGuid());
+        var stream = new ObservationStreamId(machine, "activity-lineage");
+        var processor = new ObservationProcessorId($"lineage-{Guid.NewGuid():N}");
+        var context = CreateContext(machine, $"context-{Guid.NewGuid():N}", processor, stream, 1UL, minute: 0);
+        var append = CreateAppend(machine, $"fact-{Guid.NewGuid():N}", 60m, minute: 0);
+        var fact = append.Fact with { SourceContextualizedActivityIntervalId = context.Id };
+        var store = new SqlServerProductionContextProcessingStore(_fixture.ConnectionString);
+        await store.CommitAsync(new ProductionContextProcessingCommit
+        {
+            ExpectedCheckpoint = null,
+            NextCheckpoint = new ObservationProcessingCheckpoint(processor, stream, new ObservationPosition(1)),
+            ContextualizedActivity = [context],
+            MetricFacts = [fact],
+            MetricInputs = [new DurableMetricInputAppend(append.StreamId, fact, append.ShiftOccurrenceId, append.ProductionDayId)]
+        }, CancellationToken.None);
+        var batch = await new SqlServerMetricInputStore(_fixture.ConnectionString).ReadAsync(
+            new MetricInputReadRequest(append.StreamId, null, 10), CancellationToken.None);
+        var input = Assert.Single(batch.Facts);
+        var reader = new SqlServerDowntimeContextLineageReader(_fixture.ConnectionString);
+        var actual = await reader.ReadAsync([input], CancellationToken.None);
+        Assert.NotNull(actual);
+        Assert.Equal(context, Assert.Single(actual));
+        PositionedMetricInputFact WithFact(DurableMetricInputFact changed) =>
+            new(input.StreamId,input.Position,changed,input.ShiftOccurrenceId,input.ProductionDayId);
+        Assert.Null(await reader.ReadAsync([WithFact(fact with
+        {
+            SourceContextualizedActivityIntervalId = new ContextualizedActivityIntervalId("missing")
+        })], CancellationToken.None));
+        Assert.Null(await reader.ReadAsync([WithFact(fact with
+        {
+            CompanyId = new CompanyId("foreign-company")
+        })], CancellationToken.None));
+    }
+
+    [Fact]
     public async Task QuantityOutputAndCheckpointCommitTogether()
     {
         var machineId = new MachineId(Guid.NewGuid());
