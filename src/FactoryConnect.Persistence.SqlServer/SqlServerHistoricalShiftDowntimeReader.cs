@@ -6,7 +6,7 @@ namespace FactoryConnect.Persistence.SqlServer;
 /// <summary>Reads historical facts at the published aggregation revision and derives the
 /// activity frontier from their immutable context lineage, not the current checkpoint.</summary>
 public sealed class SqlServerHistoricalShiftDowntimeReader(
-    string connectionString, AvailabilityLossEvidenceReader availability)
+    string connectionString, AvailabilityLossEvidenceReader availability) : IHistoricalShiftDowntimeReader
 {
     public async Task<DowntimeReconciliationResult?> ReadAsync(
         ShiftOperationalMetricReport report, CancellationToken cancellationToken = default)
