@@ -32,7 +32,7 @@ public static class PartMasterEndpoints
     private static async Task<IResult> ReadAsync(bool activeOnly, int offset, int limit,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         if (offset < 0 || limit is < 1 or > 100)
             return Results.BadRequest(new { reason = "InvalidPartPage" });
@@ -53,7 +53,7 @@ public static class PartMasterEndpoints
     private static async Task<IResult> SaveAsync(PartMasterRecord part, HttpContext context,
         IConfiguration configuration, TimeProvider clock, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration) ||
+        if (!SupervisorOperationalAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("LocalPartMaster:EnableWrites"))
             return Results.Problem(statusCode: 403, title: "Local part master writes disabled");
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
