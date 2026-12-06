@@ -53,12 +53,12 @@ foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','CycleReview','Re
 foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','DowntimeReasons')) {
     Set-SectionValue $dashboard "SupervisorLocal$feature" 'EnableGateway' $true
 }
+if ($EnableLanAccess) {
 foreach ($feature in @('Part','Operation')) {
     Set-SectionValue $api "Local${feature}Master" 'EnableWrites' $true
     Set-SectionValue $api "Local${feature}Master" 'WriteConnectionString' $WriteConnectionString
     Set-SectionValue $dashboard "Local${feature}Master" 'EnableGateway' $true
 }
-if ($EnableLanAccess) {
     Set-SectionValue $api 'SupervisorOperationalAccess' 'EnableLanAccess' $true
     Set-SectionValue $api 'SupervisorOperationalAccess' 'TrustedDashboardAddress' $parsedAddress.ToString()
     Set-SectionValue $dashboard 'SupervisorOperationalAccess' 'EnableLanAccess' $true
