@@ -116,6 +116,17 @@ try {
     & $engine -NoProfile -NonInteractive -File $validator -CandidateDirectory $lanOutput -RequireLanAccess | Out-Host
     Assert-True ($LASTEXITCODE -eq 0) 'LAN candidate validation failed.'
     $global:LASTEXITCODE = 0
+    $lanBackup = Join-Path $base 'lan-backup'
+    New-Item -ItemType Directory -Path $lanBackup | Out-Null
+    & $backupScript -InstallRoot $root -BackupDirectory $lanBackup
+    $rejected = $false
+    try { & $installer -InstallRoot $root -BackupDirectory $lanBackup -CandidateDirectory $lanOutput } catch { $rejected = $true }
+    Assert-True $rejected 'LAN activation without explicit opt-in accepted.'
+    & $installer -InstallRoot $root -BackupDirectory $lanBackup -CandidateDirectory $lanOutput -RequireLanAccess
+    & $installer -InstallRoot $root -BackupDirectory $lanBackup -CandidateDirectory $lanOutput -RequireLanAccess -Activate
+    foreach ($name in @('api.production.json','dashboard.production.json')) {
+        Assert-True ((Get-FileHash (Join-Path $root "config/$name")).Hash -eq (Get-FileHash (Join-Path $lanOutput $name)).Hash) 'LAN activation mismatch.'
+    }
     $iisSource = Join-Path $base 'web.config'
     $iisOutput = Join-Path $base 'candidate.web.config'
     Set-Content -LiteralPath $iisSource -Value '<configuration><system.webServer><rewrite><rules><rule name="Block Restricted Workspaces"><match url="^(supervisor|masters|commissioning)(/.*)?$"/><action type="CustomResponse" statusCode="403"/></rule><rule name="Block Other API Routes"><match url="^api(/.*)?$"/><action type="CustomResponse" statusCode="403"/></rule></rules></rewrite></system.webServer></configuration>'
