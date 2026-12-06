@@ -22,7 +22,7 @@ public sealed class SqlServerHistoricalShiftDowntimeReader(
         var losses = DowntimeDurationFactQualifier.Qualify(facts,report.SourceRevision,shift,published);
         if (losses is null) return null;
         if (facts.Count == 0) return DowntimeReconciliation.Calculate(losses,[],0);
-        var contexts = await new SqlServerDowntimeContextReader(connectionString)
+        var contexts = await new SqlServerDowntimeContextLineageReader(connectionString)
             .ReadAsync(facts,cancellationToken);
         if (contexts is null || contexts.Count == 0) return null;
         var stream = contexts[0].SourceStreamId;
