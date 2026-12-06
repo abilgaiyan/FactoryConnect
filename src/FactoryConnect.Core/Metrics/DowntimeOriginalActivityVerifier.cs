@@ -8,6 +8,7 @@ public static class DowntimeOriginalActivityVerifier
         IReadOnlyList<ContextualizedActivityInterval> contexts,
         IReadOnlyList<DurableMachineActivityPeriod> activity)
     {
+        if (!DowntimeOriginalActivityMatcher.Matches(facts,contexts,activity)) return false;
         if (contexts.Select(x => x.Id).Distinct().Count() != contexts.Count ||
             activity.Select(x => (x.StreamId,x.ProcessorId,x.Position)).Distinct().Count() != activity.Count)
             return false;
