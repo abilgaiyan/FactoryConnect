@@ -73,18 +73,13 @@ app.MapPost("/api/supervisor/cnc-shift-evidence-preview", async (
         .ConfigureAwait(false);
 });
 
-// Local-only supervisor entry gateway. Never forward factory-network requests
-// through the dashboard to the loopback-only commissioning API.
+// Explicit supervisor entry gateway; LAN proxy transport requires opt-in.
 app.MapMethods("/api/supervisor/v1/machines/{machineId:guid}/entries",
     SupervisorEntryMethods, async (HttpContext context, IConfiguration configuration,
         ReportingGateway gateway, Guid machineId) =>
 {
     if (!configuration.GetValue<bool>("SupervisorLocalEntry:EnableGateway") ||
-        context.Connection.RemoteIpAddress is not { } remote ||
-        !System.Net.IPAddress.IsLoopback(remote) ||
-        context.Request.Headers.ContainsKey("Forwarded") ||
-        context.Request.Headers.Keys.Any(static key =>
-            key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)))
+        !AllowsOperationalTransport(context, configuration))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         return;
@@ -97,18 +92,13 @@ app.MapMethods("/api/supervisor/v1/machines/{machineId:guid}/entries",
         .ConfigureAwait(false);
 });
 
-// Local-only supervisor shift-target history and revision gateway.
-// Explicit opt-in is required even for reads; never expose commissioning routes on LAN.
+// Explicit supervisor shift-target history and revision gateway.
 app.MapMethods("/api/supervisor/v1/machines/{machineId:guid}/shift-targets",
     SupervisorEntryMethods, async (HttpContext context, IConfiguration configuration,
         ReportingGateway gateway, Guid machineId) =>
 {
     if (!configuration.GetValue<bool>("SupervisorLocalShiftTarget:EnableGateway") ||
-        context.Connection.RemoteIpAddress is not { } remote ||
-        !System.Net.IPAddress.IsLoopback(remote) ||
-        context.Request.Headers.ContainsKey("Forwarded") ||
-        context.Request.Headers.Keys.Any(static key =>
-            key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)))
+        !AllowsOperationalTransport(context, configuration))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         return;
@@ -121,17 +111,13 @@ app.MapMethods("/api/supervisor/v1/machines/{machineId:guid}/shift-targets",
         .ConfigureAwait(false);
 });
 
-// Explicit local ideal cycle gateway.
+// Explicit operational ideal cycle gateway.
 app.MapMethods("/api/supervisor/v1/machines/{machineId:guid}/ideal-cycles",
     SupervisorEntryMethods, async (HttpContext context, IConfiguration configuration,
         ReportingGateway gateway, Guid machineId) =>
 {
     if (!configuration.GetValue<bool>("SupervisorLocalShiftIdealCycle:EnableGateway") ||
-        context.Connection.RemoteIpAddress is not { } remote ||
-        !System.Net.IPAddress.IsLoopback(remote) ||
-        context.Request.Headers.ContainsKey("Forwarded") ||
-        context.Request.Headers.Keys.Any(static key =>
-            key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)))
+        !AllowsOperationalTransport(context, configuration))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         return;
@@ -208,11 +194,7 @@ foreach (var route in supervisorReviewWritePaths)
 
 static bool AllowsSupervisorLocalGateway(HttpContext context, IConfiguration configuration) =>
     configuration.GetValue<bool>("SupervisorLocalEntry:EnableGateway") &&
-    context.Connection.RemoteIpAddress is { } remote &&
-    System.Net.IPAddress.IsLoopback(remote) &&
-    !context.Request.Headers.ContainsKey("Forwarded") &&
-    !context.Request.Headers.Keys.Any(static key =>
-        key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase));
+    AllowsOperationalTransport(context, configuration);
 
 // Read only the two explicit downtime reason collections.
 foreach (var reasonPath in new[] { "/api/supervisor/v1/downtime-reasons", "/api/supervisor/v1/downtime-reasons/all" })
@@ -220,11 +202,7 @@ foreach (var reasonPath in new[] { "/api/supervisor/v1/downtime-reasons", "/api/
     app.MapGet(reasonPath, async (HttpContext context, IConfiguration configuration, ReportingGateway gateway) =>
     {
         if (!configuration.GetValue<bool>("SupervisorLocalDowntimeReasons:EnableGateway") ||
-            context.Connection.RemoteIpAddress is not { } remote ||
-            !System.Net.IPAddress.IsLoopback(remote) ||
-            context.Request.Headers.ContainsKey("Forwarded") ||
-            context.Request.Headers.Keys.Any(static key =>
-                key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)))
+            !AllowsOperationalTransport(context, configuration))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
@@ -241,17 +219,13 @@ foreach (var reasonPath in new[] { "/api/supervisor/v1/downtime-reasons", "/api/
     });
 }
 
-// Exact local-only downtime reason routes; never expose arbitrary supervisor API paths.
+// Exact operational downtime reason routes; never expose arbitrary supervisor API paths.
 app.MapMethods("/api/supervisor/v1/downtime-reasons/{reasonCode}",
     [HttpMethods.Put], async (HttpContext context, IConfiguration configuration,
         ReportingGateway gateway, string reasonCode) =>
 {
     if (!configuration.GetValue<bool>("SupervisorLocalDowntimeReasons:EnableGateway") ||
-        context.Connection.RemoteIpAddress is not { } remote ||
-        !System.Net.IPAddress.IsLoopback(remote) ||
-        context.Request.Headers.ContainsKey("Forwarded") ||
-        context.Request.Headers.Keys.Any(static key =>
-            key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)))
+        !AllowsOperationalTransport(context, configuration))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         return;
@@ -270,7 +244,7 @@ app.MapMethods("/api/supervisor/v1/downtime-reasons/{reasonCode}",
         HttpMethod.Put).ConfigureAwait(false);
 });
 
-// Explicit local Part Master routes only.
+// Explicit Part Master routes only.
 foreach (var partPath in new[] { "/api/admin/v1/parts", "/api/supervisor/v1/parts" })
 {
     var methods = partPath == "/api/admin/v1/parts"
@@ -278,10 +252,7 @@ foreach (var partPath in new[] { "/api/admin/v1/parts", "/api/supervisor/v1/part
     app.MapMethods(partPath, methods, async (HttpContext context, IConfiguration configuration, ReportingGateway gateway) =>
     {
         if (!configuration.GetValue<bool>("LocalPartMaster:EnableGateway") ||
-            context.Connection.RemoteIpAddress is not { } remote ||
-            !System.Net.IPAddress.IsLoopback(remote) ||
-            context.Request.Headers.ContainsKey("Forwarded") ||
-            context.Request.Headers.Keys.Any(static key => key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)))
+            !AllowsOperationalTransport(context, configuration))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
@@ -296,7 +267,7 @@ foreach (var partPath in new[] { "/api/admin/v1/parts", "/api/supervisor/v1/part
     });
 }
 
-// Explicit local Operation Master routes only.
+// Explicit Operation Master routes only.
 foreach (var operationPath in new[] { "/api/admin/v1/operations", "/api/supervisor/v1/operations" })
 {
     var methods = operationPath == "/api/admin/v1/operations"
@@ -304,10 +275,7 @@ foreach (var operationPath in new[] { "/api/admin/v1/operations", "/api/supervis
     app.MapMethods(operationPath, methods, async (HttpContext context, IConfiguration configuration, ReportingGateway gateway) =>
     {
         if (!configuration.GetValue<bool>("LocalOperationMaster:EnableGateway") ||
-            context.Connection.RemoteIpAddress is not { } remote ||
-            !System.Net.IPAddress.IsLoopback(remote) ||
-            context.Request.Headers.ContainsKey("Forwarded") ||
-            context.Request.Headers.Keys.Any(static key => key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)))
+            !AllowsOperationalTransport(context, configuration))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
@@ -321,6 +289,16 @@ foreach (var operationPath in new[] { "/api/admin/v1/operations", "/api/supervis
             HttpMethods.IsPut(context.Request.Method) ? HttpMethod.Put : HttpMethod.Get).ConfigureAwait(false);
     });
 }
+
+// IIS must connect over loopback. Forwarded headers are not identity evidence;
+// authentication and authorization remain the upstream API's responsibility.
+static bool AllowsOperationalTransport(HttpContext context, IConfiguration configuration) =>
+    context.Connection.RemoteIpAddress is { } remote &&
+    System.Net.IPAddress.IsLoopback(remote) &&
+    (configuration.GetValue<bool>("SupervisorOperationalAccess:EnableLanAccess") ||
+     (!context.Request.Headers.ContainsKey("Forwarded") &&
+      !context.Request.Headers.Keys.Any(static key =>
+          key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase))));
 
 app.MapGet("/health/live", () => Results.Ok(new
 {
