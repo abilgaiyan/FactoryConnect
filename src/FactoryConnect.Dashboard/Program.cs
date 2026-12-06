@@ -79,7 +79,7 @@ app.MapMethods("/api/supervisor/v1/machines/{machineId:guid}/entries",
         ReportingGateway gateway, Guid machineId) =>
 {
     if (!configuration.GetValue<bool>("SupervisorLocalEntry:EnableGateway") ||
-        !AllowsOperationalTransport(context, configuration))
+        !SupervisorOperationalDashboardAccess.Allows(context, configuration))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         return;
@@ -98,7 +98,7 @@ app.MapMethods("/api/supervisor/v1/machines/{machineId:guid}/shift-targets",
         ReportingGateway gateway, Guid machineId) =>
 {
     if (!configuration.GetValue<bool>("SupervisorLocalShiftTarget:EnableGateway") ||
-        !AllowsOperationalTransport(context, configuration))
+        !SupervisorOperationalDashboardAccess.Allows(context, configuration))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         return;
@@ -117,7 +117,7 @@ app.MapMethods("/api/supervisor/v1/machines/{machineId:guid}/ideal-cycles",
         ReportingGateway gateway, Guid machineId) =>
 {
     if (!configuration.GetValue<bool>("SupervisorLocalShiftIdealCycle:EnableGateway") ||
-        !AllowsOperationalTransport(context, configuration))
+        !SupervisorOperationalDashboardAccess.Allows(context, configuration))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         return;
@@ -194,7 +194,7 @@ foreach (var route in supervisorReviewWritePaths)
 
 static bool AllowsSupervisorLocalGateway(HttpContext context, IConfiguration configuration) =>
     configuration.GetValue<bool>("SupervisorLocalEntry:EnableGateway") &&
-    AllowsOperationalTransport(context, configuration);
+    SupervisorOperationalDashboardAccess.Allows(context, configuration);
 
 // Read only the two explicit downtime reason collections.
 foreach (var reasonPath in new[] { "/api/supervisor/v1/downtime-reasons", "/api/supervisor/v1/downtime-reasons/all" })
@@ -202,7 +202,7 @@ foreach (var reasonPath in new[] { "/api/supervisor/v1/downtime-reasons", "/api/
     app.MapGet(reasonPath, async (HttpContext context, IConfiguration configuration, ReportingGateway gateway) =>
     {
         if (!configuration.GetValue<bool>("SupervisorLocalDowntimeReasons:EnableGateway") ||
-            !AllowsOperationalTransport(context, configuration))
+            !SupervisorOperationalDashboardAccess.Allows(context, configuration))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
@@ -225,7 +225,7 @@ app.MapMethods("/api/supervisor/v1/downtime-reasons/{reasonCode}",
         ReportingGateway gateway, string reasonCode) =>
 {
     if (!configuration.GetValue<bool>("SupervisorLocalDowntimeReasons:EnableGateway") ||
-        !AllowsOperationalTransport(context, configuration))
+        !SupervisorOperationalDashboardAccess.Allows(context, configuration))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         return;
@@ -252,7 +252,7 @@ foreach (var partPath in new[] { "/api/admin/v1/parts", "/api/supervisor/v1/part
     app.MapMethods(partPath, methods, async (HttpContext context, IConfiguration configuration, ReportingGateway gateway) =>
     {
         if (!configuration.GetValue<bool>("LocalPartMaster:EnableGateway") ||
-            !AllowsOperationalTransport(context, configuration))
+            !SupervisorOperationalDashboardAccess.Allows(context, configuration))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
@@ -275,7 +275,7 @@ foreach (var operationPath in new[] { "/api/admin/v1/operations", "/api/supervis
     app.MapMethods(operationPath, methods, async (HttpContext context, IConfiguration configuration, ReportingGateway gateway) =>
     {
         if (!configuration.GetValue<bool>("LocalOperationMaster:EnableGateway") ||
-            !AllowsOperationalTransport(context, configuration))
+            !SupervisorOperationalDashboardAccess.Allows(context, configuration))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
@@ -292,13 +292,6 @@ foreach (var operationPath in new[] { "/api/admin/v1/operations", "/api/supervis
 
 // IIS must connect over loopback. Forwarded headers are not identity evidence;
 // authentication and authorization remain the upstream API's responsibility.
-static bool AllowsOperationalTransport(HttpContext context, IConfiguration configuration) =>
-    context.Connection.RemoteIpAddress is { } remote &&
-    System.Net.IPAddress.IsLoopback(remote) &&
-    (configuration.GetValue<bool>("SupervisorOperationalAccess:EnableLanAccess") ||
-     (!context.Request.Headers.ContainsKey("Forwarded") &&
-      !context.Request.Headers.Keys.Any(static key =>
-          key.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase))));
 
 app.MapGet("/health/live", () => Results.Ok(new
 {
