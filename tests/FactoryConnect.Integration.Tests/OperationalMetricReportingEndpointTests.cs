@@ -320,7 +320,7 @@ public sealed class OperationalMetricReportingEndpointTests
             .Where(endpoint => endpoint.RoutePattern.RawText?.Contains("operational-metrics", StringComparison.Ordinal) == true)
             .ToArray();
 
-        Assert.Equal(12, endpoints.Length);
+        Assert.Equal(15, endpoints.Length);
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/shifts/query" &&
             endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryShiftOperationalMetrics");
@@ -364,6 +364,16 @@ public sealed class OperationalMetricReportingEndpointTests
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-factories-availability-loss/query" &&
             endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryHistoricalFactoryAvailabilityLoss");
 
+        Assert.Contains(endpoints, endpoint =>
+            endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-machines-downtime/query" &&
+            endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryHistoricalMachineDowntime");
+        Assert.Contains(endpoints, endpoint =>
+            endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-lines-downtime/query" &&
+            endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryHistoricalLineDowntime");
+        Assert.Contains(endpoints, endpoint =>
+            endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-factories-downtime/query" &&
+            endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryHistoricalFactoryDowntime");
+
         foreach (var endpoint in endpoints)
         {
             var tags = endpoint.Metadata.GetMetadata<ITagsMetadata>();
@@ -383,6 +393,9 @@ public sealed class OperationalMetricReportingEndpointTests
                 "/api/reporting/v1/operational-metrics/historical-machines-availability-loss/query" => typeof(HistoricalAvailabilityLossResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-lines-availability-loss/query" => typeof(HistoricalAvailabilityLossResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-factories-availability-loss/query" => typeof(HistoricalAvailabilityLossResponse[]),
+                "/api/reporting/v1/operational-metrics/historical-machines-downtime/query" => typeof(HistoricalDowntimeResponse[]),
+                "/api/reporting/v1/operational-metrics/historical-lines-downtime/query" => typeof(HistoricalDowntimeResponse[]),
+                "/api/reporting/v1/operational-metrics/historical-factories-downtime/query" => typeof(HistoricalDowntimeResponse[]),
                 _ => typeof(OperationalMetricPageResponse),
             };
             Assert.Contains(responses, metadata =>
@@ -398,7 +411,8 @@ public sealed class OperationalMetricReportingEndpointTests
                 expectedResponseType == typeof(HistoricalMachineOeeResponse[]) ||
                 expectedResponseType == typeof(HistoricalLineOeeResponse[]) ||
                 expectedResponseType == typeof(HistoricalMachineQualityResponse[]) ||
-                expectedResponseType == typeof(HistoricalAvailabilityLossResponse[]))
+                expectedResponseType == typeof(HistoricalAvailabilityLossResponse[]) ||
+                expectedResponseType == typeof(HistoricalDowntimeResponse[]))
             {
                 Assert.Contains(responses, metadata =>
                     metadata.StatusCode == StatusCodes.Status409Conflict);
