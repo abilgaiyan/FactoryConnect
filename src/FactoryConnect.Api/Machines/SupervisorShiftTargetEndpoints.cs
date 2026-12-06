@@ -43,7 +43,7 @@ public static class SupervisorShiftTargetEndpoints
         Guid machineId, Guid entryId, HttpContext context,
         IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         if (machineId == Guid.Empty || entryId == Guid.Empty)
             return Results.BadRequest(new { reason = "InvalidSupervisorEntryIdentity" });
@@ -102,7 +102,7 @@ public static class SupervisorShiftTargetEndpoints
         DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -156,7 +156,7 @@ public static class SupervisorShiftTargetEndpoints
         string aggregationProcessorId, string streamKey, ulong position,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -214,7 +214,7 @@ public static class SupervisorShiftTargetEndpoints
         DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
         HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration))
+        if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -240,7 +240,7 @@ public static class SupervisorShiftTargetEndpoints
         HttpContext context, IConfiguration configuration, TimeProvider clock,
         CancellationToken cancellationToken)
     {
-        if (!CommissioningAccess.Allows(context, configuration) ||
+        if (!SupervisorOperationalAccess.Allows(context, configuration) ||
             !configuration.GetValue<bool>("SupervisorLocalShiftTarget:EnableWrites"))
             return Results.Problem(statusCode: 403, title: "Local shift target writes disabled");
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
