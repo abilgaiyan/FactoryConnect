@@ -19,7 +19,7 @@ internal sealed class SqlServerDowntimeContextLineageReader(string connectionStr
         foreach (var group in facts.GroupBy(x => x.Fact.SourceContextualizedActivityIntervalId))
         {
             if (group.Key is null) return null;
-            var identity = group.Key.Value;
+            var identity = group.Key.Value.Value;
             var binary = OrdinalStringKeyCodec.Encode(identity);
             await using var command = connection.CreateCommand();
             command.CommandText = """
