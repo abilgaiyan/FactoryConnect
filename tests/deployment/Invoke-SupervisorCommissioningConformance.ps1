@@ -133,7 +133,7 @@ try {
     $iisHash = (Get-FileHash $iisSource).Hash
     & (Join-Path $PSScriptRoot '../../scripts/deployment/New-FactoryConnectSupervisorIisConfiguration.ps1') -SourceWebConfig $iisSource -OutputWebConfig $iisOutput
     [xml]$iis = Get-Content -Raw -LiteralPath $iisOutput
-    $rules = @($iis.configuration.system.webServer.rewrite.rules.rule)
+    $rules = @($iis.SelectNodes('/configuration/system.webServer/rewrite/rules/rule'))
     Assert-True ($rules.Count -eq 6 -and $rules[0].name -eq 'Allow Operational Workspace Pages' -and $rules[5].name -eq 'Block Other API Routes') 'IIS rule order incorrect.'
     $machine = 'api/supervisor/v1/machines/677b030b-1ede-4a67-82ae-6a494791357f'
     $posts = $rules | Where-Object name -eq 'Allow Operational Posts'
