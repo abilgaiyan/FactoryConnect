@@ -32,7 +32,28 @@ internal static class LocalAuthentication
                     try
                     {
                         if (!await new LocalUsers(connection).IsActiveAsync(id, role, version, context.HttpContext.RequestAborted))
+                        {
                             context.RejectPrincipal();
+                            return;
+                        }
+                        var identity = (ClaimsIdentity)context.Principal!.Identity!;
+                        foreach (var claim in identity.FindAll("fc.permission").ToArray())
+                            identity.RemoveClaim(claim);
+                        await using var db = new Microsoft.Data.SqlClient.SqlConnection(connection);
+                        await db.OpenAsync(context.HttpContext.RequestAborted);
+                        await using var cmd = new Microsoft.Data.SqlClient.SqlCommand("""
+                            SELECT DISTINCT rp.PermissionCode
+                            FROM dbo.AdministrationUserRole ur
+                            JOIN dbo.AdministrationRole r ON r.RoleId = ur.RoleId AND r.IsActive = 1
+                            JOIN dbo.AdministrationRolePermission rp ON rp.RoleId = r.RoleId
+                            JOIN dbo.LocalUser u ON u.UserId = ur.UserId
+                            WHERE u.UserId = @id AND u.IsActive = 1 AND u.SessionVersion = @version
+                            """, db);
+                        cmd.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = id;
+                        cmd.Parameters.Add("@version", System.Data.SqlDbType.UniqueIdentifier).Value = version;
+                        await using var reader = await cmd.ExecuteReaderAsync(context.HttpContext.RequestAborted);
+                        while (await reader.ReadAsync(context.HttpContext.RequestAborted))
+                            identity.AddClaim(new Claim("fc.permission", reader.GetString(0)));
                     }
                     catch (Exception)
                     {
@@ -44,9 +65,9 @@ internal static class LocalAuthentication
             });
         services.AddAuthorization(options =>
         {
-            options.AddPolicy("OperationalRead", policy => policy.RequireRole("Administrator", "Supervisor", "Manager"));
-            options.AddPolicy("SupervisorWrite", policy => policy.RequireRole("Administrator", "Supervisor"));
-            options.AddPolicy("AdministratorWrite", policy => policy.RequireRole("Administrator"));
+            options.AddPolicy("OperationalRead", policy => policy.RequireAuthenticatedUser().RequireClaim("fc.permission", "OperationalRead"));
+            options.AddPolicy("SupervisorWrite", policy => policy.RequireAuthenticatedUser().RequireClaim("fc.permission", "SupervisorWrite"));
+            options.AddPolicy("AdministratorWrite", policy => policy.RequireAuthenticatedUser().RequireRole("Administrator").RequireClaim("fc.permission", "AdministratorWrite"));
         });
         services.AddRateLimiter(options =>
         {
