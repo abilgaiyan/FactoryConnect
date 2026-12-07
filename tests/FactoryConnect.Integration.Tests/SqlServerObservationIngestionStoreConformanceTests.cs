@@ -112,7 +112,7 @@ public sealed class SqlServerObservationIngestionStoreConformanceTests :
                 Quality = ObservationQuality.Good, Timestamp = timestamp
             });
         await store.CommitAsync(new ObservationIngestionBatch(null,
-            new ObservationCheckpoint(stream, 7, 10),
+            new ObservationCheckpoint(stream, 7, 13),
             [
                 Sample(1, "count", start.AddDays(-2)),
                 Sample(2, "count", start.AddTicks(-1)),
@@ -122,13 +122,19 @@ public sealed class SqlServerObservationIngestionStoreConformanceTests :
                 Sample(6, "count", start.AddMinutes(1)),
                 Sample(7, "count ", start.AddHours(2)),
                 Sample(8, "count", start.AddMinutes(2)),
-                Sample(9, "count", start.AddMinutes(3))
+                Sample(9, "count", start.AddMinutes(3)),
+                Sample(10, "speed", start.AddMinutes(4)),
+                Sample(11, "speed ", start.AddMinutes(5)),
+                Sample(12, "speed", start.AddMinutes(6))
             ], start.AddDays(1)));
         var reader = Assert.IsAssignableFrom<ICounterPeriodObservationReader>(store);
         var result = await reader.ReadCounterPeriodAsync(stream, new ObservationPosition(8),
             start, start.AddHours(1), "mtconnect", "count");
         Assert.Equal(new ulong[] { 2, 3, 4, 5, 6, 8 }, result.Select(x => x.Position.Value));
         Assert.All(result, x => Assert.Equal(stream, x.StreamId));
+        var expanded = await reader.ReadCounterPeriodAsync(stream, new ObservationPosition(12),
+            start, start.AddHours(1), "mtconnect", "count");
+        Assert.Equal(new ulong[] { 2, 3, 4, 5, 6, 8, 9, 11 }, expanded.Select(x => x.Position.Value));
     }
 
 
