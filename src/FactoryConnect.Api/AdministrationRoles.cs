@@ -79,30 +79,30 @@ internal static class AdministrationRoles
         app.MapGet("/api/admin/v1/organization/machines", (int? page, int? pageSize, Guid? parentId, IConfiguration config, HttpContext http) =>
             ReadOrganization(page, pageSize, parentId, "SELECT MachineId,ProductionLineId,Code,DisplayName,IsActive FROM dbo.OrganizationMachine WHERE (@parent IS NULL OR ProductionLineId=@parent) ORDER BY Code,MachineId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPost("/api/admin/v1/organization/companies", (OrganizationWrite request, IConfiguration config, HttpContext http) =>
-            WriteOrganization(null, request, "INSERT dbo.OrganizationCompany (CompanyId,Code,DisplayName,IsActive) VALUES (@id,@code,@name,@active)", "UPDATE dbo.OrganizationCompany SET Code=@code,DisplayName=@name,IsActive=@active WHERE CompanyId=@id", false, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+            WriteOrganization(null, request, "INSERT dbo.OrganizationCompany (CompanyId,Code,DisplayName,IsActive) VALUES (@id,@code,@name,@active)", "UPDATE dbo.OrganizationCompany SET Code=@code,DisplayName=@name,IsActive=@active WHERE CompanyId=@id", false, false, "Company", config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPut("/api/admin/v1/organization/companies/{id:guid}", (Guid id, OrganizationWrite request, IConfiguration config, HttpContext http) =>
-            WriteOrganization(id, request, "INSERT dbo.OrganizationCompany (CompanyId,Code,DisplayName,IsActive) VALUES (@id,@code,@name,@active)", "UPDATE dbo.OrganizationCompany SET Code=@code,DisplayName=@name,IsActive=@active WHERE CompanyId=@id", false, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+            WriteOrganization(id, request, "INSERT dbo.OrganizationCompany (CompanyId,Code,DisplayName,IsActive) VALUES (@id,@code,@name,@active)", "UPDATE dbo.OrganizationCompany SET Code=@code,DisplayName=@name,IsActive=@active WHERE CompanyId=@id", false, false, "Company", config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPost("/api/admin/v1/organization/sites", (OrganizationWrite request, IConfiguration config, HttpContext http) =>
-            WriteOrganization(null, request, "INSERT dbo.OrganizationSite (SiteId,CompanyId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationSite SET Code=@code,DisplayName=@name,IsActive=@active WHERE SiteId=@id AND CompanyId=@parent", true, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+            WriteOrganization(null, request, "INSERT dbo.OrganizationSite (SiteId,CompanyId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationSite SET Code=@code,DisplayName=@name,IsActive=@active WHERE SiteId=@id AND CompanyId=@parent", true, false, "Site", config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPut("/api/admin/v1/organization/sites/{id:guid}", (Guid id, OrganizationWrite request, IConfiguration config, HttpContext http) =>
-            WriteOrganization(id, request, "INSERT dbo.OrganizationSite (SiteId,CompanyId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationSite SET Code=@code,DisplayName=@name,IsActive=@active WHERE SiteId=@id AND CompanyId=@parent", true, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+            WriteOrganization(id, request, "INSERT dbo.OrganizationSite (SiteId,CompanyId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationSite SET Code=@code,DisplayName=@name,IsActive=@active WHERE SiteId=@id AND CompanyId=@parent", true, false, "Site", config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPost("/api/admin/v1/organization/departments", (OrganizationWrite request, IConfiguration config, HttpContext http) =>
-            WriteOrganization(null, request, "INSERT dbo.OrganizationDepartment (DepartmentId,SiteId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationDepartment SET Code=@code,DisplayName=@name,IsActive=@active WHERE DepartmentId=@id AND SiteId=@parent", true, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+            WriteOrganization(null, request, "INSERT dbo.OrganizationDepartment (DepartmentId,SiteId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationDepartment SET Code=@code,DisplayName=@name,IsActive=@active WHERE DepartmentId=@id AND SiteId=@parent", true, false, "Department", config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPut("/api/admin/v1/organization/departments/{id:guid}", (Guid id, OrganizationWrite request, IConfiguration config, HttpContext http) =>
-            WriteOrganization(id, request, "INSERT dbo.OrganizationDepartment (DepartmentId,SiteId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationDepartment SET Code=@code,DisplayName=@name,IsActive=@active WHERE DepartmentId=@id AND SiteId=@parent", true, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+            WriteOrganization(id, request, "INSERT dbo.OrganizationDepartment (DepartmentId,SiteId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationDepartment SET Code=@code,DisplayName=@name,IsActive=@active WHERE DepartmentId=@id AND SiteId=@parent", true, false, "Department", config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPost("/api/admin/v1/organization/production-lines", (OrganizationWrite request, IConfiguration config, HttpContext http) =>
-            WriteOrganization(null, request, "INSERT dbo.OrganizationProductionLine (ProductionLineId,DepartmentId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationProductionLine SET Code=@code,DisplayName=@name,IsActive=@active WHERE ProductionLineId=@id AND DepartmentId=@parent", true, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+            WriteOrganization(null, request, "INSERT dbo.OrganizationProductionLine (ProductionLineId,DepartmentId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationProductionLine SET Code=@code,DisplayName=@name,IsActive=@active WHERE ProductionLineId=@id AND DepartmentId=@parent", true, false, "ProductionLine", config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPut("/api/admin/v1/organization/production-lines/{id:guid}", (Guid id, OrganizationWrite request, IConfiguration config, HttpContext http) =>
-            WriteOrganization(id, request, "INSERT dbo.OrganizationProductionLine (ProductionLineId,DepartmentId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationProductionLine SET Code=@code,DisplayName=@name,IsActive=@active WHERE ProductionLineId=@id AND DepartmentId=@parent", true, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+            WriteOrganization(id, request, "INSERT dbo.OrganizationProductionLine (ProductionLineId,DepartmentId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationProductionLine SET Code=@code,DisplayName=@name,IsActive=@active WHERE ProductionLineId=@id AND DepartmentId=@parent", true, false, "ProductionLine", config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPost("/api/admin/v1/organization/machines", (OrganizationWrite request, IConfiguration config, HttpContext http) =>
-            WriteOrganization(null, request, "INSERT dbo.OrganizationMachine (MachineId,ProductionLineId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationMachine SET Code=@code,DisplayName=@name,IsActive=@active WHERE MachineId=@id AND ProductionLineId=@parent", true, true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+            WriteOrganization(null, request, "INSERT dbo.OrganizationMachine (MachineId,ProductionLineId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationMachine SET Code=@code,DisplayName=@name,IsActive=@active WHERE MachineId=@id AND ProductionLineId=@parent", true, true, "Machine", config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPut("/api/admin/v1/organization/machines/{id:guid}", (Guid id, OrganizationWrite request, IConfiguration config, HttpContext http) =>
-            WriteOrganization(id, request, "INSERT dbo.OrganizationMachine (MachineId,ProductionLineId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationMachine SET Code=@code,DisplayName=@name,IsActive=@active WHERE MachineId=@id AND ProductionLineId=@parent", true, true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+            WriteOrganization(id, request, "INSERT dbo.OrganizationMachine (MachineId,ProductionLineId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationMachine SET Code=@code,DisplayName=@name,IsActive=@active WHERE MachineId=@id AND ProductionLineId=@parent", true, true, "Machine", config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
     }
 
     internal sealed record OrganizationWrite(Guid? Id, Guid? ParentId, string? Code, string? DisplayName, bool IsActive);
 
-    private static async Task<IResult> WriteOrganization(Guid? id, OrganizationWrite request, string insertSql, string updateSql, bool hasParent, bool machine, IConfiguration config, HttpContext http)
+    private static async Task<IResult> WriteOrganization(Guid? id, OrganizationWrite request, string insertSql, string updateSql, bool hasParent, bool machine, string entityType, IConfiguration config, HttpContext http)
     {
         if (http.Request.Headers["X-FC-Request"] != "write-organization") return Results.BadRequest();
         var code = request.Code?.Trim();
@@ -119,7 +119,8 @@ internal static class AdministrationRoles
         {
             await using var db = new SqlConnection(connection);
             await db.OpenAsync(http.RequestAborted);
-            await using var cmd = new SqlCommand(id.HasValue ? updateSql : insertSql, db);
+            await using var tx = (SqlTransaction)await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, http.RequestAborted);
+            await using var cmd = new SqlCommand(id.HasValue ? updateSql : insertSql, db, tx);
             cmd.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = key;
             cmd.Parameters.Add("@parent", System.Data.SqlDbType.UniqueIdentifier).Value = (object?)request.ParentId ?? DBNull.Value;
             cmd.Parameters.Add("@code", System.Data.SqlDbType.NVarChar, 64).Value = code;
@@ -127,6 +128,22 @@ internal static class AdministrationRoles
             cmd.Parameters.Add("@active", System.Data.SqlDbType.Bit).Value = request.IsActive;
             if (await cmd.ExecuteNonQueryAsync(http.RequestAborted) != 1)
                 return Results.Conflict(new { error = "Master missing or parent change not supported." });
+            var actor = http.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            if (!Guid.TryParse(actor, out var actorId)) return Results.Forbid();
+            await using var audit = new SqlCommand("""
+                INSERT dbo.OrganizationAudit (ActorUserId,EntityType,EntityId,ActionCode,ParentId,Code,DisplayName,IsActive)
+                VALUES (@actor,@type,@id,@action,@parent,@code,@name,@active)
+                """, db, tx);
+            audit.Parameters.Add("@actor", System.Data.SqlDbType.UniqueIdentifier).Value = actorId;
+            audit.Parameters.Add("@type", System.Data.SqlDbType.NVarChar, 32).Value = entityType;
+            audit.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = key;
+            audit.Parameters.Add("@action", System.Data.SqlDbType.NVarChar, 16).Value = id.HasValue ? "Update" : "Create";
+            audit.Parameters.Add("@parent", System.Data.SqlDbType.UniqueIdentifier).Value = (object?)request.ParentId ?? DBNull.Value;
+            audit.Parameters.Add("@code", System.Data.SqlDbType.NVarChar, 64).Value = code;
+            audit.Parameters.Add("@name", System.Data.SqlDbType.NVarChar, 200).Value = name;
+            audit.Parameters.Add("@active", System.Data.SqlDbType.Bit).Value = request.IsActive;
+            await audit.ExecuteNonQueryAsync(http.RequestAborted);
+            await tx.CommitAsync(http.RequestAborted);
             return Results.Ok(new OrganizationSummary(key, request.ParentId, code, name, request.IsActive));
         }
         catch (SqlException ex) when (ex.Number is 2601 or 2627 or 547)
