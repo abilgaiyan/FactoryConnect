@@ -90,11 +90,33 @@ public static class MachineCounterReportEndpoints
         var stream = owner.Binding.ObservationStreamId;
         if (acquisition.ObservationStreamId != stream) throw new InvalidDataException("Counter acquisition stream mismatch.");
 
+        var through = acquisition.RawAcceptedThrough;
+        if (reader is ICounterPeriodObservationReader periodReader)
+        {
+            try
+            {
+                var relevant = await periodReader.ReadCounterPeriodAsync(stream, through,
+                    request.FromInclusive, request.ToExclusive, request.Source, request.Address,
+                    cancellationToken).ConfigureAwait(false);
+                if (relevant.Count > 1000000)
+                    return Results.Problem(statusCode: 422, title: "Counter period evidence limit exceeded", detail: "Select a smaller range. No partial report was produced.");
+                var periodReport = MachineCounterReportComposer.ComposeWithIdentityAssessment(stream, through,
+                    acquisition.AcquisitionRevision, request.FromInclusive, request.ToExclusive, clock.GetUtcNow(),
+                    request.Source, request.Address, request.CandidateDataItemId, relevant);
+                if (periodReport.Samples.Count > 5000)
+                    return Results.Problem(statusCode: 422, title: "Selected counter sample limit exceeded", detail: "Select a smaller range. No partial report was produced.");
+                return Results.Ok(periodReport);
+            }
+            catch (SqlException)
+            {
+                return Results.Problem(statusCode: 503, title: "Counter period reader unavailable");
+            }
+        }
+
         const int batchSize = 1000;
         const int maximumObservations = 1000000;
         var observations = new List<DurableMachineObservation>();
         ObservationPosition? after = null;
-        var through = acquisition.RawAcceptedThrough;
         var reached = false;
         while (!reached)
         {
