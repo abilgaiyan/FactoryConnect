@@ -4,6 +4,13 @@
     <AssemblyName>FactoryConnect.Persistence.SqlServer</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Sql\056_AdministrationAuthorizationCatalog.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.056_AdministrationAuthorizationCatalog.sql" />
+    <EmbeddedResource Include="Sql\057_AdministrationAudit.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.057_AdministrationAudit.sql" />
+    <EmbeddedResource Include="Sql\058_AdministrationMachineAccess.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.058_AdministrationMachineAccess.sql" />
+    <EmbeddedResource Include="Sql\059_OrganizationMasters.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.059_OrganizationMasters.sql" />
+    <EmbeddedResource Include="Sql\060_OrganizationAudit.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.060_OrganizationAudit.sql" />
+    <EmbeddedResource Include="Sql\061_AdministrationMachineAudit.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.061_AdministrationMachineAudit.sql" />
+    <EmbeddedResource Include="Sql\055_MachineObservationCounterPeriodIndex.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.055_MachineObservationCounterPeriodIndex.sql" />
     <EmbeddedResource Include="Sql\054_SupervisorPublicationPosition.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.054_SupervisorPublicationPosition.sql" />
     <EmbeddedResource Include="Sql\052_OriginalSupervisorQualification.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.052_OriginalSupervisorQualification.sql" />
     <EmbeddedResource Include="Sql\053_SupervisorCompletionEvidence.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.053_SupervisorCompletionEvidence.sql" />

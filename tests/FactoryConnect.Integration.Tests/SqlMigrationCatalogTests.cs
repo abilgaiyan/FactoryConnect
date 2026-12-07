@@ -69,7 +69,14 @@ public sealed class SqlMigrationCatalogTests
             migration => AssertMigration(migration, 51, "SupervisorShiftCompletion", SqlMigrationTransactionPolicy.EngineOwned),
             migration => AssertMigration(migration, 52, "OriginalSupervisorQualification", SqlMigrationTransactionPolicy.EngineOwned),
             migration => AssertMigration(migration, 53, "SupervisorCompletionEvidence", SqlMigrationTransactionPolicy.EngineOwned),
-            migration => AssertMigration(migration, 54, "SupervisorPublicationPosition", SqlMigrationTransactionPolicy.EngineOwned));
+            migration => AssertMigration(migration, 54, "SupervisorPublicationPosition", SqlMigrationTransactionPolicy.EngineOwned),
+            migration => AssertMigration(migration, 55, "MachineObservationCounterPeriodIndex", SqlMigrationTransactionPolicy.EngineOwned),
+            migration => AssertMigration(migration, 56, "AdministrationAuthorizationCatalog", SqlMigrationTransactionPolicy.EngineOwned),
+            migration => AssertMigration(migration, 57, "AdministrationAudit", SqlMigrationTransactionPolicy.EngineOwned),
+            migration => AssertMigration(migration, 58, "AdministrationMachineAccess", SqlMigrationTransactionPolicy.EngineOwned),
+            migration => AssertMigration(migration, 59, "OrganizationMasters", SqlMigrationTransactionPolicy.EngineOwned),
+            migration => AssertMigration(migration, 60, "OrganizationAudit", SqlMigrationTransactionPolicy.EngineOwned),
+            migration => AssertMigration(migration, 61, "AdministrationMachineAudit", SqlMigrationTransactionPolicy.EngineOwned));
     }
 
     [Fact]
