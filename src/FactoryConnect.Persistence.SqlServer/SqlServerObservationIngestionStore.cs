@@ -8,6 +8,7 @@ internal sealed partial class SqlServerObservationIngestionStore :
     IObservationIngestionStore,
     IAcquisitionEvidenceReader,
     IDurableObservationReader,
+    ICounterPeriodObservationReader,
     IObservationProcessingCheckpointStore
 {
     internal string ConnectionString { get; }
@@ -1158,4 +1159,80 @@ internal sealed partial class SqlServerObservationIngestionStore :
     private sealed record PositionedObservation(
         StagedObservation Observation,
         ObservationPosition Position);
+
+    public async ValueTask<IReadOnlyList<DurableMachineObservation>> ReadCounterPeriodAsync(
+        ObservationStreamId stream, ObservationPosition through,
+        DateTimeOffset fromInclusive, DateTimeOffset toExclusive, string source, string address,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqlConnection(ConnectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        AddStreamIdentityParameters(command, stream, OrdinalStringKeyCodec.Encode(stream.StreamKey));
+        command.Parameters.Add(SqlServerUInt64.CreateParameter("@Through", through.Value));
+        command.Parameters.Add("@From", SqlDbType.DateTimeOffset).Value = fromInclusive;
+        command.Parameters.Add("@To", SqlDbType.DateTimeOffset).Value = toExclusive;
+        command.Parameters.Add("@Source", SqlDbType.NVarChar, 256).Value = source;
+        command.Parameters.Add("@Address", SqlDbType.NVarChar, 512).Value = address;
+        command.CommandText = """
+            IF NOT EXISTS (SELECT 1 FROM dbo.MachineObservation
+                WHERE MachineId = @MachineId AND StreamKeyBinary = @StreamKeyBinary AND Position = @Through)
+                THROW 50001, 'Pinned counter boundary missing', 1;
+            WITH Selected AS (
+                SELECT Position, Source, Address, SignalType
+                FROM dbo.MachineObservation
+                WHERE MachineId = @MachineId AND StreamKeyBinary = @StreamKeyBinary
+                  AND Position <= @Through AND ObservedAt >= @From AND ObservedAt < @To
+            ), SelectedCounter AS (
+                SELECT TOP (5001) Position FROM Selected
+                WHERE Source = @Source AND Address = @Address
+                  AND DATALENGTH(Source) = DATALENGTH(@Source)
+                  AND DATALENGTH(Address) = DATALENGTH(@Address)
+                ORDER BY Position
+            ), SignalRepresentatives AS (
+                SELECT MIN(Position) AS Position FROM Selected
+                WHERE SignalType IN (4, 6)
+                GROUP BY Source, Address, DATALENGTH(Source), DATALENGTH(Address)
+            ), Relevant AS (
+                SELECT Position FROM SelectedCounter
+                UNION
+                SELECT Position FROM SignalRepresentatives
+                UNION
+                SELECT prior.Position FROM SelectedCounter s
+                CROSS APPLY (
+                    SELECT TOP (1) p.Position FROM dbo.MachineObservation p
+                    WHERE p.MachineId = @MachineId AND p.StreamKeyBinary = @StreamKeyBinary
+                      AND p.Position < s.Position AND p.Source = @Source AND p.Address = @Address
+                      AND DATALENGTH(p.Source) = DATALENGTH(@Source)
+                      AND DATALENGTH(p.Address) = DATALENGTH(@Address)
+                    ORDER BY p.Position DESC
+                ) prior
+            )
+            SELECT TOP (1000001) o.Position, o.InstanceId, o.Sequence, o.Source, o.Address,
+                o.SignalType, o.ObservationValue, o.Quality, o.ObservedAt
+            FROM Relevant r JOIN dbo.MachineObservation o
+              ON o.MachineId = @MachineId AND o.StreamKeyBinary = @StreamKeyBinary AND o.Position = r.Position
+            ORDER BY o.Position;
+            """;
+        var observations = new List<DurableMachineObservation>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var type = (SignalType)reader.GetByte(5);
+            var quality = (ObservationQuality)reader.GetByte(7);
+            if (!Enum.IsDefined(type) || !Enum.IsDefined(quality))
+                throw new InvalidDataException("Persisted observation contains an unsupported enum value.");
+            observations.Add(new DurableMachineObservation(
+                new ObservationPosition(SqlServerUInt64.Materialize(reader.GetDecimal(0))),
+                stream, SqlServerUInt64.Materialize(reader.GetDecimal(1)),
+                SqlServerUInt64.Materialize(reader.GetDecimal(2)), new MachineObservation
+                {
+                    MachineId = stream.MachineId, Source = reader.GetString(3), Address = reader.GetString(4),
+                    Type = type, Quality = quality, Timestamp = reader.GetDateTimeOffset(8),
+                    Value = SqlServerObservationValueCodec.Deserialize(type, reader.IsDBNull(6) ? null : reader.GetString(6))
+                }));
+        }
+        return observations;
+    }
+
 }

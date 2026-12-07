@@ -206,4 +206,32 @@ public sealed class MachineCounterReportTests
         Assert.Contains("NotUsableAsCounter", report.Samples[0].Flags);
         Assert.Null(report.Samples[1].ArithmeticDifference);
     }
+
+    [Fact]
+    public void PeriodEvidenceWithImmediatePredecessorsMatchesFullPrefix()
+    {
+        var full = new[]
+        {
+            Sample(1, 1, time: Start.AddDays(-2)),
+            Sample(2, 10, time: Start.AddTicks(-1)),
+            Sample(3, 12),
+            Sample(4, 500, address: "speed"),
+            Sample(5, 15, time: Start.AddHours(2)),
+            Sample(6, 16),
+            Sample(7, 0, instance: 2),
+            Sample(8, 2, instance: 2, time: Start.AddHours(1)),
+            Sample(9, 3, instance: 2),
+            Sample(10, 4, instance: 2, time: Start.AddDays(2))
+        };
+        var relevant = full.Skip(1).Take(8).ToArray();
+        MachineCounterReport Compose(IReadOnlyList<DurableMachineObservation> items) =>
+            MachineCounterReportComposer.ComposeWithIdentityAssessment(Stream, new(10), new(3),
+                Start, Start.AddHours(1), Start.AddDays(3), "mtconnect", "part_count", "part_count", items);
+        var expected = Compose(full);
+        var actual = Compose(relevant);
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(expected),
+            System.Text.Json.JsonSerializer.Serialize(actual));
+        Assert.Contains("NonIncreasingTimestamp", actual.Samples[1].Flags);
+        Assert.Contains("InstanceChanged", actual.Samples[2].Flags);
+    }
 }
