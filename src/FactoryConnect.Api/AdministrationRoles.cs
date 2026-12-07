@@ -57,6 +57,44 @@ internal static class AdministrationRoles
             WriteRole(null, request, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPut("/api/admin/v1/roles/{roleId:guid}", (Guid roleId, RoleWrite request, IConfiguration config, HttpContext http) =>
             WriteRole(roleId, request, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapPut("/api/admin/v1/roles/{roleId:guid}/permissions", (Guid roleId, PermissionWrite request, IConfiguration config, HttpContext http) =>
+            ReplacePermissions(roleId, request, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+    }
+
+    internal sealed record PermissionWrite(string[]? PermissionCodes);
+
+    private static async Task<IResult> ReplacePermissions(Guid roleId, PermissionWrite request, IConfiguration config, HttpContext http)
+    {
+        if (http.Request.Headers["X-FC-Request"] != "write-role-permissions") return Results.BadRequest();
+        var codes = request.PermissionCodes;
+        if (codes is null || codes.Length > 2 ||
+            codes.Any(c => c is not ("OperationalRead" or "SupervisorWrite")) ||
+            codes.Distinct(StringComparer.Ordinal).Count() != codes.Length)
+            return Results.BadRequest();
+        var connection = LocalUsers.ConnectionString(config);
+        if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503);
+        try
+        {
+            await using var db = new SqlConnection(connection);
+            await db.OpenAsync(http.RequestAborted);
+            await using var tx = (SqlTransaction)await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, http.RequestAborted);
+            await using var cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.AdministrationRole WITH (UPDLOCK,HOLDLOCK) WHERE RoleId=@id AND IsSystem=0", db, tx);
+            cmd.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = roleId;
+            if (Convert.ToInt32(await cmd.ExecuteScalarAsync(http.RequestAborted)) != 1)
+                return Results.Conflict(new { error = "Role missing or protected system role." });
+            cmd.CommandText = "DELETE dbo.AdministrationRolePermission WHERE RoleId=@id";
+            await cmd.ExecuteNonQueryAsync(http.RequestAborted);
+            cmd.CommandText = "INSERT dbo.AdministrationRolePermission (RoleId,PermissionCode) VALUES (@id,@code)";
+            var parameter = cmd.Parameters.Add("@code", System.Data.SqlDbType.NVarChar, 64);
+            foreach (var code in codes)
+            {
+                parameter.Value = code;
+                await cmd.ExecuteNonQueryAsync(http.RequestAborted);
+            }
+            await tx.CommitAsync(http.RequestAborted);
+            return Results.Ok(new { roleId, permissionCodes = codes });
+        }
+        catch (SqlException) { return Results.Problem(statusCode: 503); }
     }
 
     internal sealed record RoleWrite(string? RoleName, bool IsActive);
