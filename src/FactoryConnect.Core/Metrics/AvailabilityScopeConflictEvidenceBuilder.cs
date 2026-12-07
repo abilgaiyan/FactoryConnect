@@ -33,7 +33,7 @@ public static class AvailabilityScopeConflictEvidenceBuilder
             OperationalMetricPeriodId.Shift shift => input.ShiftOccurrenceId == shift.ShiftOccurrenceId,
             OperationalMetricPeriodId.ProductionDay day => input.ProductionDayId == day.ProductionDayId,
             _ => throw new InvalidDataException("Unsupported conflict evidence period."),
-        }).ToArray();
+        });
         var numerator = components.SingleOrDefault(component => component.SourceIdentity.ComponentKey == MetricInputFactKeys.RunningDuration);
         var denominator = components.SingleOrDefault(component => component.SourceIdentity.ComponentKey == MetricInputFactKeys.PlannedProductionDuration);
         // Legacy component keys are not the declared eligibility-v1 contract.
@@ -44,9 +44,9 @@ public static class AvailabilityScopeConflictEvidenceBuilder
 
         ValidateAggregate(numerator, MetricInputFactKeys.RunningDuration);
         ValidateAggregate(denominator, MetricInputFactKeys.PlannedProductionDuration);
-        var running = selected.Where(input => input.Fact.Key == MetricInputFactKeys.RunningDuration).ToArray();
-        var planned = selected.Where(input => input.Fact.Key == MetricInputFactKeys.PlannedProductionDuration).ToArray();
-        foreach (var input in running.Concat(planned))
+        PositionedMetricInputFact? offending = null;
+        foreach (var input in selected.Where(input => input.Fact.Key == MetricInputFactKeys.RunningDuration ||
+                     input.Fact.Key == MetricInputFactKeys.PlannedProductionDuration))
         {
             var fact = input.Fact;
             if (fact.Unit != MetricInputFactUnits.Seconds || fact.EndsAtUtc <= fact.StartsAtUtc ||
@@ -60,10 +60,12 @@ public static class AvailabilityScopeConflictEvidenceBuilder
             {
                 throw new InvalidDataException("Invalid duration or eligibility evidence in the operand contribution set.");
             }
+            if (fact.Key == MetricInputFactKeys.RunningDuration && fact.IsPlannedProductionTime == false &&
+                (offending is null || input.Position.Value < offending.Position.Value))
+            {
+                offending = input;
+            }
         }
-
-        var offending = running.Where(input => input.Fact.IsPlannedProductionTime == false)
-            .OrderBy(input => input.Position.Value).FirstOrDefault();
         return offending is null ? null : new AvailabilityScopeConflictEvidenceV1(revision,
             new OperationalMetricComponent("ActualProductionTime", numerator.SourceIdentity, numerator.Dimension, numerator.Aggregate),
             new OperationalMetricComponent("PlannedOperatingTime", denominator.SourceIdentity, denominator.Dimension, denominator.Aggregate),
