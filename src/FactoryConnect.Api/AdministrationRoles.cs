@@ -63,6 +63,44 @@ internal static class AdministrationRoles
             ChangeUserRole(userId, roleId, true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapDelete("/api/admin/v1/users/{userId:guid}/roles/{roleId:guid}", (Guid userId, Guid roleId, IConfiguration config, HttpContext http) =>
             ChangeUserRole(userId, roleId, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/users/{userId:guid}/roles", (Guid userId, IConfiguration config, HttpContext http) =>
+            ReadAssignments(userId, true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/roles/{roleId:guid}/permissions", (Guid roleId, IConfiguration config, HttpContext http) =>
+            ReadAssignments(roleId, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+    }
+
+    private static async Task<IResult> ReadAssignments(Guid id, bool userRoles, IConfiguration config, HttpContext http)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        var connection = LocalUsers.ConnectionString(config);
+        if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503);
+        try
+        {
+            await using var db = new SqlConnection(connection);
+            await db.OpenAsync(http.RequestAborted);
+            await using var tx = (SqlTransaction)await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, http.RequestAborted);
+            await using var cmd = new SqlCommand(userRoles
+                ? "SELECT COUNT(*) FROM dbo.LocalUser WHERE UserId=@id"
+                : "SELECT COUNT(*) FROM dbo.AdministrationRole WHERE RoleId=@id", db, tx);
+            cmd.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = id;
+            if (await cmd.ExecuteScalarAsync(http.RequestAborted) is not 1) return Results.NotFound();
+            cmd.CommandText = userRoles
+                ? "SELECT r.RoleId,r.RoleName,r.IsSystem,r.IsActive FROM dbo.AdministrationUserRole ur JOIN dbo.AdministrationRole r ON r.RoleId=ur.RoleId WHERE ur.UserId=@id ORDER BY r.RoleName,r.RoleId"
+                : "SELECT PermissionCode FROM dbo.AdministrationRolePermission WHERE RoleId=@id ORDER BY PermissionCode";
+            var roles = new List<RoleSummary>();
+            var permissions = new List<string>();
+            await using (var reader = await cmd.ExecuteReaderAsync(http.RequestAborted))
+            {
+                while (await reader.ReadAsync(http.RequestAborted))
+                {
+                    if (userRoles) roles.Add(new RoleSummary(reader.GetGuid(0),reader.GetString(1),reader.GetBoolean(2),reader.GetBoolean(3)));
+                    else permissions.Add(reader.GetString(0));
+                }
+            }
+            await tx.CommitAsync(http.RequestAborted);
+            return userRoles ? Results.Ok(roles) : Results.Ok(permissions);
+        }
+        catch (SqlException) { return Results.Problem(statusCode: 503); }
     }
 
     private static async Task<IResult> ChangeUserRole(Guid userId, Guid roleId, bool assigned, IConfiguration config, HttpContext http)
