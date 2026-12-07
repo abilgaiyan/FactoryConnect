@@ -9,13 +9,14 @@ export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly Rang
   const [daily,setDaily] = useState(false);
   const [attempt,setAttempt] = useState(0);
   const [page,setPage] = useState(0);
-  const [state,setState] = useState<{attempt:number;level:Level;reports?:Report[];error?:string}>();
+  const [state,setState] = useState<{attempt:number;level:Level;rows:readonly RangeRow[];from:string;through:string;daily:boolean;reports?:Report[];error?:string}>();
   const machines = new Map(rows.map(r=>[key(r.source.siteId,r.source.machineId.toLowerCase()),r.source.displayName]));
   const sites = new Set(rows.map(r=>r.source.siteId));
   const eligible = rows.length>0 && rows.length<=3100 && selectedDays(from,through).length<=31 && machines.size<=100;
   const identity = (r:Report)=>key(r.siteId,level==="machines"?r.machineId?.toLowerCase()??null:level==="lines"?r.productionLineId:null);
   useEffect(()=>{
     if(!attempt||!eligible) return;
+    setPage(0);
     const controller=new AbortController();
     void (async()=>{
       try {
@@ -51,14 +52,14 @@ export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly Rang
           })) throw new Error("Downtime response does not match selection or evidence");
         reports.push(...received);
         }
-        if(!controller.signal.aborted) setState({attempt,level,reports});
+        if(!controller.signal.aborted) setState({attempt,level,rows,from,through,daily,reports});
       } catch(error) {
-        if(!controller.signal.aborted) setState({attempt,level,error:error instanceof Error?error.message:"Request failed"});
+        if(!controller.signal.aborted) setState({attempt,level,rows,from,through,daily,error:error instanceof Error?error.message:"Request failed"});
       }
     })();
     return ()=>controller.abort();
   },[attempt,level,eligible,rows,from,through,daily]);
-  const current=state?.attempt===attempt&&state.level===level?state:undefined;
+  const current=eligible&&state?.attempt===attempt&&state.level===level&&state.rows===rows&&state.from===from&&state.through===through&&state.daily===daily?state:undefined;
   const reports=current?.reports??[];
   const hours=(v:number|null)=>v===null?"Unavailable":(v/3600).toFixed(2);
   return <section aria-label="Historical downtime Pareto">
@@ -77,7 +78,7 @@ export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly Rang
       document.body.appendChild(link);
       try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),0);}
     }}>Export all downtime rows (CSV)</button>}
-    {!!attempt&&!current&&<p role="status">Loading downtime…</p>}
+    {!!attempt&&eligible&&!current&&<p role="status">Loading downtime…</p>}
     {current?.error&&<p role="alert">Downtime unavailable: {current.error}</p>}
     {daily&&reports.length>0&&<div className="report-table-scroll"><table>
       <caption>Daily downtime trend (machine-hours; missing evidence is not zero)</caption>
