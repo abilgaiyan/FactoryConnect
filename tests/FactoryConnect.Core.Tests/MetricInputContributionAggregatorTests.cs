@@ -215,6 +215,30 @@ public sealed class MetricInputContributionAggregatorTests
             MetricInputContributionAggregator.Aggregate(stream, [first, duplicateId]));
     }
 
+    [Fact]
+    public void LargeOrderedAndReversedCutsProduceIdenticalExactAggregates()
+    {
+        var stream = MetricInputStreamId.ForMachine(MachineOne);
+        var occurrence = CreateOccurrence("SHIFT-A", "SCHEDULE-A", 6, 14);
+        var day = new ProductionDayId(new SiteId("SITE-1"), new DateOnly(2026, 8, 27));
+        var inputs = Enumerable.Range(1, 4097)
+            .Select(i => CreateInput(stream, (ulong)i, $"FACT-{i}", "running-duration",
+                0.125m, "seconds", occurrence, day, 7, 0))
+            .ToArray();
+
+        var ordered = MetricInputContributionAggregator.Aggregate(stream, inputs);
+        var reversed = MetricInputContributionAggregator.Aggregate(stream, inputs.Reverse().ToArray());
+
+        Assert.Equal(ordered.ShiftContributions, reversed.ShiftContributions);
+        Assert.Equal(ordered.ProductionDayContributions, reversed.ProductionDayContributions);
+        Assert.Equal(512.125m, Assert.Single(ordered.ShiftContributions).Value.Value);
+        Assert.Equal(4097, Assert.Single(ordered.ProductionDayContributions).Value.InputCount);
+
+        // A duplicate at the end must still be rejected on the ordered fast path.
+        Assert.Throws<ArgumentException>(() =>
+            MetricInputContributionAggregator.Aggregate(stream, inputs.Append(inputs[^1]).ToArray()));
+    }
+
     private static ShiftOccurrenceId CreateOccurrence(
         string shiftId,
         string scheduleId,
