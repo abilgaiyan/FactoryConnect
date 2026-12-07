@@ -37,7 +37,8 @@ public sealed class LocalAuthenticationEndpointTests
                 context.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
                 {
                     new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-                    new Claim(ClaimTypes.Role, role)
+                    new Claim(ClaimTypes.Role, role),
+                    new Claim("fc.permission", role == "Administrator" ? "AdministratorWrite" : "OperationalRead")
                 }, "Test"));
             await next(context);
         });
