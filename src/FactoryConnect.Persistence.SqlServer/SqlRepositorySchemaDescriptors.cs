@@ -81,7 +81,13 @@ internal static class SqlRepositorySchemaDescriptors
                     ["InstanceId", "Quality"])] }
             : table).ToImmutableArray());
 
-    public static SqlSchemaDescriptor Current { get; } = new([.. Post041.Tables, LocalUser(), PartMaster(), OperationMaster(), SupervisorCycleReview(), SupervisorCycleDefaultSnapshot(), SupervisorCompletionEvidence()]);
+    public static SqlSchemaDescriptor Current { get; } = new([.. Post041.Tables.Select(table =>
+        table.Name == new SqlObjectName("dbo", "MachineObservation")
+            ? table with { Indexes = [.. table.Indexes,
+                Index("IX_MachineObservation_CounterPeriod",
+                    ["MachineId", "StreamKeyBinary", "ObservedAt", "Position"],
+                    ["Source", "Address"])] }
+            : table), LocalUser(), PartMaster(), OperationMaster(), SupervisorCycleReview(), SupervisorCycleDefaultSnapshot(), SupervisorCompletionEvidence()]);
 
     private static SqlTableDescriptor SupervisorCompletionEvidence() => Table(
         "SupervisorCompletionEvidence",
