@@ -34,7 +34,7 @@ internal static class AdministrationRoles
                 return Results.Ok(new { page = number, pageSize = size, hasMore = rows.Count > size, items = rows.Take(size).ToArray() });
             }
             catch (SqlException) { return Results.Problem(statusCode: 503); }
-        }).RequireAuthorization("AdministratorWrite");
+        }).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
 
         app.MapGet("/api/admin/v1/permissions", async (IConfiguration config, HttpContext http) =>
         {
@@ -52,11 +52,11 @@ internal static class AdministrationRoles
                 return Results.Ok(items);
             }
             catch (SqlException) { return Results.Problem(statusCode: 503); }
-        }).RequireAuthorization("AdministratorWrite");
+        }).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPost("/api/admin/v1/roles", (RoleWrite request, IConfiguration config, HttpContext http) =>
-            WriteRole(null, request, config, http)).RequireAuthorization("AdministratorWrite");
+            WriteRole(null, request, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPut("/api/admin/v1/roles/{roleId:guid}", (Guid roleId, RoleWrite request, IConfiguration config, HttpContext http) =>
-            WriteRole(roleId, request, config, http)).RequireAuthorization("AdministratorWrite");
+            WriteRole(roleId, request, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
     }
 
     internal sealed record RoleWrite(string? RoleName, bool IsActive);
