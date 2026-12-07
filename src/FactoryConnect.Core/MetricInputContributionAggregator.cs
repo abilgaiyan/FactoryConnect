@@ -59,16 +59,21 @@ public static class MetricInputContributionAggregator
             productionDayContributions);
     }
 
-    private static PositionedMetricInputFact[] ValidateAndOrder(
+    private static IReadOnlyList<PositionedMetricInputFact> ValidateAndOrder(
         MetricInputStreamId streamId,
         IReadOnlyList<PositionedMetricInputFact> inputs)
     {
         var positions = new HashSet<MetricInputPosition>();
         var factIds = new HashSet<MetricInputFactId>();
 
+        var alreadyOrdered = true;
+        MetricInputPosition? previous = null;
         foreach (var input in inputs)
         {
             ArgumentNullException.ThrowIfNull(input);
+            if (previous is { } prior && prior.Value > input.Position.Value)
+                alreadyOrdered = false;
+            previous = input.Position;
 
             if (input.StreamId != streamId || input.Fact.MachineId != streamId.MachineId)
             {
@@ -91,6 +96,11 @@ public static class MetricInputContributionAggregator
                     nameof(inputs));
             }
         }
+
+        // SQL historical readers already return position order. Keep all identity
+        // validation, but avoid allocating and sorting another full input array.
+        if (alreadyOrdered)
+            return inputs;
 
         return inputs
             .OrderBy(static input => input.Position.Value)
