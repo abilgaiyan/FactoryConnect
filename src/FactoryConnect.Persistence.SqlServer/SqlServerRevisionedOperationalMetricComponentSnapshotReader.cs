@@ -241,7 +241,8 @@ internal sealed partial class SqlServerMetricAggregationStore
         CancellationToken cancellationToken,
         SqlTransaction? transaction = null,
         MachineId? quantityMachine = null,
-        MetricInputPosition? previousQuantityPosition = null)
+        MetricInputPosition? previousQuantityPosition = null,
+        ShiftOccurrenceId? exactShift = null)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -272,7 +273,19 @@ internal sealed partial class SqlServerMetricAggregationStore
                 "AND qc.Position > @PreviousQuantityPosition AND qf.MachineId = @QuantityMachine " +
                 "AND qf.MetricInputKey = @ProducedKey " +
                 "AND qf.SourceQuantityEvidenceId = f.SourceQuantityEvidenceId) ")) +
+            (exactShift is null ? "" :
+                "AND f.OccurrenceSiteId = @ShiftSite AND f.OccurrenceShiftScheduleAssignmentId = @ShiftAssignment " +
+                "AND f.OccurrenceShiftId = @ShiftId AND f.OccurrenceStartsAtUtc = @ShiftStart " +
+                "AND f.OccurrenceEndsAtUtc = @ShiftEnd ") +
             "ORDER BY c.Position ASC;";
+        if (exactShift is { } shift)
+        {
+            command.Parameters.Add("@ShiftSite", SqlDbType.NVarChar, -1).Value = shift.SiteId.Value;
+            command.Parameters.Add("@ShiftAssignment", SqlDbType.NVarChar, -1).Value = shift.ShiftScheduleAssignmentId.Value;
+            command.Parameters.Add("@ShiftId", SqlDbType.NVarChar, -1).Value = shift.ShiftId.Value;
+            command.Parameters.Add("@ShiftStart", SqlDbType.DateTimeOffset).Value = shift.StartsAtUtc;
+            command.Parameters.Add("@ShiftEnd", SqlDbType.DateTimeOffset).Value = shift.EndsAtUtc;
+        }
         if (quantityMachine is { } machine)
         {
             command.Parameters.Add("@QuantityMachine", SqlDbType.UniqueIdentifier).Value = machine.Value;
