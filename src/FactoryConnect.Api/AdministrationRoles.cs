@@ -131,6 +131,7 @@ internal static class AdministrationRoles
             {
                 cmd.CommandText = "UPDATE dbo.LocalUser SET SessionVersion=NEWID() WHERE UserId=@user";
                 await cmd.ExecuteNonQueryAsync(http.RequestAborted);
+                await AuditAsync(db, tx, http, assigned ? "AssignRole" : "RemoveRole", roleId, userId, string.Empty);
             }
             await tx.CommitAsync(http.RequestAborted);
             return Results.NoContent();
@@ -168,6 +169,7 @@ internal static class AdministrationRoles
                 parameter.Value = code;
                 await cmd.ExecuteNonQueryAsync(http.RequestAborted);
             }
+            await AuditAsync(db, tx, http, "ReplacePermissions", roleId, null, string.Join(",", codes));
             await tx.CommitAsync(http.RequestAborted);
             return Results.Ok(new { roleId, permissionCodes = codes });
         }
@@ -187,20 +189,40 @@ internal static class AdministrationRoles
         {
             await using var db = new SqlConnection(connection);
             await db.OpenAsync(http.RequestAborted);
+            await using var tx = (SqlTransaction)await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, http.RequestAborted);
             var id = roleId ?? Guid.NewGuid();
             await using var cmd = new SqlCommand(roleId.HasValue
                 ? "UPDATE dbo.AdministrationRole SET RoleName=@name, IsActive=@active WHERE RoleId=@id AND IsSystem=0"
-                : "INSERT dbo.AdministrationRole (RoleId, RoleName, IsSystem, IsActive) VALUES (@id,@name,0,@active)", db);
+                : "INSERT dbo.AdministrationRole (RoleId, RoleName, IsSystem, IsActive) VALUES (@id,@name,0,@active)", db, tx);
             cmd.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = id;
             cmd.Parameters.Add("@name", System.Data.SqlDbType.NVarChar, 64).Value = name;
             cmd.Parameters.Add("@active", System.Data.SqlDbType.Bit).Value = request.IsActive;
             if (await cmd.ExecuteNonQueryAsync(http.RequestAborted) != 1)
                 return Results.Conflict(new { error = "Role missing or protected system role." });
+            await AuditAsync(db, tx, http, roleId.HasValue ? "UpdateRole" : "CreateRole", id, null, name + (request.IsActive ? " | active" : " | inactive"));
+            await tx.CommitAsync(http.RequestAborted);
             return Results.Ok(new RoleSummary(id, name, false, request.IsActive));
         }
         catch (SqlException ex) when (ex.Number is 2601 or 2627)
         { return Results.Conflict(new { error = "Role name already exists." }); }
         catch (SqlException) { return Results.Problem(statusCode: 503); }
+    }
+
+    private static async Task AuditAsync(SqlConnection db, SqlTransaction tx, HttpContext http, string action, Guid roleId, Guid? userId, string details)
+    {
+        var actor = http.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (!Guid.TryParse(actor, out var actorId))
+            throw new InvalidOperationException("Authenticated administrator identity required.");
+        await using var audit = new SqlCommand("""
+            INSERT dbo.AdministrationAudit (ActorUserId,ActionCode,RoleId,TargetUserId,Details)
+            VALUES (@actor,@action,@role,@user,@details)
+            """, db, tx);
+        audit.Parameters.Add("@actor", System.Data.SqlDbType.UniqueIdentifier).Value = actorId;
+        audit.Parameters.Add("@action", System.Data.SqlDbType.NVarChar, 32).Value = action;
+        audit.Parameters.Add("@role", System.Data.SqlDbType.UniqueIdentifier).Value = roleId;
+        audit.Parameters.Add("@user", System.Data.SqlDbType.UniqueIdentifier).Value = (object?)userId ?? DBNull.Value;
+        audit.Parameters.Add("@details", System.Data.SqlDbType.NVarChar, 512).Value = details;
+        await audit.ExecuteNonQueryAsync(http.RequestAborted);
     }
 
     internal sealed record RoleSummary(Guid RoleId, string RoleName, bool IsSystem, bool IsActive);
