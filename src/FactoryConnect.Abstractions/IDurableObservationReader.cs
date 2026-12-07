@@ -11,6 +11,6 @@ public interface ICounterPeriodObservationReader
 {
     ValueTask<IReadOnlyList<DurableMachineObservation>> ReadCounterPeriodAsync(
         ObservationStreamId stream, ObservationPosition through,
-        DateTimeOffset from, DateTimeOffset to, string source, string address,
+        DateTimeOffset fromInclusive, DateTimeOffset toExclusive, string source, string address,
         CancellationToken cancellationToken = default);
 }
