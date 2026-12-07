@@ -22,7 +22,7 @@ internal sealed partial class SqlServerMetricAggregationStore
             revision.Position,cancellationToken))
             throw HistoricalRevisionUnavailable();
         var inputs = await ReadHistoricalContributionsAsync(connection,processor.Value.RowId,
-            processor.Value.StreamRowId,revision.Position,cancellationToken);
+            processor.Value.StreamRowId,revision.Position,cancellationToken,exactShift: shift);
         return inputs.Where(x => x.ShiftOccurrenceId == shift &&
             x.Fact.MachineId == revision.StreamId.MachineId &&
             x.Fact.IsPlannedProductionTime == true &&
