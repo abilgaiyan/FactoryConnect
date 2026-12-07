@@ -102,7 +102,51 @@ internal static class AdministrationRoles
             ChangeMachineAccess(userId, machineId, true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapDelete("/api/admin/v1/users/{userId:guid}/machines/{machineId:guid}", (Guid userId, Guid machineId, IConfiguration config, HttpContext http) =>
             ChangeMachineAccess(userId, machineId, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/users/{userId:guid}/machines", ReadMachineAccess).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
     }
+
+    private static async Task<IResult> ReadMachineAccess(Guid userId, int? page, int? pageSize, IConfiguration config, HttpContext http)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        var number = page ?? 1;
+        var size = pageSize ?? 50;
+        if (userId == Guid.Empty || number < 1 || number > 1000000 || size < 1 || size > 100)
+            return Results.BadRequest();
+        var connection = LocalUsers.ConnectionString(config);
+        if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503);
+        try
+        {
+            await using var db = new SqlConnection(connection);
+            await db.OpenAsync(http.RequestAborted);
+            await using var tx = (SqlTransaction)await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, http.RequestAborted);
+            await using var cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.LocalUser WHERE UserId=@user", db, tx);
+            cmd.Parameters.Add("@user", System.Data.SqlDbType.UniqueIdentifier).Value = userId;
+            if (await cmd.ExecuteScalarAsync(http.RequestAborted) is not 1) return Results.NotFound();
+            cmd.CommandText = """
+                SELECT m.MachineId,m.ProductionLineId,m.Code,m.DisplayName,m.IsActive,g.GrantedByUserId,g.GrantedAtUtc
+                FROM dbo.AdministrationUserMachine g
+                JOIN dbo.OrganizationMachine m ON m.MachineId=g.MachineId
+                WHERE g.UserId=@user
+                ORDER BY m.Code,m.MachineId
+                OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY
+                """;
+            cmd.Parameters.Add("@offset", System.Data.SqlDbType.Int).Value = (number - 1) * size;
+            cmd.Parameters.Add("@size", System.Data.SqlDbType.Int).Value = size + 1;
+            var rows = new List<MachineAccessSummary>();
+            await using (var reader = await cmd.ExecuteReaderAsync(http.RequestAborted))
+            {
+                while (await reader.ReadAsync(http.RequestAborted))
+                    rows.Add(new MachineAccessSummary(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2),
+                        reader.GetString(3), reader.GetBoolean(4), reader.GetGuid(5), DateTime.SpecifyKind(reader.GetDateTime(6), DateTimeKind.Utc)));
+            }
+            await tx.CommitAsync(http.RequestAborted);
+            return Results.Ok(new { page = number, pageSize = size, hasMore = rows.Count > size, items = rows.Take(size).ToArray() });
+        }
+        catch (SqlException) { return Results.Problem(statusCode: 503); }
+    }
+
+    internal sealed record MachineAccessSummary(Guid MachineId, Guid ProductionLineId, string Code, string DisplayName,
+        bool IsActive, Guid GrantedByUserId, DateTime GrantedAtUtc);
 
     private static async Task<IResult> ChangeMachineAccess(Guid userId, Guid machineId, bool assigned, IConfiguration config, HttpContext http)
     {
