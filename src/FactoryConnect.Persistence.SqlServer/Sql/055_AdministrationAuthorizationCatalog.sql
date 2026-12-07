@@ -35,5 +35,26 @@ FROM dbo.AdministrationRole r CROSS JOIN dbo.AdministrationPermission p
 WHERE r.RoleName = N'Administrator'
    OR (r.RoleName = N'Supervisor' AND p.PermissionCode IN (N'OperationalRead', N'SupervisorWrite'))
    OR (r.RoleName = N'Manager' AND p.PermissionCode = N'OperationalRead');
--- Existing role assignments are deliberately not copied here: the runtime integration
--- must synchronize existing and newly created users atomically at cutover.
+-- Backfill existing users before enabling the compatibility trigger.
+INSERT dbo.AdministrationUserRole (UserId, RoleId)
+SELECT u.UserId, r.RoleId FROM dbo.LocalUser u
+JOIN dbo.AdministrationRole r ON r.RoleName = u.RoleName COLLATE Latin1_General_100_CI_AS;
+-- FACTORYCONNECT MIGRATION BATCH --
+CREATE TRIGGER dbo.TR_LocalUser_AdministrationRole ON dbo.LocalUser
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF NOT UPDATE(RoleName) RETURN;
+    DELETE ur
+    FROM dbo.AdministrationUserRole ur
+    JOIN inserted i ON i.UserId = ur.UserId
+    JOIN dbo.AdministrationRole r ON r.RoleId = ur.RoleId
+    WHERE r.IsSystem = 1 AND r.RoleName <> i.RoleName COLLATE Latin1_General_100_CI_AS;
+    INSERT dbo.AdministrationUserRole (UserId, RoleId)
+    SELECT i.UserId, r.RoleId
+    FROM inserted i
+    JOIN dbo.AdministrationRole r ON r.RoleName = i.RoleName COLLATE Latin1_General_100_CI_AS
+    WHERE r.IsSystem = 1 AND NOT EXISTS
+    (SELECT 1 FROM dbo.AdministrationUserRole ur WHERE ur.UserId = i.UserId AND ur.RoleId = r.RoleId);
+END;
