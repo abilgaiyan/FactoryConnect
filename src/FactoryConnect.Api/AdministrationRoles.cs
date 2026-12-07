@@ -67,7 +67,45 @@ internal static class AdministrationRoles
             ReadAssignments(userId, true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapGet("/api/admin/v1/roles/{roleId:guid}/permissions", (Guid roleId, IConfiguration config, HttpContext http) =>
             ReadAssignments(roleId, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/audit", ReadAudit).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
     }
+
+    private static async Task<IResult> ReadAudit(int? page, int? pageSize, Guid? roleId, Guid? targetUserId, IConfiguration config, HttpContext http)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        var number = page ?? 1;
+        var size = pageSize ?? 50;
+        if (number < 1 || number > 1000000 || size < 1 || size > 100) return Results.BadRequest();
+        var connection = LocalUsers.ConnectionString(config);
+        if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503);
+        try
+        {
+            await using var db = new SqlConnection(connection);
+            await db.OpenAsync(http.RequestAborted);
+            await using var cmd = new SqlCommand("""
+                SELECT AuditId,OccurredAtUtc,ActorUserId,ActionCode,RoleId,TargetUserId,Details
+                FROM dbo.AdministrationAudit
+                WHERE (@role IS NULL OR RoleId=@role)
+                  AND (@user IS NULL OR TargetUserId=@user)
+                ORDER BY AuditId DESC
+                OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY
+                """, db);
+            cmd.Parameters.Add("@role", System.Data.SqlDbType.UniqueIdentifier).Value = (object?)roleId ?? DBNull.Value;
+            cmd.Parameters.Add("@user", System.Data.SqlDbType.UniqueIdentifier).Value = (object?)targetUserId ?? DBNull.Value;
+            cmd.Parameters.Add("@offset", System.Data.SqlDbType.Int).Value = (number - 1) * size;
+            cmd.Parameters.Add("@size", System.Data.SqlDbType.Int).Value = size + 1;
+            var rows = new List<AuditSummary>();
+            await using var reader = await cmd.ExecuteReaderAsync(http.RequestAborted);
+            while (await reader.ReadAsync(http.RequestAborted))
+                rows.Add(new AuditSummary(reader.GetInt64(0), DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc),
+                    reader.GetGuid(2), reader.GetString(3), reader.GetGuid(4),
+                    reader.IsDBNull(5) ? null : reader.GetGuid(5), reader.GetString(6)));
+            return Results.Ok(new { page = number, pageSize = size, hasMore = rows.Count > size, items = rows.Take(size).ToArray() });
+        }
+        catch (SqlException) { return Results.Problem(statusCode: 503); }
+    }
+
+    internal sealed record AuditSummary(long AuditId, DateTime OccurredAtUtc, Guid ActorUserId, string ActionCode, Guid RoleId, Guid? TargetUserId, string Details);
 
     private static async Task<IResult> ReadAssignments(Guid id, bool userRoles, IConfiguration config, HttpContext http)
     {
