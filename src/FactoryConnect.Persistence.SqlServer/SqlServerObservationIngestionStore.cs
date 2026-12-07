@@ -1179,14 +1179,26 @@ internal sealed partial class SqlServerObservationIngestionStore :
                 WHERE MachineId = @MachineId AND StreamKeyBinary = @StreamKeyBinary AND Position = @Through)
                 THROW 50001, 'Pinned counter boundary missing', 1;
             WITH Selected AS (
-                SELECT Position, Source, Address
+                SELECT Position, Source, Address, SignalType
                 FROM dbo.MachineObservation
                 WHERE MachineId = @MachineId AND StreamKeyBinary = @StreamKeyBinary
                   AND Position <= @Through AND ObservedAt >= @From AND ObservedAt < @To
+            ), SelectedCounter AS (
+                SELECT TOP (5001) Position FROM Selected
+                WHERE Source = @Source AND Address = @Address
+                  AND DATALENGTH(Source) = DATALENGTH(@Source)
+                  AND DATALENGTH(Address) = DATALENGTH(@Address)
+                ORDER BY Position
+            ), SignalRepresentatives AS (
+                SELECT MIN(Position) AS Position FROM Selected
+                WHERE SignalType IN (4, 6)
+                GROUP BY Source, Address, DATALENGTH(Source), DATALENGTH(Address)
             ), Relevant AS (
-                SELECT Position FROM Selected
+                SELECT Position FROM SelectedCounter
                 UNION
-                SELECT prior.Position FROM Selected s
+                SELECT Position FROM SignalRepresentatives
+                UNION
+                SELECT prior.Position FROM SelectedCounter s
                 CROSS APPLY (
                     SELECT TOP (1) p.Position FROM dbo.MachineObservation p
                     WHERE p.MachineId = @MachineId AND p.StreamKeyBinary = @StreamKeyBinary
@@ -1195,9 +1207,6 @@ internal sealed partial class SqlServerObservationIngestionStore :
                       AND DATALENGTH(p.Address) = DATALENGTH(@Address)
                     ORDER BY p.Position DESC
                 ) prior
-                WHERE s.Source = @Source AND s.Address = @Address
-                  AND DATALENGTH(s.Source) = DATALENGTH(@Source)
-                  AND DATALENGTH(s.Address) = DATALENGTH(@Address)
             )
             SELECT TOP (1000001) o.Position, o.InstanceId, o.Sequence, o.Source, o.Address,
                 o.SignalType, o.ObservationValue, o.Quality, o.ObservedAt
