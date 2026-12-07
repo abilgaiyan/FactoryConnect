@@ -21,6 +21,30 @@ public sealed class DashboardGatewayRouteTests
     [InlineData(
         "/api/reporting/v1/operational-metrics/production-day-shifts/query",
         "/factoryconnect/api/reporting/v1/operational-metrics/production-day-shifts/query")]
+    [InlineData("/api/reporting/v1/operational-metrics/production-lines/query",
+        "/factoryconnect/api/reporting/v1/operational-metrics/production-lines/query")]
+    [InlineData("/api/reporting/v1/operational-metrics/factories/query",
+        "/factoryconnect/api/reporting/v1/operational-metrics/factories/query")]
+    [InlineData("/api/reporting/v1/operational-metrics/historical-factories/query",
+        "/factoryconnect/api/reporting/v1/operational-metrics/historical-factories/query")]
+    [InlineData("/api/reporting/v1/operational-metrics/historical-machines/query",
+        "/factoryconnect/api/reporting/v1/operational-metrics/historical-machines/query")]
+    [InlineData("/api/reporting/v1/operational-metrics/historical-lines/query",
+        "/factoryconnect/api/reporting/v1/operational-metrics/historical-lines/query")]
+    [InlineData("/api/reporting/v1/operational-metrics/historical-machine-quality/query",
+        "/factoryconnect/api/reporting/v1/operational-metrics/historical-machine-quality/query")]
+    [InlineData("/api/reporting/v1/operational-metrics/historical-machines-availability-loss/query",
+        "/factoryconnect/api/reporting/v1/operational-metrics/historical-machines-availability-loss/query")]
+    [InlineData("/api/reporting/v1/operational-metrics/historical-lines-availability-loss/query",
+        "/factoryconnect/api/reporting/v1/operational-metrics/historical-lines-availability-loss/query")]
+    [InlineData("/api/reporting/v1/operational-metrics/historical-factories-availability-loss/query",
+        "/factoryconnect/api/reporting/v1/operational-metrics/historical-factories-availability-loss/query")]
+    [InlineData("/api/reporting/v1/operational-metrics/historical-machines-downtime/query",
+        "/factoryconnect/api/reporting/v1/operational-metrics/historical-machines-downtime/query")]
+    [InlineData("/api/reporting/v1/operational-metrics/historical-lines-downtime/query",
+        "/factoryconnect/api/reporting/v1/operational-metrics/historical-lines-downtime/query")]
+    [InlineData("/api/reporting/v1/operational-metrics/historical-factories-downtime/query",
+        "/factoryconnect/api/reporting/v1/operational-metrics/historical-factories-downtime/query")]
     public async Task ExactReportingRouteForwardsToConfiguredUpstreamPath(
         string dashboardPath,
         string expectedUpstreamPath)
