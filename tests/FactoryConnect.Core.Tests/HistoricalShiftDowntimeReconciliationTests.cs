@@ -57,6 +57,12 @@ public sealed class HistoricalShiftDowntimeReconciliationTests
         Assert.Equal("setup",reason.ReasonCode);
         Assert.Equal(3600m,reason.Seconds);
         Assert.Equal(0m,result.UnclassifiedSeconds);
+        Assert.Null(HistoricalShiftDowntimeReconciliation.Calculate(revision,shift,new(3600,0),
+            stream,processor,new(12),facts,[context,context with { Id = new("unused") }],[activity],[approval]));
+        Assert.Null(HistoricalShiftDowntimeReconciliation.Calculate(revision,shift,new(3600,0),
+            stream,processor,new(12),facts,[context],[activity,activity],[approval]));
+        Assert.Null(HistoricalShiftDowntimeReconciliation.Calculate(revision,shift,new(3600,0),
+            stream,processor,new(12),facts,[context with { SourceInstanceId = 2 }],[activity],[approval]));
         var unclassified = HistoricalShiftDowntimeReconciliation.Calculate(revision,shift,new(3600,0),
             stream,processor,new(12),facts,[context],[activity],[]);
         Assert.NotNull(unclassified);
