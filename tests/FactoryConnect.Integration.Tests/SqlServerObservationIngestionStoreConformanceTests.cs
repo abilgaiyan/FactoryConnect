@@ -131,6 +131,52 @@ public sealed class SqlServerObservationIngestionStoreConformanceTests :
         Assert.All(result, x => Assert.Equal(stream, x.StreamId));
     }
 
+
+    [Fact]
+    public async Task CounterPeriodReadDoesNotTraverseMillionRowHistory()
+    {
+        var store = new SqlServerObservationIngestionStore(_fixture.ConnectionString);
+        var stream = new ObservationStreamId(MachineId.New(), "MTConnect:COUNTER-LARGE");
+        var start = DateTimeOffset.UnixEpoch.AddDays(10);
+        await store.CommitAsync(new ObservationIngestionBatch(null,
+            new ObservationCheckpoint(stream, 7, 2),
+            [new SequencedMachineObservation(1, new MachineObservation
+            {
+                MachineId = stream.MachineId, Source = "mtconnect", Address = "count",
+                Type = SignalType.Numeric, Value = 1m, Quality = ObservationQuality.Good,
+                Timestamp = start.AddDays(-1)
+            })], start));
+        await using var connection = new SqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandTimeout = 180;
+        command.CommandText = """
+            WITH Digits AS (
+                SELECT n FROM (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) d(n)
+            ), Numbers AS (
+                SELECT 2 + a.n + 10*b.n + 100*c.n + 1000*d.n + 10000*e.n + 100000*f.n AS n
+                FROM Digits a CROSS JOIN Digits b CROSS JOIN Digits c
+                CROSS JOIN Digits d CROSS JOIN Digits e CROSS JOIN Digits f
+            )
+            INSERT dbo.MachineObservation
+                (MachineId, StreamKeyBinary, InstanceId, Sequence, Position, Source,
+                 Address, SignalType, ObservationValue, Quality, ObservedAt)
+            SELECT o.MachineId, o.StreamKeyBinary, o.InstanceId, n.n, n.n, o.Source,
+                o.Address, o.SignalType, o.ObservationValue, o.Quality,
+                CASE WHEN n.n = 1000001 THEN DATEADD(day, 1, o.ObservedAt) ELSE o.ObservedAt END
+            FROM Numbers n CROSS JOIN dbo.MachineObservation o
+            WHERE o.MachineId = @MachineId AND o.StreamKeyBinary = @StreamKeyBinary
+              AND o.Position = 1;
+            """;
+        command.Parameters.AddWithValue("@MachineId", stream.MachineId.Value);
+        command.Parameters.AddWithValue("@StreamKeyBinary", OrdinalStringKeyCodec.Encode(stream.StreamKey));
+        await command.ExecuteNonQueryAsync();
+        var reader = Assert.IsAssignableFrom<ICounterPeriodObservationReader>(store);
+        var result = await reader.ReadCounterPeriodAsync(stream, new ObservationPosition(1000001),
+            start, start.AddHours(1), "mtconnect", "count");
+        Assert.Equal(new ulong[] { 1000000, 1000001 }, result.Select(x => x.Position.Value));
+    }
+
     protected override IObservationIngestionStore CreateStore() =>
         new SqlServerObservationIngestionStore(
             _fixture.ConnectionString);
