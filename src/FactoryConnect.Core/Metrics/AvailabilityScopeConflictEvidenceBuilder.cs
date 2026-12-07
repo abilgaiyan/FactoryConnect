@@ -27,7 +27,7 @@ public static class AvailabilityScopeConflictEvidenceBuilder
         }
 
         // Validate duplicate identities/positions, even outside this period.
-        _ = MetricInputContributionAggregator.Aggregate(revision.StreamId, committedContributions);
+        var validated = MetricInputContributionAggregator.Aggregate(revision.StreamId, committedContributions);
         var selected = committedContributions.Where(input => request.EvaluationKey.PeriodId switch
         {
             OperationalMetricPeriodId.Shift shift => input.ShiftOccurrenceId == shift.ShiftOccurrenceId,
@@ -71,12 +71,12 @@ public static class AvailabilityScopeConflictEvidenceBuilder
 
         void ValidateAggregate(OperationalMetricComponent component, string key)
         {
-            var inputs = selected.Where(input => input.Fact.Key == key).ToArray();
-            var reaggregated = MetricInputContributionAggregator.Aggregate(revision.StreamId, inputs);
             var aggregate = request.EvaluationKey.PeriodId switch
             {
-                OperationalMetricPeriodId.Shift => reaggregated.ShiftContributions.SingleOrDefault()?.Value,
-                OperationalMetricPeriodId.ProductionDay => reaggregated.ProductionDayContributions.SingleOrDefault()?.Value,
+                OperationalMetricPeriodId.Shift shift => validated.ShiftContributions.SingleOrDefault(c =>
+                    c.Key == new ShiftMetricAggregateKey(request.EvaluationKey.MachineId, shift.ShiftOccurrenceId, key))?.Value,
+                OperationalMetricPeriodId.ProductionDay day => validated.ProductionDayContributions.SingleOrDefault(c =>
+                    c.Key == new ProductionDayMetricAggregateKey(request.EvaluationKey.MachineId, day.ProductionDayId, key))?.Value,
                 _ => null,
             };
             if (component.SourceIdentity.ProcessorId != revision.ProcessorId ||
