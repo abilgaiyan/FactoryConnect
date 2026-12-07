@@ -97,6 +97,40 @@ public sealed class SqlServerObservationIngestionStoreConformanceTests :
             Assert.IsType<string>(await command.ExecuteScalarAsync()));
     }
 
+
+    [Fact]
+    public async Task CounterPeriodReadRetainsExactPredecessorsAndPinnedBoundary()
+    {
+        var store = new SqlServerObservationIngestionStore(_fixture.ConnectionString);
+        var stream = new ObservationStreamId(MachineId.New(), "MTConnect:COUNTER-PERIOD");
+        var start = DateTimeOffset.UnixEpoch.AddDays(10);
+        SequencedMachineObservation Sample(ulong sequence, string address, DateTimeOffset timestamp) =>
+            new(sequence, new MachineObservation
+            {
+                MachineId = stream.MachineId, Source = "mtconnect", Address = address,
+                Type = SignalType.Numeric, Value = (decimal)sequence,
+                Quality = ObservationQuality.Good, Timestamp = timestamp
+            });
+        await store.CommitAsync(new ObservationIngestionBatch(null,
+            new ObservationCheckpoint(stream, 7, 10),
+            [
+                Sample(1, "count", start.AddDays(-2)),
+                Sample(2, "count", start.AddTicks(-1)),
+                Sample(3, "count", start),
+                Sample(4, "speed", start),
+                Sample(5, "count", start.AddHours(2)),
+                Sample(6, "count", start.AddMinutes(1)),
+                Sample(7, "count ", start.AddHours(2)),
+                Sample(8, "count", start.AddMinutes(2)),
+                Sample(9, "count", start.AddMinutes(3))
+            ], start.AddDays(1)));
+        var reader = Assert.IsAssignableFrom<ICounterPeriodObservationReader>(store);
+        var result = await reader.ReadCounterPeriodAsync(stream, new ObservationPosition(8),
+            start, start.AddHours(1), "mtconnect", "count");
+        Assert.Equal(new ulong[] { 2, 3, 4, 5, 6, 8 }, result.Select(x => x.Position.Value));
+        Assert.All(result, x => Assert.Equal(stream, x.StreamId));
+    }
+
     protected override IObservationIngestionStore CreateStore() =>
         new SqlServerObservationIngestionStore(
             _fixture.ConnectionString);
