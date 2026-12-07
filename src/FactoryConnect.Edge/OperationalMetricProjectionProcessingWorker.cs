@@ -34,11 +34,13 @@ public sealed class OperationalMetricProjectionProcessingWorker(
         OperationalMetricProjectionProcessingRuntime runtime,
         CancellationToken stoppingToken)
     {
+        var consecutiveFailures = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
                 var processed = await runtime.RunPollingCycleAsync(stoppingToken);
+                consecutiveFailures = 0;
                 if (processed > 0)
                 {
                     continue;
@@ -51,12 +53,19 @@ public sealed class OperationalMetricProjectionProcessingWorker(
             }
             catch (Exception exception)
             {
+                consecutiveFailures = Math.Min(consecutiveFailures + 1, 6);
                 ProcessingFailed(logger, runtime.ProcessorId.Value, exception);
             }
 
             try
             {
-                await Task.Delay(runtimes.PollingInterval, stoppingToken);
+                // Failed historical reads must not immediately compete for SQL memory again.
+                // Preserve the normal polling interval as a lower bound.
+                var delay = consecutiveFailures == 0
+                    ? runtimes.PollingInterval
+                    : TimeSpan.FromSeconds(Math.Max(runtimes.PollingInterval.TotalSeconds,
+                        Math.Min(60, 5 * (1 << (consecutiveFailures - 1)))));
+                await Task.Delay(delay, stoppingToken);
             }
             catch (OperationCanceledException)
                 when (stoppingToken.IsCancellationRequested)
