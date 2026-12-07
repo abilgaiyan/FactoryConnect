@@ -53,67 +53,66 @@ internal sealed partial class SqlServerMetricAggregationStore
             processor.Value.StreamRowId,
             requiredRevision.Position,
             cancellationToken);
-        var contributionSet = MetricInputContributionAggregator.Aggregate(
-            requiredRevision.StreamId,
-            inputs);
-        var components = new List<OperationalMetricComponent>(request.Operands.Count);
+        return await AvailabilityScopeConflictEvidenceBuilder.BuildSnapshotAsync(
+            request, requiredRevision, inputs, BuildComponentsAsync);
 
-        foreach (var operand in request.Operands)
+        async Task<IReadOnlyList<OperationalMetricComponent>> BuildComponentsAsync(MetricAggregateContributionSet contributionSet)
         {
-            var source = (OperationalMetricOperandSource.Component)operand.Source;
-            MetricAggregateValue? aggregate;
-            string aggregateKey;
+            var components = new List<OperationalMetricComponent>(request.Operands.Count);
 
-            if (string.Equals(
-                    source.ComponentKey,
-                    MetricInputKeys.ProductionReferenceTime,
-                    StringComparison.Ordinal))
+            foreach (var operand in request.Operands)
             {
-                aggregate = await ReadCompletedReferenceTimeAggregateAsync(
-                    request,
-                    requiredRevision,
-                    inputs,
-                    cancellationToken);
-                aggregateKey = source.ComponentKey;
-            }
-            else
-            {
-                aggregate = ReadHistoricalAggregate(
-                    contributionSet,
-                    request.EvaluationKey,
-                    OperationalMetricComponentKeyMapping.AggregateKey(source.ComponentKey));
-                aggregateKey = OperationalMetricComponentKeyMapping.AggregateKey(source.ComponentKey);
-                if (aggregate is null && aggregateKey != source.ComponentKey)
+                var source = (OperationalMetricOperandSource.Component)operand.Source;
+                MetricAggregateValue? aggregate;
+                string aggregateKey;
+
+                if (string.Equals(
+                        source.ComponentKey,
+                        MetricInputKeys.ProductionReferenceTime,
+                        StringComparison.Ordinal))
+                {
+                    aggregate = await ReadCompletedReferenceTimeAggregateAsync(
+                        request,
+                        requiredRevision,
+                        inputs,
+                        cancellationToken);
+                    aggregateKey = source.ComponentKey;
+                }
+                else
                 {
                     aggregate = ReadHistoricalAggregate(
                         contributionSet,
                         request.EvaluationKey,
-                        source.ComponentKey);
-                    aggregateKey = source.ComponentKey;
+                        OperationalMetricComponentKeyMapping.AggregateKey(source.ComponentKey));
+                    aggregateKey = OperationalMetricComponentKeyMapping.AggregateKey(source.ComponentKey);
+                    if (aggregate is null && aggregateKey != source.ComponentKey)
+                    {
+                        aggregate = ReadHistoricalAggregate(
+                            contributionSet,
+                            request.EvaluationKey,
+                            source.ComponentKey);
+                        aggregateKey = source.ComponentKey;
+                    }
                 }
+
+                if (aggregate is null)
+                {
+                    continue;
+                }
+
+                components.Add(new OperationalMetricComponent(
+                    operand.OperandName,
+                    new OperationalMetricAggregateSourceIdentity(
+                        request.ProcessorId,
+                        request.EvaluationKey.MachineId,
+                        request.EvaluationKey.PeriodId,
+                        aggregateKey),
+                    operand.RequiredDimension,
+                    aggregate));
             }
 
-            if (aggregate is null)
-            {
-                continue;
-            }
-
-            components.Add(new OperationalMetricComponent(
-                operand.OperandName,
-                new OperationalMetricAggregateSourceIdentity(
-                    request.ProcessorId,
-                    request.EvaluationKey.MachineId,
-                    request.EvaluationKey.PeriodId,
-                    aggregateKey),
-                operand.RequiredDimension,
-                aggregate));
+            return components;
         }
-
-        return new OperationalMetricComponentSnapshot(
-            request.EvaluationKey,
-            requiredRevision,
-            components,
-            AvailabilityScopeConflictEvidenceBuilder.Build(request, requiredRevision, inputs, components));
     }
 
     private async Task<MetricAggregateValue?> ReadCompletedReferenceTimeAggregateAsync(
@@ -241,12 +240,15 @@ internal sealed partial class SqlServerMetricAggregationStore
         CancellationToken cancellationToken,
         SqlTransaction? transaction = null,
         MachineId? quantityMachine = null,
-        MetricInputPosition? previousQuantityPosition = null)
+        MetricInputPosition? previousQuantityPosition = null,
+        ShiftOccurrenceId? exactShift = null)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
+        // Bound each SQL result and sort grant; preserve the exact immutable revision cut.
+        const int batchSize = 2048;
         command.CommandText =
-            "SELECT s.MachineId, s.StreamKey, f.Position, f.FactId, f.MetricInputKey, " +
+            "SELECT TOP (@BatchSize) s.MachineId, s.StreamKey, f.Position, f.FactId, f.MetricInputKey, " +
             "f.MetricValue, f.Unit, f.StartsAtUtc, f.EndsAtUtc, f.CompanyId, f.SiteId, " +
             "f.ProductionLineId, f.MachineId, f.ShiftId, f.ShiftScheduleAssignmentId, " +
             "f.ProductionContextAssignmentId, f.ProductionOrderId, f.OperationId, f.PartId, " +
@@ -260,6 +262,7 @@ internal sealed partial class SqlServerMetricAggregationStore
             "JOIN dbo.MetricInputStream s ON s.MetricInputStreamRowId = f.MetricInputStreamRowId " +
             "WHERE c.MetricAggregationProcessorRowId = @ProcessorRowId " +
             "AND c.MetricInputStreamRowId = @StreamRowId AND c.Position <= @ThroughPosition " +
+            "AND c.Position > @AfterPosition " +
             (quantityMachine is null ? "" :
                 "AND f.MachineId = @QuantityMachine AND f.SourceQuantityEvidenceId IS NOT NULL " +
                 "AND f.MetricInputKey IN (@ProducedKey, @GoodKey, @RejectedKey) " +
@@ -272,7 +275,19 @@ internal sealed partial class SqlServerMetricAggregationStore
                 "AND qc.Position > @PreviousQuantityPosition AND qf.MachineId = @QuantityMachine " +
                 "AND qf.MetricInputKey = @ProducedKey " +
                 "AND qf.SourceQuantityEvidenceId = f.SourceQuantityEvidenceId) ")) +
+            (exactShift is null ? "" :
+                "AND f.OccurrenceSiteId = @ShiftSite AND f.OccurrenceShiftScheduleAssignmentId = @ShiftAssignment " +
+                "AND f.OccurrenceShiftId = @ShiftId AND f.OccurrenceStartsAtUtc = @ShiftStart " +
+                "AND f.OccurrenceEndsAtUtc = @ShiftEnd ") +
             "ORDER BY c.Position ASC;";
+        if (exactShift is { } shift)
+        {
+            command.Parameters.Add("@ShiftSite", SqlDbType.NVarChar, -1).Value = shift.SiteId.Value;
+            command.Parameters.Add("@ShiftAssignment", SqlDbType.NVarChar, -1).Value = shift.ShiftScheduleAssignmentId.Value;
+            command.Parameters.Add("@ShiftId", SqlDbType.NVarChar, -1).Value = shift.ShiftId.Value;
+            command.Parameters.Add("@ShiftStart", SqlDbType.DateTimeOffset).Value = shift.StartsAtUtc;
+            command.Parameters.Add("@ShiftEnd", SqlDbType.DateTimeOffset).Value = shift.EndsAtUtc;
+        }
         if (quantityMachine is { } machine)
         {
             command.Parameters.Add("@QuantityMachine", SqlDbType.UniqueIdentifier).Value = machine.Value;
@@ -286,11 +301,24 @@ internal sealed partial class SqlServerMetricAggregationStore
         command.Parameters.Add("@StreamRowId", SqlDbType.BigInt).Value = streamRowId;
         command.Parameters.Add(SqlServerUInt64.CreateParameter("@ThroughPosition", throughPosition.Value));
 
+        command.Parameters.Add("@BatchSize", SqlDbType.Int).Value = batchSize;
+        var after = SqlServerUInt64.CreateParameter("@AfterPosition", 0UL);
+        command.Parameters.Add(after);
         var inputs = new List<PositionedMetricInputFact>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        while (true)
         {
-            inputs.Add(MaterializeHistoricalInput(reader));
+            var count = 0;
+            await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    inputs.Add(MaterializeHistoricalInput(reader));
+                    count++;
+                }
+            }
+            if (count < batchSize)
+                break;
+            after.Value = (decimal)inputs[^1].Position.Value;
         }
 
         return inputs;

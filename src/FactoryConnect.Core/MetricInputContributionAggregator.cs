@@ -59,28 +59,25 @@ public static class MetricInputContributionAggregator
             productionDayContributions);
     }
 
-    private static PositionedMetricInputFact[] ValidateAndOrder(
+    private static IReadOnlyList<PositionedMetricInputFact> ValidateAndOrder(
         MetricInputStreamId streamId,
         IReadOnlyList<PositionedMetricInputFact> inputs)
     {
-        var positions = new HashSet<MetricInputPosition>();
         var factIds = new HashSet<MetricInputFactId>();
 
+        var alreadyOrdered = true;
+        MetricInputPosition? previous = null;
         foreach (var input in inputs)
         {
             ArgumentNullException.ThrowIfNull(input);
+            if (previous is { } prior && prior.Value >= input.Position.Value)
+                alreadyOrdered = false;
+            previous = input.Position;
 
             if (input.StreamId != streamId || input.Fact.MachineId != streamId.MachineId)
             {
                 throw new ArgumentException(
                     "Metric input must belong to the configured metric input stream and machine.",
-                    nameof(inputs));
-            }
-
-            if (!positions.Add(input.Position))
-            {
-                throw new ArgumentException(
-                    "Metric input positions must be unique within an aggregation set.",
                     nameof(inputs));
             }
 
@@ -92,10 +89,19 @@ public static class MetricInputContributionAggregator
             }
         }
 
-        return inputs
-            .OrderBy(static input => input.Position.Value)
-            .ThenBy(static input => input.Fact.Id.Value, StringComparer.Ordinal)
-            .ToArray();
+        // SQL historical readers already return position order. Keep all identity
+        // validation, but avoid allocating and sorting another full input array.
+        if (alreadyOrdered)
+            return inputs;
+
+        var sorted = inputs.OrderBy(static input => input.Position.Value).ToArray();
+        for (var i = 1; i < sorted.Length; i++)
+        {
+            if (sorted[i - 1].Position == sorted[i].Position)
+                throw new ArgumentException(
+                    "Metric input positions must be unique within an aggregation set.", nameof(inputs));
+        }
+        return sorted;
     }
 
     private static void Add<TKey>(

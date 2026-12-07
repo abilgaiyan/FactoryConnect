@@ -5,11 +5,32 @@ namespace FactoryConnect.Core.Metrics;
 /// <summary>Uses the very same historical contribution set as the snapshot aggregates.</summary>
 public static class AvailabilityScopeConflictEvidenceBuilder
 {
+    public static async Task<OperationalMetricComponentSnapshot> BuildSnapshotAsync(
+        OperationalMetricComponentSnapshotRequest request,
+        MetricAggregationCheckpoint revision,
+        IReadOnlyList<PositionedMetricInputFact> committedContributions,
+        Func<MetricAggregateContributionSet, Task<IReadOnlyList<OperationalMetricComponent>>> buildComponents)
+    {
+        ArgumentNullException.ThrowIfNull(buildComponents);
+        var validated = MetricInputContributionAggregator.Aggregate(revision.StreamId, committedContributions);
+        var components = await buildComponents(validated);
+        return new OperationalMetricComponentSnapshot(request.EvaluationKey, revision, components,
+            BuildCore(request, revision, committedContributions, components, validated));
+    }
+
     public static AvailabilityScopeConflictEvidenceV1? Build(
         OperationalMetricComponentSnapshotRequest request,
         MetricAggregationCheckpoint revision,
         IReadOnlyList<PositionedMetricInputFact> committedContributions,
-        IReadOnlyList<OperationalMetricComponent> components)
+        IReadOnlyList<OperationalMetricComponent> components) =>
+        BuildCore(request, revision, committedContributions, components, null);
+
+    private static AvailabilityScopeConflictEvidenceV1? BuildCore(
+        OperationalMetricComponentSnapshotRequest request,
+        MetricAggregationCheckpoint revision,
+        IReadOnlyList<PositionedMetricInputFact> committedContributions,
+        IReadOnlyList<OperationalMetricComponent> components,
+        MetricAggregateContributionSet? prevalidated)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(revision);
@@ -27,13 +48,13 @@ public static class AvailabilityScopeConflictEvidenceBuilder
         }
 
         // Validate duplicate identities/positions, even outside this period.
-        _ = MetricInputContributionAggregator.Aggregate(revision.StreamId, committedContributions);
+        var validated = prevalidated ?? MetricInputContributionAggregator.Aggregate(revision.StreamId, committedContributions);
         var selected = committedContributions.Where(input => request.EvaluationKey.PeriodId switch
         {
             OperationalMetricPeriodId.Shift shift => input.ShiftOccurrenceId == shift.ShiftOccurrenceId,
             OperationalMetricPeriodId.ProductionDay day => input.ProductionDayId == day.ProductionDayId,
             _ => throw new InvalidDataException("Unsupported conflict evidence period."),
-        }).ToArray();
+        });
         var numerator = components.SingleOrDefault(component => component.SourceIdentity.ComponentKey == MetricInputFactKeys.RunningDuration);
         var denominator = components.SingleOrDefault(component => component.SourceIdentity.ComponentKey == MetricInputFactKeys.PlannedProductionDuration);
         // Legacy component keys are not the declared eligibility-v1 contract.
@@ -44,9 +65,9 @@ public static class AvailabilityScopeConflictEvidenceBuilder
 
         ValidateAggregate(numerator, MetricInputFactKeys.RunningDuration);
         ValidateAggregate(denominator, MetricInputFactKeys.PlannedProductionDuration);
-        var running = selected.Where(input => input.Fact.Key == MetricInputFactKeys.RunningDuration).ToArray();
-        var planned = selected.Where(input => input.Fact.Key == MetricInputFactKeys.PlannedProductionDuration).ToArray();
-        foreach (var input in running.Concat(planned))
+        PositionedMetricInputFact? offending = null;
+        foreach (var input in selected.Where(input => input.Fact.Key == MetricInputFactKeys.RunningDuration ||
+                     input.Fact.Key == MetricInputFactKeys.PlannedProductionDuration))
         {
             var fact = input.Fact;
             if (fact.Unit != MetricInputFactUnits.Seconds || fact.EndsAtUtc <= fact.StartsAtUtc ||
@@ -60,10 +81,12 @@ public static class AvailabilityScopeConflictEvidenceBuilder
             {
                 throw new InvalidDataException("Invalid duration or eligibility evidence in the operand contribution set.");
             }
+            if (fact.Key == MetricInputFactKeys.RunningDuration && fact.IsPlannedProductionTime == false &&
+                (offending is null || input.Position.Value < offending.Position.Value))
+            {
+                offending = input;
+            }
         }
-
-        var offending = running.Where(input => input.Fact.IsPlannedProductionTime == false)
-            .OrderBy(input => input.Position.Value).FirstOrDefault();
         return offending is null ? null : new AvailabilityScopeConflictEvidenceV1(revision,
             new OperationalMetricComponent("ActualProductionTime", numerator.SourceIdentity, numerator.Dimension, numerator.Aggregate),
             new OperationalMetricComponent("PlannedOperatingTime", denominator.SourceIdentity, denominator.Dimension, denominator.Aggregate),
@@ -71,12 +94,12 @@ public static class AvailabilityScopeConflictEvidenceBuilder
 
         void ValidateAggregate(OperationalMetricComponent component, string key)
         {
-            var inputs = selected.Where(input => input.Fact.Key == key).ToArray();
-            var reaggregated = MetricInputContributionAggregator.Aggregate(revision.StreamId, inputs);
             var aggregate = request.EvaluationKey.PeriodId switch
             {
-                OperationalMetricPeriodId.Shift => reaggregated.ShiftContributions.SingleOrDefault()?.Value,
-                OperationalMetricPeriodId.ProductionDay => reaggregated.ProductionDayContributions.SingleOrDefault()?.Value,
+                OperationalMetricPeriodId.Shift shift => validated.ShiftContributions.SingleOrDefault(c =>
+                    c.Key == new ShiftMetricAggregateKey(request.EvaluationKey.MachineId, shift.ShiftOccurrenceId, key))?.Value,
+                OperationalMetricPeriodId.ProductionDay day => validated.ProductionDayContributions.SingleOrDefault(c =>
+                    c.Key == new ProductionDayMetricAggregateKey(request.EvaluationKey.MachineId, day.ProductionDayId, key))?.Value,
                 _ => null,
             };
             if (component.SourceIdentity.ProcessorId != revision.ProcessorId ||
