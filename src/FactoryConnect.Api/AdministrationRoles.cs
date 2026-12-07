@@ -68,7 +68,46 @@ internal static class AdministrationRoles
         app.MapGet("/api/admin/v1/roles/{roleId:guid}/permissions", (Guid roleId, IConfiguration config, HttpContext http) =>
             ReadAssignments(roleId, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapGet("/api/admin/v1/audit", ReadAudit).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/organization/companies", (int? page, int? pageSize, Guid? parentId, IConfiguration config, HttpContext http) =>
+            ReadOrganization(page, pageSize, parentId, "SELECT CompanyId,CAST(NULL AS uniqueidentifier),Code,DisplayName,IsActive FROM dbo.OrganizationCompany WHERE @parent IS NULL ORDER BY Code,CompanyId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/organization/sites", (int? page, int? pageSize, Guid? parentId, IConfiguration config, HttpContext http) =>
+            ReadOrganization(page, pageSize, parentId, "SELECT SiteId,CompanyId,Code,DisplayName,IsActive FROM dbo.OrganizationSite WHERE (@parent IS NULL OR CompanyId=@parent) ORDER BY Code,SiteId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/organization/departments", (int? page, int? pageSize, Guid? parentId, IConfiguration config, HttpContext http) =>
+            ReadOrganization(page, pageSize, parentId, "SELECT DepartmentId,SiteId,Code,DisplayName,IsActive FROM dbo.OrganizationDepartment WHERE (@parent IS NULL OR SiteId=@parent) ORDER BY Code,DepartmentId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/organization/production-lines", (int? page, int? pageSize, Guid? parentId, IConfiguration config, HttpContext http) =>
+            ReadOrganization(page, pageSize, parentId, "SELECT ProductionLineId,DepartmentId,Code,DisplayName,IsActive FROM dbo.OrganizationProductionLine WHERE (@parent IS NULL OR DepartmentId=@parent) ORDER BY Code,ProductionLineId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/organization/machines", (int? page, int? pageSize, Guid? parentId, IConfiguration config, HttpContext http) =>
+            ReadOrganization(page, pageSize, parentId, "SELECT MachineId,ProductionLineId,Code,DisplayName,IsActive FROM dbo.OrganizationMachine WHERE (@parent IS NULL OR ProductionLineId=@parent) ORDER BY Code,MachineId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
     }
+
+    private static async Task<IResult> ReadOrganization(int? page, int? pageSize, Guid? parentId, string sql, bool hasParent, IConfiguration config, HttpContext http)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        var number = page ?? 1;
+        var size = pageSize ?? 50;
+        if (number < 1 || number > 1000000 || size < 1 || size > 100 || (!hasParent && parentId.HasValue))
+            return Results.BadRequest();
+        var connection = LocalUsers.ConnectionString(config);
+        if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503);
+        try
+        {
+            await using var db = new SqlConnection(connection);
+            await db.OpenAsync(http.RequestAborted);
+            await using var cmd = new SqlCommand(sql, db);
+            cmd.Parameters.Add("@parent", System.Data.SqlDbType.UniqueIdentifier).Value = (object?)parentId ?? DBNull.Value;
+            cmd.Parameters.Add("@offset", System.Data.SqlDbType.Int).Value = (number - 1) * size;
+            cmd.Parameters.Add("@size", System.Data.SqlDbType.Int).Value = size + 1;
+            var rows = new List<OrganizationSummary>();
+            await using var reader = await cmd.ExecuteReaderAsync(http.RequestAborted);
+            while (await reader.ReadAsync(http.RequestAborted))
+                rows.Add(new OrganizationSummary(reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetGuid(1),
+                    reader.GetString(2), reader.GetString(3), reader.GetBoolean(4)));
+            return Results.Ok(new { page = number, pageSize = size, hasMore = rows.Count > size, items = rows.Take(size).ToArray() });
+        }
+        catch (SqlException) { return Results.Problem(statusCode: 503); }
+    }
+
+    internal sealed record OrganizationSummary(Guid Id, Guid? ParentId, string Code, string DisplayName, bool IsActive);
 
     private static async Task<IResult> ReadAudit(int? page, int? pageSize, Guid? roleId, Guid? targetUserId, IConfiguration config, HttpContext http)
     {
