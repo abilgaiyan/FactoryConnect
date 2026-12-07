@@ -5,11 +5,32 @@ namespace FactoryConnect.Core.Metrics;
 /// <summary>Uses the very same historical contribution set as the snapshot aggregates.</summary>
 public static class AvailabilityScopeConflictEvidenceBuilder
 {
+    public static async Task<OperationalMetricComponentSnapshot> BuildSnapshotAsync(
+        OperationalMetricComponentSnapshotRequest request,
+        MetricAggregationCheckpoint revision,
+        IReadOnlyList<PositionedMetricInputFact> committedContributions,
+        Func<MetricAggregateContributionSet, Task<IReadOnlyList<OperationalMetricComponent>>> buildComponents)
+    {
+        ArgumentNullException.ThrowIfNull(buildComponents);
+        var validated = MetricInputContributionAggregator.Aggregate(revision.StreamId, committedContributions);
+        var components = await buildComponents(validated);
+        return new OperationalMetricComponentSnapshot(request.EvaluationKey, revision, components,
+            BuildCore(request, revision, committedContributions, components, validated));
+    }
+
     public static AvailabilityScopeConflictEvidenceV1? Build(
         OperationalMetricComponentSnapshotRequest request,
         MetricAggregationCheckpoint revision,
         IReadOnlyList<PositionedMetricInputFact> committedContributions,
-        IReadOnlyList<OperationalMetricComponent> components)
+        IReadOnlyList<OperationalMetricComponent> components) =>
+        BuildCore(request, revision, committedContributions, components, null);
+
+    private static AvailabilityScopeConflictEvidenceV1? BuildCore(
+        OperationalMetricComponentSnapshotRequest request,
+        MetricAggregationCheckpoint revision,
+        IReadOnlyList<PositionedMetricInputFact> committedContributions,
+        IReadOnlyList<OperationalMetricComponent> components,
+        MetricAggregateContributionSet? prevalidated)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(revision);
@@ -27,7 +48,7 @@ public static class AvailabilityScopeConflictEvidenceBuilder
         }
 
         // Validate duplicate identities/positions, even outside this period.
-        var validated = MetricInputContributionAggregator.Aggregate(revision.StreamId, committedContributions);
+        var validated = prevalidated ?? MetricInputContributionAggregator.Aggregate(revision.StreamId, committedContributions);
         var selected = committedContributions.Where(input => request.EvaluationKey.PeriodId switch
         {
             OperationalMetricPeriodId.Shift shift => input.ShiftOccurrenceId == shift.ShiftOccurrenceId,

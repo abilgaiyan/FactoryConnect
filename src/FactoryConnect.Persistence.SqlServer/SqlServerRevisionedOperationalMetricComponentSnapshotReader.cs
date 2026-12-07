@@ -53,67 +53,66 @@ internal sealed partial class SqlServerMetricAggregationStore
             processor.Value.StreamRowId,
             requiredRevision.Position,
             cancellationToken);
-        var contributionSet = MetricInputContributionAggregator.Aggregate(
-            requiredRevision.StreamId,
-            inputs);
-        var components = new List<OperationalMetricComponent>(request.Operands.Count);
+        return await AvailabilityScopeConflictEvidenceBuilder.BuildSnapshotAsync(
+            request, requiredRevision, inputs, BuildComponentsAsync);
 
-        foreach (var operand in request.Operands)
+        async Task<IReadOnlyList<OperationalMetricComponent>> BuildComponentsAsync(MetricAggregateContributionSet contributionSet)
         {
-            var source = (OperationalMetricOperandSource.Component)operand.Source;
-            MetricAggregateValue? aggregate;
-            string aggregateKey;
+            var components = new List<OperationalMetricComponent>(request.Operands.Count);
 
-            if (string.Equals(
-                    source.ComponentKey,
-                    MetricInputKeys.ProductionReferenceTime,
-                    StringComparison.Ordinal))
+            foreach (var operand in request.Operands)
             {
-                aggregate = await ReadCompletedReferenceTimeAggregateAsync(
-                    request,
-                    requiredRevision,
-                    inputs,
-                    cancellationToken);
-                aggregateKey = source.ComponentKey;
-            }
-            else
-            {
-                aggregate = ReadHistoricalAggregate(
-                    contributionSet,
-                    request.EvaluationKey,
-                    OperationalMetricComponentKeyMapping.AggregateKey(source.ComponentKey));
-                aggregateKey = OperationalMetricComponentKeyMapping.AggregateKey(source.ComponentKey);
-                if (aggregate is null && aggregateKey != source.ComponentKey)
+                var source = (OperationalMetricOperandSource.Component)operand.Source;
+                MetricAggregateValue? aggregate;
+                string aggregateKey;
+
+                if (string.Equals(
+                        source.ComponentKey,
+                        MetricInputKeys.ProductionReferenceTime,
+                        StringComparison.Ordinal))
+                {
+                    aggregate = await ReadCompletedReferenceTimeAggregateAsync(
+                        request,
+                        requiredRevision,
+                        inputs,
+                        cancellationToken);
+                    aggregateKey = source.ComponentKey;
+                }
+                else
                 {
                     aggregate = ReadHistoricalAggregate(
                         contributionSet,
                         request.EvaluationKey,
-                        source.ComponentKey);
-                    aggregateKey = source.ComponentKey;
+                        OperationalMetricComponentKeyMapping.AggregateKey(source.ComponentKey));
+                    aggregateKey = OperationalMetricComponentKeyMapping.AggregateKey(source.ComponentKey);
+                    if (aggregate is null && aggregateKey != source.ComponentKey)
+                    {
+                        aggregate = ReadHistoricalAggregate(
+                            contributionSet,
+                            request.EvaluationKey,
+                            source.ComponentKey);
+                        aggregateKey = source.ComponentKey;
+                    }
                 }
+
+                if (aggregate is null)
+                {
+                    continue;
+                }
+
+                components.Add(new OperationalMetricComponent(
+                    operand.OperandName,
+                    new OperationalMetricAggregateSourceIdentity(
+                        request.ProcessorId,
+                        request.EvaluationKey.MachineId,
+                        request.EvaluationKey.PeriodId,
+                        aggregateKey),
+                    operand.RequiredDimension,
+                    aggregate));
             }
 
-            if (aggregate is null)
-            {
-                continue;
-            }
-
-            components.Add(new OperationalMetricComponent(
-                operand.OperandName,
-                new OperationalMetricAggregateSourceIdentity(
-                    request.ProcessorId,
-                    request.EvaluationKey.MachineId,
-                    request.EvaluationKey.PeriodId,
-                    aggregateKey),
-                operand.RequiredDimension,
-                aggregate));
+            return components;
         }
-
-        return new OperationalMetricComponentSnapshot(
-            request.EvaluationKey,
-            requiredRevision,
-            components,
-            AvailabilityScopeConflictEvidenceBuilder.Build(request, requiredRevision, inputs, components));
     }
 
     private async Task<MetricAggregateValue?> ReadCompletedReferenceTimeAggregateAsync(
