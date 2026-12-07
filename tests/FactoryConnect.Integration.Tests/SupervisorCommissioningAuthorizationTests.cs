@@ -65,7 +65,8 @@ public sealed class SupervisorCommissioningAuthorizationTests
                 context.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
                 {
                     new Claim(ClaimTypes.NameIdentifier, "fixture-user"),
-                    new Claim(ClaimTypes.Role, role)
+                    new Claim(ClaimTypes.Role, role),
+                    new Claim("fc.permission", role is "Administrator" or "Supervisor" ? "SupervisorWrite" : "OperationalRead")
                 }, "Test"));
             await next(context);
         });
