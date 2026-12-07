@@ -246,8 +246,10 @@ internal sealed partial class SqlServerMetricAggregationStore
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
+        // Bound each SQL result and sort grant; preserve the exact immutable revision cut.
+        const int batchSize = 2048;
         command.CommandText =
-            "SELECT s.MachineId, s.StreamKey, f.Position, f.FactId, f.MetricInputKey, " +
+            "SELECT TOP (@BatchSize) s.MachineId, s.StreamKey, f.Position, f.FactId, f.MetricInputKey, " +
             "f.MetricValue, f.Unit, f.StartsAtUtc, f.EndsAtUtc, f.CompanyId, f.SiteId, " +
             "f.ProductionLineId, f.MachineId, f.ShiftId, f.ShiftScheduleAssignmentId, " +
             "f.ProductionContextAssignmentId, f.ProductionOrderId, f.OperationId, f.PartId, " +
@@ -261,6 +263,7 @@ internal sealed partial class SqlServerMetricAggregationStore
             "JOIN dbo.MetricInputStream s ON s.MetricInputStreamRowId = f.MetricInputStreamRowId " +
             "WHERE c.MetricAggregationProcessorRowId = @ProcessorRowId " +
             "AND c.MetricInputStreamRowId = @StreamRowId AND c.Position <= @ThroughPosition " +
+            "AND c.Position > @AfterPosition " +
             (quantityMachine is null ? "" :
                 "AND f.MachineId = @QuantityMachine AND f.SourceQuantityEvidenceId IS NOT NULL " +
                 "AND f.MetricInputKey IN (@ProducedKey, @GoodKey, @RejectedKey) " +
@@ -299,11 +302,24 @@ internal sealed partial class SqlServerMetricAggregationStore
         command.Parameters.Add("@StreamRowId", SqlDbType.BigInt).Value = streamRowId;
         command.Parameters.Add(SqlServerUInt64.CreateParameter("@ThroughPosition", throughPosition.Value));
 
+        command.Parameters.Add("@BatchSize", SqlDbType.Int).Value = batchSize;
+        var after = SqlServerUInt64.CreateParameter("@AfterPosition", 0UL);
+        command.Parameters.Add(after);
         var inputs = new List<PositionedMetricInputFact>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        while (true)
         {
-            inputs.Add(MaterializeHistoricalInput(reader));
+            var count = 0;
+            await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    inputs.Add(MaterializeHistoricalInput(reader));
+                    count++;
+                }
+            }
+            if (count < batchSize)
+                break;
+            after.Value = (decimal)inputs[^1].Position.Value;
         }
 
         return inputs;
