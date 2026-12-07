@@ -98,6 +98,67 @@ internal static class AdministrationRoles
             WriteOrganization(null, request, "INSERT dbo.OrganizationMachine (MachineId,ProductionLineId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationMachine SET Code=@code,DisplayName=@name,IsActive=@active WHERE MachineId=@id AND ProductionLineId=@parent", true, true, "Machine", config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPut("/api/admin/v1/organization/machines/{id:guid}", (Guid id, OrganizationWrite request, IConfiguration config, HttpContext http) =>
             WriteOrganization(id, request, "INSERT dbo.OrganizationMachine (MachineId,ProductionLineId,Code,DisplayName,IsActive) VALUES (@id,@parent,@code,@name,@active)", "UPDATE dbo.OrganizationMachine SET Code=@code,DisplayName=@name,IsActive=@active WHERE MachineId=@id AND ProductionLineId=@parent", true, true, "Machine", config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapPut("/api/admin/v1/users/{userId:guid}/machines/{machineId:guid}", (Guid userId, Guid machineId, IConfiguration config, HttpContext http) =>
+            ChangeMachineAccess(userId, machineId, true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapDelete("/api/admin/v1/users/{userId:guid}/machines/{machineId:guid}", (Guid userId, Guid machineId, IConfiguration config, HttpContext http) =>
+            ChangeMachineAccess(userId, machineId, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+    }
+
+    private static async Task<IResult> ChangeMachineAccess(Guid userId, Guid machineId, bool assigned, IConfiguration config, HttpContext http)
+    {
+        if (http.Request.Headers["X-FC-Request"] != "write-machine-access" || userId == Guid.Empty || machineId == Guid.Empty)
+            return Results.BadRequest();
+        if (!Guid.TryParse(http.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var actor))
+            return Results.Forbid();
+        var connection = LocalUsers.ConnectionString(config);
+        if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503);
+        try
+        {
+            await using var db = new SqlConnection(connection);
+            await db.OpenAsync(http.RequestAborted);
+            await using var tx = (SqlTransaction)await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, http.RequestAborted);
+            await using var cmd = new SqlCommand("""
+                IF NOT EXISTS (SELECT 1 FROM dbo.LocalUser WITH (UPDLOCK,HOLDLOCK) WHERE UserId=@actor AND IsActive=1 AND RoleName=N'Administrator')
+                    SELECT -1;
+                ELSE IF NOT EXISTS (SELECT 1 FROM dbo.LocalUser WITH (UPDLOCK,HOLDLOCK) WHERE UserId=@user AND (@assigned=0 OR IsActive=1))
+                    OR NOT EXISTS (SELECT 1 FROM dbo.OrganizationMachine WITH (UPDLOCK,HOLDLOCK) WHERE MachineId=@machine AND (@assigned=0 OR IsActive=1))
+                    SELECT -2;
+                ELSE
+                BEGIN
+                    DECLARE @changed int=0;
+                    IF @assigned=1
+                    BEGIN
+                        INSERT dbo.AdministrationUserMachine (UserId,MachineId,GrantedByUserId)
+                        SELECT @user,@machine,@actor
+                        WHERE NOT EXISTS (SELECT 1 FROM dbo.AdministrationUserMachine WITH (UPDLOCK,HOLDLOCK) WHERE UserId=@user AND MachineId=@machine);
+                        SET @changed=@@ROWCOUNT;
+                    END
+                    ELSE
+                    BEGIN
+                        DELETE dbo.AdministrationUserMachine WHERE UserId=@user AND MachineId=@machine;
+                        SET @changed=@@ROWCOUNT;
+                    END;
+                    IF @changed=1
+                    BEGIN
+                        UPDATE dbo.LocalUser SET SessionVersion=NEWID() WHERE UserId=@user;
+                        INSERT dbo.AdministrationMachineAudit (ActorUserId,TargetUserId,MachineId,IsAssigned)
+                        VALUES (@actor,@user,@machine,@assigned);
+                    END;
+                    SELECT @changed;
+                END;
+                """, db, tx);
+            cmd.Parameters.Add("@actor", System.Data.SqlDbType.UniqueIdentifier).Value = actor;
+            cmd.Parameters.Add("@user", System.Data.SqlDbType.UniqueIdentifier).Value = userId;
+            cmd.Parameters.Add("@machine", System.Data.SqlDbType.UniqueIdentifier).Value = machineId;
+            cmd.Parameters.Add("@assigned", System.Data.SqlDbType.Bit).Value = assigned;
+            var result = await cmd.ExecuteScalarAsync(http.RequestAborted);
+            if (result is -1) return Results.Forbid();
+            if (result is -2) return Results.Conflict(new { error = "User or machine missing or inactive." });
+            if (result is not (0 or 1)) return Results.Problem(statusCode: 503);
+            await tx.CommitAsync(http.RequestAborted);
+            return Results.NoContent();
+        }
+        catch (SqlException) { return Results.Problem(statusCode: 503); }
     }
 
     internal sealed record OrganizationWrite(Guid? Id, Guid? ParentId, string? Code, string? DisplayName, bool IsActive);
