@@ -343,6 +343,27 @@ app.MapPost('/' + productionDayReportingPath, (HttpContext context, ReportingGat
 app.MapPost('/' + productionDayShiftReportingPath, (HttpContext context, ReportingGateway gateway) =>
     ForwardExactReportingRouteAsync(context, gateway, productionDayShiftReportingPath));
 
+// Explicit allowlist: only supported read-only reporting queries are forwarded.
+foreach (var relativePath in new[]
+{
+    "api/reporting/v1/operational-metrics/production-lines/query",
+    "api/reporting/v1/operational-metrics/factories/query",
+    "api/reporting/v1/operational-metrics/historical-factories/query",
+    "api/reporting/v1/operational-metrics/historical-machines/query",
+    "api/reporting/v1/operational-metrics/historical-lines/query",
+    "api/reporting/v1/operational-metrics/historical-machine-quality/query",
+    "api/reporting/v1/operational-metrics/historical-machines-availability-loss/query",
+    "api/reporting/v1/operational-metrics/historical-lines-availability-loss/query",
+    "api/reporting/v1/operational-metrics/historical-factories-availability-loss/query",
+    "api/reporting/v1/operational-metrics/historical-machines-downtime/query",
+    "api/reporting/v1/operational-metrics/historical-lines-downtime/query",
+    "api/reporting/v1/operational-metrics/historical-factories-downtime/query"
+})
+{
+    app.MapPost('/' + relativePath, (HttpContext context, ReportingGateway gateway) =>
+        ForwardExactReportingRouteAsync(context, gateway, relativePath));
+}
+
 app.MapGet("/api/machines/v1/{machineId}/current-state", async (
     HttpContext context,
     string machineId,
