@@ -80,7 +80,7 @@ internal static class AdministrationRoles
             await using var tx = (SqlTransaction)await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, http.RequestAborted);
             await using var cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.AdministrationRole WITH (UPDLOCK,HOLDLOCK) WHERE RoleId=@id AND IsSystem=0", db, tx);
             cmd.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = roleId;
-            if (Convert.ToInt32(await cmd.ExecuteScalarAsync(http.RequestAborted)) != 1)
+            if (Convert.ToInt32(await cmd.ExecuteScalarAsync(http.RequestAborted), System.Globalization.CultureInfo.InvariantCulture) != 1)
                 return Results.Conflict(new { error = "Role missing or protected system role." });
             cmd.CommandText = "DELETE dbo.AdministrationRolePermission WHERE RoleId=@id";
             await cmd.ExecuteNonQueryAsync(http.RequestAborted);
