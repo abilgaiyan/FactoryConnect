@@ -1162,7 +1162,7 @@ internal sealed partial class SqlServerObservationIngestionStore :
 
     public async ValueTask<IReadOnlyList<DurableMachineObservation>> ReadCounterPeriodAsync(
         ObservationStreamId stream, ObservationPosition through,
-        DateTimeOffset from, DateTimeOffset to, string source, string address,
+        DateTimeOffset fromInclusive, DateTimeOffset toExclusive, string source, string address,
         CancellationToken cancellationToken = default)
     {
         await using var connection = new SqlConnection(ConnectionString);
@@ -1170,8 +1170,8 @@ internal sealed partial class SqlServerObservationIngestionStore :
         await using var command = connection.CreateCommand();
         AddStreamIdentityParameters(command, stream, OrdinalStringKeyCodec.Encode(stream.StreamKey));
         command.Parameters.Add(SqlServerUInt64.CreateParameter("@Through", through.Value));
-        command.Parameters.Add("@From", SqlDbType.DateTimeOffset).Value = from;
-        command.Parameters.Add("@To", SqlDbType.DateTimeOffset).Value = to;
+        command.Parameters.Add("@From", SqlDbType.DateTimeOffset).Value = fromInclusive;
+        command.Parameters.Add("@To", SqlDbType.DateTimeOffset).Value = toExclusive;
         command.Parameters.Add("@Source", SqlDbType.NVarChar, 256).Value = source;
         command.Parameters.Add("@Address", SqlDbType.NVarChar, 512).Value = address;
         command.CommandText = """
