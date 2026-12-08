@@ -84,7 +84,7 @@ public sealed class ReportingGateway(
         }
     }
 
-    internal sealed record VisibleMachineScope(bool Enforced, Guid[] MachineIds);
+    internal sealed record VisibleMachineScope(bool? Enforced, Guid[]? MachineIds);
     internal async Task<VisibleMachineScope?> ReadVisibleMachineScopeAsync(HttpContext context)
     {
         using var timeout = new CancellationTokenSource(dashboardOptions.RequestTimeout);
@@ -95,7 +95,7 @@ public sealed class ReportingGateway(
             using var response = await httpClientFactory.CreateClient(ClientName).SendAsync(request, linked.Token);
             if (!response.IsSuccessStatusCode) return null;
             var scope = await response.Content.ReadFromJsonAsync<VisibleMachineScope>(cancellationToken: linked.Token);
-            return scope is { MachineIds: not null } ? scope : null;
+            return scope is { Enforced: not null, MachineIds: not null } && !scope.MachineIds.Contains(Guid.Empty) ? scope : null;
         }
         catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested) { return null; }
         catch (HttpRequestException) { return null; }

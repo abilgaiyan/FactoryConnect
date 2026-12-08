@@ -320,7 +320,7 @@ app.MapGet("/dashboard/config", async (IOptions<DashboardOptions> options, HttpC
     if (configuration.GetValue<bool>("Administration:EnforceMachineAccess"))
     {
         var scope = await gateway.ReadVisibleMachineScopeAsync(context);
-        if (scope is not { Enforced: true }) return (IResult)Results.Problem(statusCode: 403, title: "Machine configuration scope unavailable");
+        if (scope is not { Enforced: true, MachineIds: not null }) return (IResult)Results.Problem(statusCode: 403, title: "Machine configuration scope unavailable");
         allowed = scope.MachineIds.ToHashSet();
     }
     var sources = dashboard.Sources
