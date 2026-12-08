@@ -31,6 +31,7 @@ function Master({ level, title, parent, onSelect }: { level: string; title: stri
   const [revision, setRevision] = useState(0);
   const { data, error } = useEntities(level, page, revision, parent?.id);
   const [editing, setEditing] = useState<Entity | null>(null);
+  const [machineId, setMachineId] = useState("");
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [active, setActive] = useState(true);
@@ -38,7 +39,7 @@ function Master({ level, title, parent, onSelect }: { level: string; title: stri
   const [message, setMessage] = useState("");
   const [failure, setFailure] = useState("");
   function select(entity: Entity | null) {
-    setEditing(entity); setCode(entity?.code ?? ""); setName(entity?.displayName ?? "");
+    setEditing(entity); setMachineId(entity?.id ?? ""); setCode(entity?.code ?? ""); setName(entity?.displayName ?? "");
     setActive(entity?.isActive ?? true); setMessage(""); setFailure("");
   }
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -49,7 +50,7 @@ function Master({ level, title, parent, onSelect }: { level: string; title: stri
       const response = await fetch(`${base}/${level}${editing ? "/" + encodeURIComponent(editing.id) : ""}`, {
         method: editing ? "PUT" : "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-FC-Request": "write-organization" },
-        body: JSON.stringify({ parentId: parent?.id ?? null, code: code.trim(), displayName: name.trim(), isActive: active }),
+        body: JSON.stringify({ ...(level === "machines" ? { id: machineId.trim() } : {}), parentId: parent?.id ?? null, code: code.trim(), displayName: name.trim(), isActive: active }),
       });
       if (!response.ok) throw new Error(response.status === 409 ? "Duplicate code, missing parent or conflicting update." : `Unable to save (HTTP ${response.status}).`);
       select(null); setMessage("Saved."); setPage(1); setRevision(value => value + 1);
@@ -60,6 +61,7 @@ function Master({ level, title, parent, onSelect }: { level: string; title: stri
     <h3>{title}{parent ? ` — ${parent.displayName}` : ""}</h3>
     <form onSubmit={save}>
       <h4>{editing ? "Edit" : "Create"} {title}</h4>
+      {level === "machines" && <label>Existing machine ID (GUID) <input required pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" value={machineId} disabled={saving || editing !== null} onChange={event => setMachineId(event.currentTarget.value)} /></label>}
       <label>Code <input required maxLength={64} value={code} disabled={saving} onChange={event => setCode(event.currentTarget.value)} /></label>
       <label>Name <input required maxLength={200} value={name} disabled={saving} onChange={event => setName(event.currentTarget.value)} /></label>
       <label><input type="checkbox" checked={active} disabled={saving} onChange={event => setActive(event.currentTarget.checked)} /> Active</label>
@@ -79,11 +81,35 @@ function Master({ level, title, parent, onSelect }: { level: string; title: stri
   </section>;
 }
 
+function SiteChildren({ site }: { site: Entity }) {
+  const [department, setDepartment] = useState<Entity | null>(null);
+  return <>
+    <Master level="departments" title="Department" parent={site} onSelect={setDepartment} />
+    {department && <DepartmentChildren key={department.id} department={department} />}
+  </>;
+}
+
+function DepartmentChildren({ department }: { department: Entity }) {
+  const [line, setLine] = useState<Entity | null>(null);
+  return <>
+    <Master level="production-lines" title="Production line" parent={department} onSelect={setLine} />
+    {line && <Master key={line.id} level="machines" title="Machine" parent={line} />}
+  </>;
+}
+
+function CompanyChildren({ company }: { company: Entity }) {
+  const [site, setSite] = useState<Entity | null>(null);
+  return <>
+    <Master level="sites" title="Site" parent={company} onSelect={setSite} />
+    {site && <SiteChildren key={site.id} site={site} />}
+  </>;
+}
+
 export default function OrganizationMasters() {
   const [company, setCompany] = useState<Entity | null>(null);
   return <section aria-label="Organization masters">
     <h2>Organization masters</h2>
     <Master level="companies" title="Company" onSelect={setCompany} />
-    {company ? <Master key={company.id} level="sites" title="Site" parent={company} /> : <p>Select a company to manage its sites.</p>}
+    {company ? <CompanyChildren key={company.id} company={company} /> : <p>Select a company to manage its sites.</p>}
   </section>;
 }
