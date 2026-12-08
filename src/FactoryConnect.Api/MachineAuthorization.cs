@@ -95,6 +95,43 @@ internal static class MachineAuthorization
         catch (SqlException) { return false; }
     }
 
+    internal static async Task<IResult> ReadVisibleMachinesAsync(IConfiguration config, HttpContext http)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (!config.GetValue<bool>("Administration:EnforceMachineAccess"))
+            return Results.Ok(new { enforced = false, machineIds = Array.Empty<Guid>() });
+        if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId) ||
+            !Guid.TryParse(http.User.FindFirstValue("fc.session-version"), out var version))
+            return Results.Forbid();
+        var connection = LocalUsers.ConnectionString(config);
+        if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503);
+        try
+        {
+            await using var db = new SqlConnection(connection);
+            await db.OpenAsync(http.RequestAborted);
+            await using var cmd = new SqlCommand("""
+                SELECT m.MachineId FROM dbo.OrganizationMachine m
+                JOIN dbo.OrganizationProductionLine l ON l.ProductionLineId=m.ProductionLineId
+                JOIN dbo.OrganizationDepartment d ON d.DepartmentId=l.DepartmentId
+                JOIN dbo.OrganizationSite s ON s.SiteId=d.SiteId
+                JOIN dbo.OrganizationCompany c ON c.CompanyId=s.CompanyId
+                CROSS JOIN dbo.LocalUser u
+                WHERE u.UserId=@user AND u.IsActive=1 AND u.SessionVersion=@version
+                  AND m.IsActive=1 AND l.IsActive=1 AND d.IsActive=1 AND s.IsActive=1 AND c.IsActive=1
+                  AND (u.RoleName=N'Administrator' OR EXISTS (
+                      SELECT 1 FROM dbo.AdministrationUserMachine g WHERE g.UserId=u.UserId AND g.MachineId=m.MachineId))
+                ORDER BY m.MachineId
+                """, db);
+            cmd.Parameters.Add("@user", System.Data.SqlDbType.UniqueIdentifier).Value = userId;
+            cmd.Parameters.Add("@version", System.Data.SqlDbType.UniqueIdentifier).Value = version;
+            var ids = new List<Guid>();
+            await using var reader = await cmd.ExecuteReaderAsync(http.RequestAborted);
+            while (await reader.ReadAsync(http.RequestAborted)) ids.Add(reader.GetGuid(0));
+            return Results.Ok(new { enforced = true, machineIds = ids });
+        }
+        catch (SqlException) { return Results.Problem(statusCode: 503); }
+    }
+
     // Callers must also enforce the permission policy for the requested operation.
     internal static async Task<bool> CanAccessAsync(Guid machineId, IConfiguration config, HttpContext http)
     {

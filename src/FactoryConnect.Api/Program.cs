@@ -95,6 +95,7 @@ app.MapGet("/health", () => Results.Ok(new
 
 app.MapOpenApi();
 var reporting = app.MapGroup("").RequireAuthorization("OperationalRead");
+reporting.MapGet("/api/auth/v1/visible-machines", MachineAuthorization.ReadVisibleMachinesAsync).ExcludeFromDescription();
 reporting.MapGroup("").AddEndpointFilter(MachineAuthorization.HoldUnscopedReportingAsync).MapOperationalMetricReportingEndpoints();
 var machineReporting = reporting.MapGroup("").AddEndpointFilter(MachineAuthorization.CheckMachineRouteAsync);
 machineReporting.MapCurrentMachineStateEndpoints();
