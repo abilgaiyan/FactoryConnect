@@ -1,0 +1,89 @@
+import { type FormEvent, useEffect, useState } from "react";
+
+interface Entity { id: string; parentId: string | null; code: string; displayName: string; isActive: boolean }
+interface Page { items: Entity[]; hasMore: boolean }
+const base = "/api/admin/v1/organization";
+function useEntities(level: string, page: number, revision: number, parentId?: string) {
+  const [data, setData] = useState<Page | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    setData(null); setError("");
+    const query = new URLSearchParams({ page: String(page), pageSize: "25" });
+    if (parentId) query.set("parentId", parentId);
+    void (async () => {
+      try {
+        const response = await fetch(`${base}/${level}?${query}`, { credentials: "same-origin", cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error(`Unable to load ${level} (HTTP ${response.status}).`);
+        const result = await response.json() as Page;
+        if (!controller.signal.aborted) setData(result);
+      } catch (cause) {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Unable to load masters.");
+      }
+    })();
+    return () => controller.abort();
+  }, [level, page, revision, parentId]);
+  return { data, error };
+}
+
+function Master({ level, title, parent, onSelect }: { level: string; title: string; parent?: Entity; onSelect?: (entity: Entity) => void }) {
+  const [page, setPage] = useState(1);
+  const [revision, setRevision] = useState(0);
+  const { data, error } = useEntities(level, page, revision, parent?.id);
+  const [editing, setEditing] = useState<Entity | null>(null);
+  const [code, setCode] = useState("");
+  const [name, setName] = useState("");
+  const [active, setActive] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [failure, setFailure] = useState("");
+  function select(entity: Entity | null) {
+    setEditing(entity); setCode(entity?.code ?? ""); setName(entity?.displayName ?? "");
+    setActive(entity?.isActive ?? true); setMessage(""); setFailure("");
+  }
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving || !code.trim() || !name.trim()) return;
+    setSaving(true); setFailure(""); setMessage("");
+    try {
+      const response = await fetch(`${base}/${level}${editing ? "/" + encodeURIComponent(editing.id) : ""}`, {
+        method: editing ? "PUT" : "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-FC-Request": "write-organization" },
+        body: JSON.stringify({ parentId: parent?.id ?? null, code: code.trim(), displayName: name.trim(), isActive: active }),
+      });
+      if (!response.ok) throw new Error(response.status === 409 ? "Duplicate code, missing parent or conflicting update." : `Unable to save (HTTP ${response.status}).`);
+      select(null); setMessage("Saved."); setPage(1); setRevision(value => value + 1);
+    } catch (cause) { setFailure(cause instanceof Error ? cause.message : "Unable to save."); }
+    finally { setSaving(false); }
+  }
+  return <section aria-label={title}>
+    <h3>{title}{parent ? ` — ${parent.displayName}` : ""}</h3>
+    <form onSubmit={save}>
+      <h4>{editing ? "Edit" : "Create"} {title}</h4>
+      <label>Code <input required maxLength={64} value={code} disabled={saving} onChange={event => setCode(event.currentTarget.value)} /></label>
+      <label>Name <input required maxLength={200} value={name} disabled={saving} onChange={event => setName(event.currentTarget.value)} /></label>
+      <label><input type="checkbox" checked={active} disabled={saving} onChange={event => setActive(event.currentTarget.checked)} /> Active</label>
+      <button type="submit" disabled={saving || !code.trim() || !name.trim()}>{saving ? "Saving…" : "Save"}</button>
+      {editing && <button type="button" disabled={saving} onClick={() => select(null)}>Cancel edit</button>}
+      {failure && <p role="alert">{failure}</p>}{message && <p role="status">{message}</p>}
+    </form>
+    <button type="button" disabled={saving} onClick={() => setRevision(value => value + 1)}>Refresh {title}</button>
+    {error && <p role="alert">{error}</p>}
+    {!data && !error && <p role="status">Loading…</p>}
+    {data && <>
+      <table><thead><tr><th scope="col">Code</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+      <tbody>{data.items.map(entity => <tr key={entity.id}><td>{entity.code}</td><td>{entity.displayName}</td><td>{entity.isActive ? "Active" : "Inactive"}</td><td><button type="button" disabled={saving} onClick={() => select(entity)}>Edit {entity.code}</button>{onSelect && <button type="button" disabled={saving} onClick={() => onSelect(entity)}>Select {entity.code}</button>}</td></tr>)}</tbody></table>
+      {data.items.length === 0 && <p>No records found.</p>}
+      <nav aria-label={title + " pagination"}><button type="button" disabled={saving || page === 1} onClick={() => setPage(value => value - 1)}>Previous</button><span>Page {page}</span><button type="button" disabled={saving || !data.hasMore} onClick={() => setPage(value => value + 1)}>Next</button></nav>
+    </>}
+  </section>;
+}
+
+export default function OrganizationMasters() {
+  const [company, setCompany] = useState<Entity | null>(null);
+  return <section aria-label="Organization masters">
+    <h2>Organization masters</h2>
+    <Master level="companies" title="Company" onSelect={setCompany} />
+    {company ? <Master key={company.id} level="sites" title="Site" parent={company} /> : <p>Select a company to manage its sites.</p>}
+  </section>;
+}

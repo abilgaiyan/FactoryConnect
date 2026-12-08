@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import "./supervisor-preview.css";
 import UserAdministration from "./UserAdministration.tsx";
+import OrganizationMasters from "./OrganizationMasters.tsx";
 import RolePermissions from "./RolePermissions.tsx";
 
 interface Role {
@@ -77,6 +78,7 @@ export default function AdministrationPage() {
   }, [page, revision]);
   return <section className="supervisor-preview" aria-label="Administration workspace">
     <h1>Administration</h1>
+    <OrganizationMasters />
     <UserAdministration />
     <h2>Roles</h2>
     <form onSubmit={saveRole} aria-label={editing ? "Edit custom role" : "Create custom role"}>
