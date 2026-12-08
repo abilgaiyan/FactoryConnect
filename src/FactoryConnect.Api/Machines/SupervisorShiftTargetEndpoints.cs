@@ -21,19 +21,19 @@ public static class SupervisorShiftTargetEndpoints
         this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/shift-targets",
-            ReadAsync).RequireAuthorization("OperationalRead").WithName("ReadLocalSupervisorShiftTargets")
+            ReadAsync).RequireMachineAccess().RequireAuthorization("OperationalRead").WithName("ReadLocalSupervisorShiftTargets")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/shift-targets",
-            CreateAsync).RequireAuthorization("SupervisorWrite").WithName("CreateLocalSupervisorShiftTargetRevision")
+            CreateAsync).RequireMachineAccess().RequireAuthorization("SupervisorWrite").WithName("CreateLocalSupervisorShiftTargetRevision")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/quantity-source-cut",
-            ReadQuantitySourceCutAsync).RequireAuthorization("OperationalRead").WithName("ReadLocalSupervisorQuantitySourceCut")
+            ReadQuantitySourceCutAsync).RequireMachineAccess().RequireAuthorization("OperationalRead").WithName("ReadLocalSupervisorQuantitySourceCut")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/production-entries/{entryId:guid}/qualification-readiness",
-            ReadQualificationReadinessAsync).RequireAuthorization("OperationalRead").WithName("ReadSupervisorQualificationReadiness")
+            ReadQualificationReadinessAsync).RequireMachineAccess().RequireAuthorization("OperationalRead").WithName("ReadSupervisorQualificationReadiness")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/accepted-shift-production",
-            ReadAcceptedShiftProductionAsync).RequireAuthorization("OperationalRead").WithName("ReadLocalAcceptedShiftProduction")
+            ReadAcceptedShiftProductionAsync).RequireMachineAccess().RequireAuthorization("OperationalRead").WithName("ReadLocalAcceptedShiftProduction")
             .WithGroupName("supervisor-local-v1");
         return endpoints;
     }
