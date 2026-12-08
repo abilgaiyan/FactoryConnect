@@ -19,6 +19,27 @@ internal static class MachineAuthorization
             return await next(context);
         });
 
+    internal static async ValueTask<object?> CheckMachineRouteAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var http = context.HttpContext;
+        var config = http.RequestServices.GetRequiredService<IConfiguration>();
+        if (config.GetValue<bool>("Administration:EnforceMachineAccess") &&
+            (!Guid.TryParse(http.Request.RouteValues["machineId"]?.ToString(), out var machineId) ||
+             !await CanAccessAsync(machineId, config, http)))
+            return Results.Problem(statusCode: 403, title: "Machine access denied");
+        return await next(context);
+    }
+
+    // Aggregate queries are not yet qualified for machine-scoped access.
+    // Never expose unfiltered aggregate evidence when enforcement is enabled.
+    internal static ValueTask<object?> HoldUnscopedReportingAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var config = context.HttpContext.RequestServices.GetRequiredService<IConfiguration>();
+        return config.GetValue<bool>("Administration:EnforceMachineAccess")
+            ? ValueTask.FromResult<object?>(Results.Problem(statusCode: 403, title: "Scoped reporting not yet available"))
+            : next(context);
+    }
+
     // Callers must also enforce the permission policy for the requested operation.
     internal static async Task<bool> CanAccessAsync(Guid machineId, IConfiguration config, HttpContext http)
     {
