@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import "./supervisor-preview.css";
+import RolePermissions from "./RolePermissions.tsx";
 
 interface Role {
   roleId: string;
@@ -13,6 +14,7 @@ interface RolePage {
 }
 
 export default function AdministrationPage() {
+  const [permissionRole, setPermissionRole] = useState<Role | null>(null);
   const [page, setPage] = useState(1);
   const [data, setData] = useState<RolePage | null>(null);
   const [error, setError] = useState("");
@@ -90,7 +92,7 @@ export default function AdministrationPage() {
     {!data && !error && <p role="status">Loading roles…</p>}
     {data && <>
       <table><thead><tr><th scope="col">Role</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
-        <tbody>{data.items.map(role => <tr key={role.roleId}><td>{role.roleName}</td><td>{role.isSystem ? "System" : "Custom"}</td><td>{role.isActive ? "Active" : "Inactive"}</td><td>{role.isSystem ? "Protected" : <button type="button" disabled={saving} onClick={() => selectRole(role)}>Edit {role.roleName}</button>}</td></tr>)}</tbody>
+        <tbody>{data.items.map(role => <tr key={role.roleId}><td>{role.roleName}</td><td>{role.isSystem ? "System" : "Custom"}</td><td>{role.isActive ? "Active" : "Inactive"}</td><td>{role.isSystem ? "Protected" : <button type="button" disabled={saving} onClick={() => selectRole(role)}>Edit {role.roleName}</button>} <button type="button" onClick={() => setPermissionRole(role)}>Permissions for {role.roleName}</button></td></tr>)}</tbody>
       </table>
       {data.items.length === 0 && <p>No roles found.</p>}
       <nav aria-label="Role pagination">
@@ -99,5 +101,6 @@ export default function AdministrationPage() {
         <button type="button" disabled={!data.hasMore} onClick={() => setPage(value => value + 1)}>Next</button>
       </nav>
     </>}
+    {permissionRole && <RolePermissions key={permissionRole.roleId} role={permissionRole} close={() => setPermissionRole(null)} />}
   </section>;
 }
