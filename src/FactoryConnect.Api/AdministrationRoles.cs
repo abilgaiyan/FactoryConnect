@@ -67,6 +67,10 @@ internal static class AdministrationRoles
             ReadAssignments(userId, true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapGet("/api/admin/v1/roles/{roleId:guid}/permissions", (Guid roleId, IConfiguration config, HttpContext http) =>
             ReadAssignments(roleId, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/audit/organization", (int? page, int? pageSize, IConfiguration config, HttpContext http) =>
+            ReadAdditionalAudit(page, pageSize, true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/audit/machine-access", (int? page, int? pageSize, IConfiguration config, HttpContext http) =>
+            ReadAdditionalAudit(page, pageSize, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapGet("/api/admin/v1/audit", ReadAudit).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapGet("/api/admin/v1/organization/companies", (int? page, int? pageSize, Guid? parentId, IConfiguration config, HttpContext http) =>
             ReadOrganization(page, pageSize, parentId, "SELECT CompanyId,CAST(NULL AS uniqueidentifier),Code,DisplayName,IsActive FROM dbo.OrganizationCompany WHERE @parent IS NULL ORDER BY Code,CompanyId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
@@ -284,6 +288,46 @@ internal static class AdministrationRoles
     }
 
     internal sealed record OrganizationSummary(Guid Id, Guid? ParentId, string Code, string DisplayName, bool IsActive);
+
+    private static async Task<IResult> ReadAdditionalAudit(int? page, int? pageSize, bool organization, IConfiguration config, HttpContext http)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        var number = page ?? 1;
+        var size = pageSize ?? 50;
+        if (number < 1 || number > 1000000 || size < 1 || size > 100) return Results.BadRequest();
+        var connection = LocalUsers.ConnectionString(config);
+        if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503);
+        try
+        {
+            await using var db = new SqlConnection(connection);
+            await db.OpenAsync(http.RequestAborted);
+            await using var cmd = new SqlCommand(organization ? """
+                SELECT AuditId,OccurredAtUtc,ActorUserId,EntityType,EntityId,ActionCode,ParentId,Code,DisplayName,IsActive
+                FROM dbo.OrganizationAudit ORDER BY AuditId DESC OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY
+                """ : """
+                SELECT AuditId,OccurredAtUtc,ActorUserId,TargetUserId,MachineId,IsAssigned
+                FROM dbo.AdministrationMachineAudit ORDER BY AuditId DESC OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY
+                """, db);
+            cmd.Parameters.Add("@offset", System.Data.SqlDbType.Int).Value = (number - 1) * size;
+            cmd.Parameters.Add("@size", System.Data.SqlDbType.Int).Value = size + 1;
+            var rows = new List<object>();
+            await using var reader = await cmd.ExecuteReaderAsync(http.RequestAborted);
+            while (await reader.ReadAsync(http.RequestAborted))
+            {
+                var auditId = reader.GetInt64(0);
+                var occurredAtUtc = DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc);
+                var actorUserId = reader.GetGuid(2);
+                if (organization)
+                    rows.Add(new { auditId, occurredAtUtc, actorUserId, entityType = reader.GetString(3), entityId = reader.GetGuid(4),
+                        actionCode = reader.GetString(5), parentId = reader.IsDBNull(6) ? (Guid?)null : reader.GetGuid(6),
+                        code = reader.GetString(7), displayName = reader.GetString(8), isActive = reader.GetBoolean(9) });
+                else
+                    rows.Add(new { auditId, occurredAtUtc, actorUserId, targetUserId = reader.GetGuid(3), machineId = reader.GetGuid(4), isAssigned = reader.GetBoolean(5) });
+            }
+            return Results.Ok(new { page = number, pageSize = size, hasMore = rows.Count > size, items = rows.Take(size).ToArray() });
+        }
+        catch (SqlException) { return Results.Problem(statusCode: 503); }
+    }
 
     private static async Task<IResult> ReadAudit(int? page, int? pageSize, Guid? roleId, Guid? targetUserId, IConfiguration config, HttpContext http)
     {

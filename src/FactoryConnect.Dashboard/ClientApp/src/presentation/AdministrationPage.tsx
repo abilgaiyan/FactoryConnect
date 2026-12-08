@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import "./supervisor-preview.css";
 import UserAdministration from "./UserAdministration.tsx";
 import OrganizationMasters from "./OrganizationMasters.tsx";
+import AdditionalAdministrationAudit from "./AdditionalAdministrationAudit.tsx";
 import AdministrationAudit from "./AdministrationAudit.tsx";
 import RolePermissions from "./RolePermissions.tsx";
 
@@ -80,6 +81,7 @@ export default function AdministrationPage() {
   return <section className="supervisor-preview" aria-label="Administration workspace">
     <h1>Administration</h1>
     <AdministrationAudit />
+    <AdditionalAdministrationAudit />
     <OrganizationMasters />
     <UserAdministration />
     <h2>Roles</h2>
