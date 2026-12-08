@@ -160,7 +160,8 @@ internal sealed partial class SqlServerMetricAggregationStore
         var published = await outcomeStore.ReadAtRevisionAsync(
             requiredRevision.ProcessorId,
             transition.CompletedReferenceTimeRevision,
-            cancellationToken);
+            cancellationToken,
+            producedSources);
         var outcomes = published
             .Where(outcome => sourceSet.Contains(outcome.SourceQuantityEvidenceId))
             .Select(static outcome => outcome.Resolution)
