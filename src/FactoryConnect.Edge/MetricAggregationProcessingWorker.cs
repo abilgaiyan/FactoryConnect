@@ -60,10 +60,7 @@ public sealed class MetricAggregationProcessingWorker(
             try
             {
                 // Match projection retry pacing without delaying healthy machine loops.
-                var delay = consecutiveFailures == 0
-                    ? runtimes.PollingInterval
-                    : TimeSpan.FromSeconds(Math.Max(runtimes.PollingInterval.TotalSeconds,
-                        Math.Min(60, 5 * (1 << (consecutiveFailures - 1)))));
+                var delay = BackgroundRetryPolicy.GetDelay(runtimes.PollingInterval, consecutiveFailures);
                 await Task.Delay(delay, stoppingToken);
             }
             catch (OperationCanceledException)
