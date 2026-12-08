@@ -3,13 +3,14 @@ import { type FormEvent, useEffect, useState } from "react";
 interface Entity { id: string; parentId: string | null; code: string; displayName: string; isActive: boolean }
 interface Page { items: Entity[]; hasMore: boolean }
 const base = "/api/admin/v1/organization";
-function useEntities(level: string, page: number, revision: number, parentId?: string) {
+function useEntities(level: string, page: number, revision: number, parentId?: string, pageSize = 25, enabled = true) {
   const [data, setData] = useState<Page | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     setData(null); setError("");
-    const query = new URLSearchParams({ page: String(page), pageSize: "25" });
+    const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
     if (parentId) query.set("parentId", parentId);
     void (async () => {
       try {
@@ -22,14 +23,16 @@ function useEntities(level: string, page: number, revision: number, parentId?: s
       }
     })();
     return () => controller.abort();
-  }, [level, page, revision, parentId]);
+  }, [level, page, revision, parentId, pageSize, enabled]);
   return { data, error };
 }
 
-function Master({ level, title, parent, onSelect }: { level: string; title: string; parent?: Entity; onSelect?: (entity: Entity) => void }) {
+function Master({ level, title, parent }: { level: string; title: string; parent?: Entity }) {
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
-  const { data, error } = useEntities(level, page, revision, parent?.id);
+  const [pageSize, setPageSize] = useState(25);
+  const [view, setView] = useState<"list" | "add" | "edit" | "detail">("list");
+  const { data, error } = useEntities(level, page, revision, parent?.id, pageSize);
   const [editing, setEditing] = useState<Entity | null>(null);
   const [machineId, setMachineId] = useState("");
   const [code, setCode] = useState("");
@@ -53,30 +56,42 @@ function Master({ level, title, parent, onSelect }: { level: string; title: stri
         body: JSON.stringify({ ...(level === "machines" ? { id: machineId.trim() } : {}), parentId: parent?.id ?? null, code: code.trim(), displayName: name.trim(), isActive: active }),
       });
       if (!response.ok) throw new Error(response.status === 409 ? "Duplicate code, missing parent or conflicting update." : `Unable to save (HTTP ${response.status}).`);
-      select(null); setMessage("Saved."); setPage(1); setRevision(value => value + 1);
+      select(null); setView("list"); setMessage("Saved."); setPage(1); setRevision(value => value + 1);
     } catch (cause) { setFailure(cause instanceof Error ? cause.message : "Unable to save."); }
     finally { setSaving(false); }
   }
-  return <section aria-label={title}>
-    <h3>{title}{parent ? ` — ${parent.displayName}` : ""}</h3>
-    <form onSubmit={save}>
-      <h4>{editing ? "Edit" : "Create"} {title}</h4>
+  if (view !== "list") return <section aria-label={title + " details"}>
+    <button type="button" disabled={saving} onClick={() => { select(null); setView("list"); }}>Back to list</button>
+    <h3>{view === "add" ? "Add" : view === "edit" ? "Edit" : "View"} {title}</h3>
+    {parent && <p>Parent: {parent.code} — {parent.displayName}</p>}
+    {view === "detail" && editing ? <>
+      <dl><dt>Code</dt><dd>{editing.code}</dd><dt>Name</dt><dd>{editing.displayName}</dd><dt>Status</dt><dd>{editing.isActive ? "Active" : "Inactive"}</dd></dl>
+      <button type="button" onClick={() => setView("edit")}>Edit</button>
+    </> : <form onSubmit={save}>
       {level === "machines" && <label>Existing machine ID (GUID) <input required pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" value={machineId} disabled={saving || editing !== null} onChange={event => setMachineId(event.currentTarget.value)} /></label>}
       <label>Code <input required maxLength={64} value={code} disabled={saving} onChange={event => setCode(event.currentTarget.value)} /></label>
       <label>Name <input required maxLength={200} value={name} disabled={saving} onChange={event => setName(event.currentTarget.value)} /></label>
       <label><input type="checkbox" checked={active} disabled={saving} onChange={event => setActive(event.currentTarget.checked)} /> Active</label>
       <button type="submit" disabled={saving || !code.trim() || !name.trim()}>{saving ? "Saving…" : "Save"}</button>
-      {editing && <button type="button" disabled={saving} onClick={() => select(null)}>Cancel edit</button>}
+      <button type="button" disabled={saving} onClick={() => { select(null); setView("list"); }}>Cancel</button>
       {failure && <p role="alert">{failure}</p>}{message && <p role="status">{message}</p>}
-    </form>
-    <button type="button" disabled={saving} onClick={() => setRevision(value => value + 1)}>Refresh {title}</button>
+    </form>}
+  </section>;
+  return <section aria-label={title}>
+    <h3>{title}{parent ? ` — ${parent.displayName}` : ""}</h3>
+    <div className="administration-toolbar">
+      <button type="button" onClick={() => { select(null); setView("add"); }}>Add {title.toLowerCase()}</button>
+      <button type="button" onClick={() => setRevision(value => value + 1)}>Refresh</button>
+      <label>Rows per page<select value={pageSize} onChange={event => { setPageSize(Number(event.currentTarget.value)); setPage(1); }}>{[25,50,100].map(size => <option key={size} value={size}>{size}</option>)}</select></label>
+    </div>
+    {message && <p role="status">{message}</p>}
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">Loading…</p>}
     {data && <>
       <table><thead><tr><th scope="col">Code</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
-      <tbody>{data.items.map(entity => <tr key={entity.id}><td>{entity.code}</td><td>{entity.displayName}</td><td>{entity.isActive ? "Active" : "Inactive"}</td><td><button type="button" disabled={saving} onClick={() => select(entity)}>Edit {entity.code}</button>{onSelect && <button type="button" disabled={saving} onClick={() => onSelect(entity)}>Select {entity.code}</button>}</td></tr>)}</tbody></table>
+      <tbody>{data.items.map(entity => <tr key={entity.id}><td>{entity.code}</td><td>{entity.displayName}</td><td>{entity.isActive ? "Active" : "Inactive"}</td><td><button type="button" onClick={() => { select(entity); setView("detail"); }}>View</button><button type="button" onClick={() => { select(entity); setView("edit"); }}>Edit</button></td></tr>)}</tbody></table>
       {data.items.length === 0 && <p>No records found.</p>}
-      <nav aria-label={title + " pagination"}><button type="button" disabled={saving || page === 1} onClick={() => setPage(value => value - 1)}>Previous</button><span>Page {page}</span><button type="button" disabled={saving || !data.hasMore} onClick={() => setPage(value => value + 1)}>Next</button></nav>
+      <nav aria-label={title + " pagination"}><button type="button" disabled={page === 1} onClick={() => setPage(1)}>First</button><button type="button" disabled={page === 1} onClick={() => setPage(value => value - 1)}>Previous</button><span>Page {page} · {data.items.length} records shown</span><button type="button" disabled={!data.hasMore} onClick={() => setPage(value => value + 1)}>Next</button></nav>
     </>}
   </section>;
 }
@@ -93,7 +108,7 @@ function ParentPicker({ index, target, parent }: { index: number; target: number
   const definition = levels[index]!;
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Entity | null>(null);
-  const { data, error } = useEntities(definition.id, page, 0, parent?.id);
+  const { data, error } = useEntities(definition.id, page, 0, parent?.id, 25, index !== target);
   if (index === target) return <Master level={definition.id} title={definition.title} {...(parent ? { parent } : {})} />;
   return <>
     <div className="administration-parent">
