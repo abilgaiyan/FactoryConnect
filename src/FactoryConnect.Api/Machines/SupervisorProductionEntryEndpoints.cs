@@ -584,7 +584,7 @@ public static class SupervisorProductionEntryEndpoints
             var entries = await new SqlServerSupervisorProductionEntryReader(connectionString)
                 .ListAsync(machineId, shiftStartsAtUtc, shiftEndsAtUtc, limit: 100, cancellationToken: cancellationToken);
             var cycles = await new SqlServerSupervisorShiftIdealCycleStore(connectionString)
-                .ListApplicableAsync(machineId, assignmentId, shiftStartsAtUtc, shiftEndsAtUtc, shiftId, now, cancellationToken);
+                .ListAsync(machineId, assignmentId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken);
             return Results.Ok(new
             {
                 status = "original-declarations-only",
@@ -622,7 +622,7 @@ public static class SupervisorProductionEntryEndpoints
             var evidence = ended ? await new SqlServerSupervisorApprovedDemoEvidenceReader(connectionString)
                 .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken) : null;
             var cycles = await new SqlServerSupervisorShiftIdealCycleStore(connectionString)
-                .ListAsync(machineId, assignmentId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken);
+                .ListApplicableAsync(machineId, assignmentId, shiftStartsAtUtc, shiftEndsAtUtc, shiftId, now, cancellationToken);
             var cycleReviews = await new SqlServerSupervisorCycleReviewStore(connectionString)
                 .ListAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, now, cancellationToken);
             var currentTarget = await new SqlServerSupervisorShiftTargetStore(connectionString)
