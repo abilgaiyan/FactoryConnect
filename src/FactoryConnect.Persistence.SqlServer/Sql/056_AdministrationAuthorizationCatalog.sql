@@ -39,8 +39,8 @@ WHERE r.RoleName = N'Administrator'
 INSERT dbo.AdministrationUserRole (UserId, RoleId)
 SELECT u.UserId, r.RoleId FROM dbo.LocalUser u
 JOIN dbo.AdministrationRole r ON r.RoleName = u.RoleName COLLATE Latin1_General_100_CI_AS;
--- FACTORYCONNECT MIGRATION BATCH --
-CREATE TRIGGER dbo.TR_LocalUser_AdministrationRole ON dbo.LocalUser
+-- Compile the trigger in its own SQL batch within the engine-owned transaction.
+EXEC sys.sp_executesql N'CREATE TRIGGER dbo.TR_LocalUser_AdministrationRole ON dbo.LocalUser
 AFTER INSERT, UPDATE
 AS
 BEGIN
@@ -57,4 +57,4 @@ BEGIN
     JOIN dbo.AdministrationRole r ON r.RoleName = i.RoleName COLLATE Latin1_General_100_CI_AS
     WHERE r.IsSystem = 1 AND NOT EXISTS
     (SELECT 1 FROM dbo.AdministrationUserRole ur WHERE ur.UserId = i.UserId AND ur.RoleId = r.RoleId);
-END;
+END;';
