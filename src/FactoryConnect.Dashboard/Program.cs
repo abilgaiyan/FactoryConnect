@@ -312,10 +312,19 @@ app.MapGet("/health/ready", (IWebHostEnvironment environment) =>
         : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 });
 
-app.MapGet("/dashboard/config", (IOptions<DashboardOptions> options) =>
+app.MapGet("/dashboard/config", async (IOptions<DashboardOptions> options, HttpContext context, IConfiguration configuration, ReportingGateway gateway) =>
 {
+    context.Response.Headers.CacheControl = "no-store";
     var dashboard = options.Value;
+    HashSet<Guid>? allowed = null;
+    if (configuration.GetValue<bool>("Administration:EnforceMachineAccess"))
+    {
+        var scope = await gateway.ReadVisibleMachineScopeAsync(context);
+        if (scope is not { Enforced: true }) return (IResult)Results.Problem(statusCode: 403, title: "Machine configuration scope unavailable");
+        allowed = scope.MachineIds.ToHashSet();
+    }
     var sources = dashboard.Sources
+        .Where(source => allowed is null || allowed.Contains(source.MachineId))
         .OrderBy(static source => source.DisplayOrder)
         .ThenBy(static source => source.GroupName, StringComparer.Ordinal)
         .ThenBy(static source => source.DisplayName, StringComparer.Ordinal)
@@ -336,7 +345,7 @@ app.MapGet("/dashboard/config", (IOptions<DashboardOptions> options) =>
         checked((int)dashboard.RequestTimeout.TotalMilliseconds),
         sources,
         1,
-        DashboardMachineProfileAdapter.Project(dashboard)));
+        DashboardMachineProfileAdapter.Project(dashboard).Where(profile => allowed is null || allowed.Contains(profile.MachineId)).ToArray()));
 });
 
 app.MapPost('/' + shiftReportingPath, (HttpContext context, ReportingGateway gateway) =>

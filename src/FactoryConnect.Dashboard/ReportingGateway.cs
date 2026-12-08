@@ -84,6 +84,25 @@ public sealed class ReportingGateway(
         }
     }
 
+    internal sealed record VisibleMachineScope(bool Enforced, Guid[] MachineIds);
+    internal async Task<VisibleMachineScope?> ReadVisibleMachineScopeAsync(HttpContext context)
+    {
+        using var timeout = new CancellationTokenSource(dashboardOptions.RequestTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, timeout.Token);
+        try
+        {
+            using var request = CreateUpstreamRequest(context, "api/auth/v1/visible-machines", HttpMethod.Get);
+            using var response = await httpClientFactory.CreateClient(ClientName).SendAsync(request, linked.Token);
+            if (!response.IsSuccessStatusCode) return null;
+            var scope = await response.Content.ReadFromJsonAsync<VisibleMachineScope>(cancellationToken: linked.Token);
+            return scope is { MachineIds: not null } ? scope : null;
+        }
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested) { return null; }
+        catch (HttpRequestException) { return null; }
+        catch (System.Text.Json.JsonException) { return null; }
+        catch (IOException) { return null; }
+    }
+
     private HttpRequestMessage CreateUpstreamRequest(
         HttpContext context,
         string relativePath,
