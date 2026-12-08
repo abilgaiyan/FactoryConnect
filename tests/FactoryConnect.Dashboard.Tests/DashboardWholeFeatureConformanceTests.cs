@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace FactoryConnect.Dashboard.Tests;
 
@@ -144,6 +145,7 @@ public sealed class DashboardWholeFeatureConformanceTests
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
             {
+                builder.ConfigureServices(services => services.AddSingleton<IHttpClientFactory, UnrestrictedScopeTestClientFactory>());
                 builder.UseEnvironment(environment);
                 builder.ConfigureAppConfiguration((_, configuration) =>
                     configuration.AddInMemoryCollection(values));
