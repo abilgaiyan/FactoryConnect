@@ -623,14 +623,13 @@ public static class SupervisorProductionEntryEndpoints
                 .ReadAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken) : null;
             var cycles = await new SqlServerSupervisorShiftIdealCycleStore(connectionString)
                 .ListApplicableAsync(machineId, assignmentId, shiftStartsAtUtc, shiftEndsAtUtc, shiftId, now, cancellationToken);
-            var cycleReviews = await new SqlServerSupervisorCycleReviewStore(connectionString)
-                .ListAsync(machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc, now, cancellationToken);
             var currentTarget = await new SqlServerSupervisorShiftTargetStore(connectionString)
                 .ReadCurrentAsync(machineId, assignmentId, shiftStartsAtUtc, shiftEndsAtUtc, shiftId, now, cancellationToken);
             var currentCycles = cycles.Where(c => c.ShiftId == shiftId && c.ShiftScheduleAssignmentId == assignmentId && c.RecordedAtUtc <= now)
                 .GroupBy(c => (c.ProductionOrder, c.PartNumber, c.Operation))
                 .Select(g => g.OrderByDescending(c => c.RevisionNumber).First()).ToArray();
-            var reviewedIds = cycleReviews.Select(r => r.CycleRevisionId).ToHashSet();
+            var reviewedIds = await new SqlServerSupervisorCycleReviewStore(connectionString)
+                .ReadReviewedCycleIdsAsync(currentCycles.Select(c => c.CycleRevisionId).ToArray(), now, cancellationToken);
             return Results.Ok(new { machineId, assignmentId, shiftId, shiftStartsAtUtc, shiftEndsAtUtc,
                 currentCycleCount = currentCycles.Length,
                 unreviewedCurrentCycleCount = currentCycles.Count(c => !reviewedIds.Contains(c.CycleRevisionId)),
