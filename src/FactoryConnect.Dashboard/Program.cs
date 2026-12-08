@@ -429,12 +429,12 @@ app.MapGet("/dashboard/config", async (IOptions<DashboardOptions> options, HttpC
     context.Response.Headers.CacheControl = "no-store";
     var dashboard = options.Value;
     HashSet<Guid>? allowed = null;
-    if (configuration.GetValue<bool>("Administration:EnforceMachineAccess"))
-    {
-        var scope = await gateway.ReadVisibleMachineScopeAsync(context);
-        if (scope is not { Enforced: true, MachineIds: not null }) return (IResult)Results.Problem(statusCode: 403, title: "Machine configuration scope unavailable");
+    var scope = await gateway.ReadVisibleMachineScopeAsync(context);
+    if (scope is not { Enforced: not null, MachineIds: not null } ||
+        (configuration.GetValue<bool>("Administration:EnforceMachineAccess") && scope.Enforced != true))
+        return (IResult)Results.Problem(statusCode: 403, title: "Machine configuration scope unavailable");
+    if (scope.Enforced == true)
         allowed = scope.MachineIds.ToHashSet();
-    }
     var sources = dashboard.Sources
         .Where(source => allowed is null || allowed.Contains(source.MachineId))
         .OrderBy(static source => source.DisplayOrder)

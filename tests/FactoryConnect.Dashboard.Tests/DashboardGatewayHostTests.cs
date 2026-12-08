@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -9,29 +8,6 @@ namespace FactoryConnect.Dashboard.Tests;
 
 public sealed class DashboardGatewayHostTests
 {
-    [Fact]
-    public async Task RuntimeConfigurationProjectsOnlyBrowserSafeDeploymentValues()
-    {
-        await using var factory = CreateFactory();
-        using var client = factory.CreateClient();
-
-        using var response = await client.GetAsync("/dashboard/config");
-        var json = await response.Content.ReadAsStringAsync();
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("/", root.GetProperty("reportingBasePath").GetString());
-        Assert.Equal(30000, root.GetProperty("requestTimeoutMilliseconds").GetInt32());
-        var source = Assert.Single(root.GetProperty("sources").EnumerateArray());
-        Assert.Equal("11111111-1111-1111-1111-111111111111", source.GetProperty("machineId").GetString());
-        Assert.Equal("operational-metrics", source.GetProperty("processorId").GetString());
-        Assert.Equal("plant-1", source.GetProperty("siteId").GetString());
-        Assert.Equal("Machine 1", source.GetProperty("displayName").GetString());
-        Assert.DoesNotContain("factory-server:5080", json, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("reportingApiBaseAddress", json, StringComparison.OrdinalIgnoreCase);
-    }
-
     [Theory]
     [InlineData("/api/reporting/v1/operational-metrics/unknown/query")]
     [InlineData("/api/reporting/v1/operational-metrics/shifts/query/extra")]

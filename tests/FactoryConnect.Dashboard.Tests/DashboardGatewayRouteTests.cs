@@ -197,6 +197,42 @@ public sealed class DashboardGatewayRouteTests
         Assert.Equal(1, calls);
     }
 
+    [Theory]
+    [InlineData(false, false, true, 200, 1)]
+    [InlineData(false, true, true, 200, 0)]
+    [InlineData(true, true, true, 200, 0)]
+    [InlineData(true, false, true, 403, 0)]
+    [InlineData(false, false, false, 403, 0)]
+    public async Task RuntimeConfigurationUsesAuthoritativeUpstreamScope(
+        bool localEnforcement, bool upstreamEnforcement, bool available, int status, int count)
+    {
+        using var upstream = new StubHttpClientFactory((request, _) =>
+        {
+            Assert.Equal("/factoryconnect/api/auth/v1/visible-machines", request.RequestUri?.AbsolutePath);
+            return Task.FromResult(new HttpResponseMessage(available ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable)
+            {
+                Content = new StringContent(upstreamEnforcement
+                    ? "{\"enforced\":true,\"machineIds\":[]}"
+                    : "{\"enforced\":false,\"machineIds\":[]}", Encoding.UTF8, "application/json")
+            });
+        });
+        await using var factory = CreateFactory(upstream).WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Administration:EnforceMachineAccess"] = localEnforcement.ToString()
+                })));
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/dashboard/config");
+        Assert.Equal((HttpStatusCode)status, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        if (status == 200)
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal(count, json.RootElement.GetProperty("sources").GetArrayLength());
+        }
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(IHttpClientFactory upstream) =>
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
