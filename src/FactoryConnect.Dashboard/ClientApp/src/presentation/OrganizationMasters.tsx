@@ -81,35 +81,46 @@ function Master({ level, title, parent, onSelect }: { level: string; title: stri
   </section>;
 }
 
-function SiteChildren({ site }: { site: Entity }) {
-  const [department, setDepartment] = useState<Entity | null>(null);
+const levels = [
+  { id: "companies", title: "Company" },
+  { id: "sites", title: "Site" },
+  { id: "departments", title: "Department" },
+  { id: "production-lines", title: "Production line" },
+  { id: "machines", title: "Machine" },
+];
+
+function ParentPicker({ index, target, parent }: { index: number; target: number; parent?: Entity }) {
+  const definition = levels[index]!;
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<Entity | null>(null);
+  const { data, error } = useEntities(definition.id, page, 0, parent?.id);
+  if (index === target) return <Master level={definition.id} title={definition.title} {...(parent ? { parent } : {})} />;
   return <>
-    <Master level="departments" title="Department" parent={site} onSelect={setDepartment} />
-    {department && <DepartmentChildren key={department.id} department={department} />}
+    <div className="administration-parent">
+      <label>{definition.title}
+        <select value={selected?.id ?? ""} onChange={event => setSelected(data?.items.find(item => item.id === event.currentTarget.value) ?? null)}>
+          <option value="">Select {definition.title.toLowerCase()}</option>
+          {data?.items.map(item => <option key={item.id} value={item.id}>{item.code} — {item.displayName}{item.isActive ? "" : " (Inactive)"}</option>)}
+        </select>
+      </label>
+      <nav aria-label={definition.title + " selection pages"}>
+        <button type="button" disabled={page === 1} onClick={() => { setSelected(null); setPage(value => value - 1); }}>Previous</button>
+        <span>Page {page}</span>
+        <button type="button" disabled={!data?.hasMore} onClick={() => { setSelected(null); setPage(value => value + 1); }}>Next</button>
+      </nav>
+      {error && <p role="alert">{error}</p>}
+      {!data && !error && <p role="status">Loading…</p>}
+      {data?.items.length === 0 && <p>No {definition.title.toLowerCase()} records. Create one in Administration first.</p>}
+    </div>
+    {selected ? <ParentPicker key={selected.id} index={index + 1} target={target} parent={selected} /> : <p>Select a {definition.title.toLowerCase()} to continue.</p>}
   </>;
 }
 
-function DepartmentChildren({ department }: { department: Entity }) {
-  const [line, setLine] = useState<Entity | null>(null);
-  return <>
-    <Master level="production-lines" title="Production line" parent={department} onSelect={setLine} />
-    {line && <Master key={line.id} level="machines" title="Machine" parent={line} />}
-  </>;
-}
-
-function CompanyChildren({ company }: { company: Entity }) {
-  const [site, setSite] = useState<Entity | null>(null);
-  return <>
-    <Master level="sites" title="Site" parent={company} onSelect={setSite} />
-    {site && <SiteChildren key={site.id} site={site} />}
-  </>;
-}
-
-export default function OrganizationMasters() {
-  const [company, setCompany] = useState<Entity | null>(null);
+export default function OrganizationMasters({ level }: { level: string }) {
+  const target = levels.findIndex(item => item.id === level);
+  if (target < 0) return null;
   return <section aria-label="Organization masters">
-    <h2>Organization masters</h2>
-    <Master level="companies" title="Company" onSelect={setCompany} />
-    {company ? <CompanyChildren key={company.id} company={company} /> : <p>Select a company to manage its sites.</p>}
+    <h2>{levels[target]!.title} master</h2>
+    <ParentPicker index={0} target={target} />
   </section>;
 }

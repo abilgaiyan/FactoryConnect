@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import "./supervisor-preview.css";
+import "./administration.css";
 import UserAdministration from "./UserAdministration.tsx";
 import OrganizationMasters from "./OrganizationMasters.tsx";
 import AdditionalAdministrationAudit from "./AdditionalAdministrationAudit.tsx";
@@ -17,7 +18,28 @@ interface RolePage {
   hasMore: boolean;
 }
 
+const sections = [
+  ["companies", "Companies"], ["sites", "Sites"], ["departments", "Departments"],
+  ["production-lines", "Production lines"], ["machines", "Machines"],
+  ["users", "Users & machine access"], ["roles", "Roles & permissions"], ["audit", "Audit history"],
+] as const;
+
 export default function AdministrationPage() {
+  const [section, setSection] = useState<string>("companies");
+  return <section className="supervisor-preview administration-workspace" aria-label="Administration workspace">
+    <h1>Administration</h1>
+    <div className="administration-layout">
+      <nav aria-label="Administration sections" className="administration-navigation">
+        {sections.map(([id, label]) => <button key={id} type="button" aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>{label}</button>)}
+      </nav>
+      <div className="administration-content">
+        {section === "users" ? <UserAdministration /> : section === "roles" ? <Roles /> : section === "audit" ? <><h2>Audit history</h2><AdministrationAudit /><AdditionalAdministrationAudit /></> : <OrganizationMasters key={section} level={section} />}
+      </div>
+    </div>
+  </section>;
+}
+
+function Roles() {
   const [permissionRole, setPermissionRole] = useState<Role | null>(null);
   const [page, setPage] = useState(1);
   const [data, setData] = useState<RolePage | null>(null);
@@ -78,12 +100,7 @@ export default function AdministrationPage() {
     })();
     return () => controller.abort();
   }, [page, revision]);
-  return <section className="supervisor-preview" aria-label="Administration workspace">
-    <h1>Administration</h1>
-    <AdministrationAudit />
-    <AdditionalAdministrationAudit />
-    <OrganizationMasters />
-    <UserAdministration />
+  return <section aria-label="Roles and permissions">
     <h2>Roles</h2>
     <form onSubmit={saveRole} aria-label={editing ? "Edit custom role" : "Create custom role"}>
       <h3>{editing ? "Edit custom role" : "Create custom role"}</h3>

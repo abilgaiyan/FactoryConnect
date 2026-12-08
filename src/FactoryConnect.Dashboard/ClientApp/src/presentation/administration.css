@@ -1,0 +1,14 @@
+.administration-layout { display:grid; grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr); gap:1.5rem; }
+.administration-navigation { display:flex; flex-direction:column; gap:.4rem; align-self:start; }
+#main-content .administration-navigation button { text-align:left; background:#edf3f9; color:#12334e; border:1px solid #b9cadb; padding:.65rem .8rem; }
+#main-content .administration-navigation button[aria-current=page] { background:#12334e; color:white; }
+.administration-content { min-width:0; overflow-x:auto; }
+.administration-content h2 { margin-top:0; }
+.administration-content form { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:.75rem; align-items:end; padding:1rem; border:1px solid #d9e2ec; border-radius:.5rem; margin-block:1rem; }
+.administration-content form h3,.administration-content form h4,.administration-content form p { grid-column:1/-1; margin:0; }
+.administration-content label:has(input[type=checkbox]) { display:flex; align-items:center; gap:.5rem; }
+.administration-content input[type=checkbox] { width:1.15rem; height:1.15rem; min-height:0; padding:0; }
+.administration-content nav { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-block:.75rem; }
+.administration-content td button { margin:.2rem; }
+.administration-parent { border-bottom:1px solid #d9e2ec; padding-block:.6rem; }
+@media(max-width:800px) { .administration-layout { grid-template-columns:1fr; } .administration-navigation { flex-direction:row; flex-wrap:wrap; } }
