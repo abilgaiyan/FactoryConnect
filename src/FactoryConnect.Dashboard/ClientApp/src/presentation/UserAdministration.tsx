@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 
+import UserMachineAssignments from "./UserMachineAssignments.tsx";
 import UserRoleAssignments from "./UserRoleAssignments.tsx";
 
 interface User {
@@ -13,6 +14,7 @@ const base = "/api/auth/v1/users";
 const pageSize = 25;
 
 export default function UserAdministration() {
+  const [machineUser, setMachineUser] = useState<User | null>(null);
   const [assignmentUser, setAssignmentUser] = useState<User | null>(null);
   const [users, setUsers] = useState<User[] | null>(null);
   const [page, setPage] = useState(1);
@@ -102,11 +104,12 @@ export default function UserAdministration() {
       <table><thead><tr><th scope="col">Username</th><th scope="col">Account role</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
         <tbody>{users.slice((page - 1) * pageSize, page * pageSize).map(user => <tr key={user.userId}>
           <td>{user.username}</td><td>{user.role}</td><td>{user.isActive ? "Active" : "Inactive"}</td>
-          <td><button type="button" disabled={saving} onClick={() => select(user, "access")}>Edit access</button> <button type="button" disabled={saving} onClick={() => select(user, "password")}>Reset password</button> <button type="button" onClick={() => setAssignmentUser(user)}>Roles for {user.username}</button></td>
+          <td><button type="button" disabled={saving} onClick={() => select(user, "access")}>Edit access</button> <button type="button" disabled={saving} onClick={() => select(user, "password")}>Reset password</button> <button type="button" onClick={() => { setMachineUser(null); setAssignmentUser(user); }}>Roles for {user.username}</button> <button type="button" onClick={() => { setAssignmentUser(null); setMachineUser(user); }}>Machines for {user.username}</button></td>
         </tr>)}</tbody></table>
       {users.length === 0 && <p>No users found.</p>}
       <nav aria-label="User pagination"><button type="button" disabled={page === 1} onClick={() => setPage(value => value - 1)}>Previous</button><span>Page {page}</span><button type="button" disabled={page * pageSize >= users.length} onClick={() => setPage(value => value + 1)}>Next</button></nav>
     </>}
+    {machineUser && <UserMachineAssignments key={machineUser.userId} user={machineUser} close={() => setMachineUser(null)} />}
     {assignmentUser && <UserRoleAssignments key={assignmentUser.userId} user={assignmentUser} close={() => setAssignmentUser(null)} />}
   </section>;
 }
