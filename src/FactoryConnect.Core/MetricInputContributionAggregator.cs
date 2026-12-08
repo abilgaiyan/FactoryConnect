@@ -59,6 +59,70 @@ public static class MetricInputContributionAggregator
             productionDayContributions);
     }
 
+    // Allows SQL readers to validate and aggregate a pinned cut incrementally.
+    public sealed class OrderedAccumulator(MetricInputStreamId streamId)
+    {
+        private readonly HashSet<MetricInputFactId> factIds = new();
+        private MetricInputPosition? previous;
+        private readonly Dictionary<ShiftMetricAggregateKey, AggregateAccumulator> shiftGroups = new();
+        private readonly Dictionary<ProductionDayMetricAggregateKey, AggregateAccumulator> dayGroups = new();
+
+        public void Append(PositionedMetricInputFact input)
+        {
+            ArgumentNullException.ThrowIfNull(input);
+            if (input.StreamId != streamId || input.Fact.MachineId != streamId.MachineId)
+                throw new ArgumentException("Metric input must belong to the configured metric input stream and machine.");
+            if (previous is { } prior && prior.Value >= input.Position.Value)
+                throw new ArgumentException("Metric input positions must be strictly increasing.");
+            if (!factIds.Add(input.Fact.Id))
+                throw new ArgumentException("Metric input fact identities must be unique within an aggregation set.");
+            previous = input.Position;
+            var fact = input.Fact;
+            var shiftKey = new ShiftMetricAggregateKey(
+                fact.MachineId,
+                input.ShiftOccurrenceId,
+                fact.Key);
+            var dayKey = new ProductionDayMetricAggregateKey(
+                fact.MachineId,
+                input.ProductionDayId,
+                fact.Key);
+
+            Add(shiftGroups, shiftKey, fact);
+            Add(dayGroups, dayKey, fact);
+        }
+
+        public MetricAggregateContributionSet Complete()
+        {
+            var shiftContributions = shiftGroups
+                .OrderBy(static pair => pair.Key.MachineId.Value)
+                .ThenBy(static pair => pair.Key.ShiftOccurrenceId.SiteId.Value, StringComparer.Ordinal)
+                .ThenBy(static pair => pair.Key.ShiftOccurrenceId.StartsAtUtc)
+                .ThenBy(static pair => pair.Key.ShiftOccurrenceId.EndsAtUtc)
+                .ThenBy(static pair => pair.Key.ShiftOccurrenceId.ShiftScheduleAssignmentId.Value, StringComparer.Ordinal)
+                .ThenBy(static pair => pair.Key.ShiftOccurrenceId.ShiftId.Value, StringComparer.Ordinal)
+                .ThenBy(static pair => pair.Key.MetricInputKey, StringComparer.Ordinal)
+                .Select(static pair => new ShiftMetricAggregateContribution(
+                    pair.Key,
+                    pair.Value.ToValue()))
+                .ToArray();
+    
+            var productionDayContributions = dayGroups
+                .OrderBy(static pair => pair.Key.MachineId.Value)
+                .ThenBy(static pair => pair.Key.ProductionDayId.SiteId.Value, StringComparer.Ordinal)
+                .ThenBy(static pair => pair.Key.ProductionDayId.BusinessDate)
+                .ThenBy(static pair => pair.Key.MetricInputKey, StringComparer.Ordinal)
+                .Select(static pair => new ProductionDayMetricAggregateContribution(
+                    pair.Key,
+                    pair.Value.ToValue()))
+                .ToArray();
+    
+            return new MetricAggregateContributionSet(
+                shiftContributions,
+                productionDayContributions);
+        
+        }
+    }
+
     private static IReadOnlyList<PositionedMetricInputFact> ValidateAndOrder(
         MetricInputStreamId streamId,
         IReadOnlyList<PositionedMetricInputFact> inputs)
