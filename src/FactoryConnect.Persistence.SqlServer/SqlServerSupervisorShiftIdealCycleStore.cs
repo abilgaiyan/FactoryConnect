@@ -204,10 +204,12 @@ public sealed class SqlServerSupervisorShiftIdealCycleStore
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            SELECT CycleRevisionId, MachineId, ShiftScheduleAssignmentId, ShiftId,
-                   ShiftStartsAtUtc, ShiftEndsAtUtc, RevisionNumber, IdealCycleSeconds,
-                   ProductionOrder, PartNumber, Operation, RevisionReason,
-                   EnteredBy, RecordedAtUtc
+            WITH Applicable AS (
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY
+                ProductionOrder COLLATE Latin1_General_100_BIN2, DATALENGTH(ProductionOrder),
+                PartNumber COLLATE Latin1_General_100_BIN2, DATALENGTH(PartNumber),
+                Operation COLLATE Latin1_General_100_BIN2, DATALENGTH(Operation)
+                ORDER BY RevisionNumber DESC) AS CurrentRank
             FROM dbo.SupervisorShiftIdealCycle
             WHERE MachineId = @Machine AND ShiftScheduleAssignmentId = @Assignment
               AND ShiftStartsAtUtc = @Starts AND ShiftEndsAtUtc = @Ends
@@ -216,6 +218,12 @@ public sealed class SqlServerSupervisorShiftIdealCycleStore
               AND ShiftScheduleAssignmentId COLLATE Latin1_General_100_BIN2 = @Assignment COLLATE Latin1_General_100_BIN2
               AND DATALENGTH(ShiftScheduleAssignmentId) = DATALENGTH(@Assignment)
               AND RecordedAtUtc <= @AsOf
+            )
+            SELECT CycleRevisionId, MachineId, ShiftScheduleAssignmentId, ShiftId,
+                   ShiftStartsAtUtc, ShiftEndsAtUtc, RevisionNumber, IdealCycleSeconds,
+                   ProductionOrder, PartNumber, Operation, RevisionReason,
+                   EnteredBy, RecordedAtUtc
+            FROM Applicable WHERE CurrentRank = 1
             ORDER BY ProductionOrder, PartNumber, Operation, RevisionNumber ASC;
             """;
         command.Parameters.Add("@Machine", SqlDbType.UniqueIdentifier).Value = machineId;
