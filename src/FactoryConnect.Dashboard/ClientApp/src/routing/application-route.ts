@@ -1,6 +1,7 @@
 export type ApplicationRoute =
   | { kind: "supervisor" }
   | { kind: "masters" }
+  | { kind: "administration" }
   | { kind: "commissioning" }
   | { kind: "overview"; search: string }
   | { kind: "fleet" }
@@ -17,6 +18,7 @@ export type ApplicationRoute =
 export const applicationBasePath = "/";
 
 export function parseApplicationRoute(pathname: string, search = ""): ApplicationRoute {
+  if (pathname === "/administration") return { kind: "administration" };
   if (pathname === "/masters") return { kind: "masters" };
   if (pathname === "/supervisor") return { kind: "supervisor" };
   if (pathname === "/commissioning") return { kind: "commissioning" };
@@ -90,6 +92,7 @@ export function parseApplicationRoute(pathname: string, search = ""): Applicatio
 export function routePath(route: Exclude<ApplicationRoute, { kind: "notFound" }>): string {
   switch (route.kind) {
     case "supervisor": return "/supervisor";
+    case "administration": return "/administration";
     case "masters": return "/masters";
     case "commissioning": return "/commissioning";
     case "overview": return `/overview${route.search}`;
