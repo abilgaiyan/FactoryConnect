@@ -138,6 +138,65 @@ public sealed class DashboardGatewayRouteTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("GET", "/api/admin/v1/roles")]
+    [InlineData("GET", "/api/admin/v1/permissions")]
+    [InlineData("POST", "/api/admin/v1/roles")]
+    [InlineData("PUT", "/api/admin/v1/roles/11111111-1111-1111-1111-111111111111")]
+    [InlineData("PUT", "/api/admin/v1/roles/11111111-1111-1111-1111-111111111111/permissions")]
+    [InlineData("PUT", "/api/admin/v1/users/11111111-1111-1111-1111-111111111111/roles/11111111-1111-1111-1111-111111111111")]
+    [InlineData("DELETE", "/api/admin/v1/users/11111111-1111-1111-1111-111111111111/roles/11111111-1111-1111-1111-111111111111")]
+    [InlineData("GET", "/api/admin/v1/users/11111111-1111-1111-1111-111111111111/roles")]
+    [InlineData("GET", "/api/admin/v1/roles/11111111-1111-1111-1111-111111111111/permissions")]
+    [InlineData("GET", "/api/admin/v1/audit/organization")]
+    [InlineData("GET", "/api/admin/v1/audit/machine-access")]
+    [InlineData("GET", "/api/admin/v1/audit")]
+    [InlineData("GET", "/api/admin/v1/organization/companies")]
+    [InlineData("GET", "/api/admin/v1/organization/sites")]
+    [InlineData("GET", "/api/admin/v1/organization/departments")]
+    [InlineData("GET", "/api/admin/v1/organization/production-lines")]
+    [InlineData("GET", "/api/admin/v1/organization/machines")]
+    [InlineData("POST", "/api/admin/v1/organization/companies")]
+    [InlineData("PUT", "/api/admin/v1/organization/companies/11111111-1111-1111-1111-111111111111")]
+    [InlineData("POST", "/api/admin/v1/organization/sites")]
+    [InlineData("PUT", "/api/admin/v1/organization/sites/11111111-1111-1111-1111-111111111111")]
+    [InlineData("POST", "/api/admin/v1/organization/departments")]
+    [InlineData("PUT", "/api/admin/v1/organization/departments/11111111-1111-1111-1111-111111111111")]
+    [InlineData("POST", "/api/admin/v1/organization/production-lines")]
+    [InlineData("PUT", "/api/admin/v1/organization/production-lines/11111111-1111-1111-1111-111111111111")]
+    [InlineData("POST", "/api/admin/v1/organization/machines")]
+    [InlineData("PUT", "/api/admin/v1/organization/machines/11111111-1111-1111-1111-111111111111")]
+    [InlineData("PUT", "/api/admin/v1/users/11111111-1111-1111-1111-111111111111/machines/11111111-1111-1111-1111-111111111111")]
+    [InlineData("DELETE", "/api/admin/v1/users/11111111-1111-1111-1111-111111111111/machines/11111111-1111-1111-1111-111111111111")]
+    [InlineData("GET", "/api/admin/v1/users/11111111-1111-1111-1111-111111111111/machines")]
+    public async Task AdministrationRoutePreservesRequestAndUpstreamDenial(string method, string path)
+    {
+        var target = path + "?page=2&pageSize=25";
+        var calls = 0;
+        using var upstream = new StubHttpClientFactory(async (request, cancellationToken) =>
+        {
+            calls++;
+            Assert.Equal(method, request.Method.Method);
+            Assert.Equal("/factoryconnect" + target, request.RequestUri?.PathAndQuery);
+            Assert.Equal("fc1.session=test-session", Assert.Single(request.Headers.GetValues("Cookie")));
+            Assert.Equal("test-intent", Assert.Single(request.Headers.GetValues("X-FC-Request")));
+            if (method is "POST" or "PUT")
+                Assert.Equal("{}", await request.Content!.ReadAsStringAsync(cancellationToken));
+            return new HttpResponseMessage(HttpStatusCode.Forbidden);
+        });
+        await using var factory = CreateFactory(upstream);
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(new HttpMethod(method), target);
+        request.Headers.TryAddWithoutValidation("Cookie", "fc1.session=test-session");
+        request.Headers.TryAddWithoutValidation("X-FC-Request", "test-intent");
+        if (method is "POST" or "PUT")
+            request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Equal(1, calls);
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(IHttpClientFactory upstream) =>
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
