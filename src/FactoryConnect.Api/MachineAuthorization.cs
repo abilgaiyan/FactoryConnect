@@ -9,7 +9,8 @@ internal static class MachineAuthorization
     internal static async Task<bool> CanAccessAsync(Guid machineId, IConfiguration config, HttpContext http)
     {
         if (machineId == Guid.Empty || http.User.Identity?.IsAuthenticated != true ||
-            !Guid.TryParse(http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId))
+            !Guid.TryParse(http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) ||
+            !Guid.TryParse(http.User.FindFirstValue("fc.session-version"), out var version))
             return false;
         var connection = LocalUsers.ConnectionString(config);
         if (string.IsNullOrWhiteSpace(connection)) return false;
@@ -26,7 +27,7 @@ internal static class MachineAuthorization
                     JOIN dbo.OrganizationDepartment d ON d.DepartmentId=l.DepartmentId
                     JOIN dbo.OrganizationSite s ON s.SiteId=d.SiteId
                     JOIN dbo.OrganizationCompany c ON c.CompanyId=s.CompanyId
-                    WHERE u.UserId=@user AND u.IsActive=1
+                    WHERE u.UserId=@user AND u.IsActive=1 AND u.SessionVersion=@version
                       AND m.MachineId=@machine AND m.IsActive=1 AND l.IsActive=1
                       AND d.IsActive=1 AND s.IsActive=1 AND c.IsActive=1
                       AND (u.RoleName=N'Administrator' OR EXISTS (
@@ -35,6 +36,7 @@ internal static class MachineAuthorization
                 ) THEN 1 ELSE 0 END
                 """, db);
             cmd.Parameters.Add("@user", System.Data.SqlDbType.UniqueIdentifier).Value = userId;
+            cmd.Parameters.Add("@version", System.Data.SqlDbType.UniqueIdentifier).Value = version;
             cmd.Parameters.Add("@machine", System.Data.SqlDbType.UniqueIdentifier).Value = machineId;
             return await cmd.ExecuteScalarAsync(http.RequestAborted) is 1;
         }
