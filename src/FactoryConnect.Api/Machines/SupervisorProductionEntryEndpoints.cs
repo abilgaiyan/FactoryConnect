@@ -584,7 +584,7 @@ public static class SupervisorProductionEntryEndpoints
             var entries = await new SqlServerSupervisorProductionEntryReader(connectionString)
                 .ListAsync(machineId, shiftStartsAtUtc, shiftEndsAtUtc, limit: 100, cancellationToken: cancellationToken);
             var cycles = await new SqlServerSupervisorShiftIdealCycleStore(connectionString)
-                .ListAsync(machineId, assignmentId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken);
+                .ListApplicableAsync(machineId, assignmentId, shiftStartsAtUtc, shiftEndsAtUtc, shiftId, now, cancellationToken);
             return Results.Ok(new
             {
                 status = "original-declarations-only",
