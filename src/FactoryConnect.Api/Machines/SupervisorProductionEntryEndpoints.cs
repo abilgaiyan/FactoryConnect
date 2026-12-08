@@ -28,61 +28,61 @@ public static class SupervisorProductionEntryEndpoints
     public static IEndpointRouteBuilder MapSupervisorProductionEntryEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/shift-completion", ReadShiftCompletionAsync)
-            .RequireAuthorization("OperationalRead").WithName("ReadShiftCompletion").WithGroupName("supervisor-local-v1");
+            .RequireMachineAccess().RequireAuthorization("OperationalRead").WithName("ReadShiftCompletion").WithGroupName("supervisor-local-v1");
         endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/shift-completion", AppendShiftCompletionAsync)
-            .RequireAuthorization("SupervisorWrite").WithName("AppendShiftCompletion").WithGroupName("supervisor-local-v1");
+            .RequireMachineAccess().RequireAuthorization("SupervisorWrite").WithName("AppendShiftCompletion").WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/shift-completion-readiness", ReadShiftCompletionReadinessAsync)
-            .RequireAuthorization("OperationalRead").WithName("ReadShiftCompletionReadiness").WithGroupName("supervisor-local-v1");
-        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/entries", ReadAsync).RequireAuthorization("OperationalRead")
+            .RequireMachineAccess().RequireAuthorization("OperationalRead").WithName("ReadShiftCompletionReadiness").WithGroupName("supervisor-local-v1");
+        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/entries", ReadAsync).RequireMachineAccess().RequireAuthorization("OperationalRead")
             .WithName("ReadSupervisorProductionEntries")
             .WithGroupName("supervisor-local-v1")
             .Produces<IReadOnlyList<SupervisorProductionEntryRecord>>()
             .ProducesProblem(403)
             .ProducesProblem(503);
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/declared-ideal-time", ReadDeclaredIdealTimeAsync)
-            .RequireAuthorization("OperationalRead").WithName("ReadLocalDeclaredIdealTime")
+            .RequireMachineAccess().RequireAuthorization("OperationalRead").WithName("ReadLocalDeclaredIdealTime")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/accepted-ideal-time", ReadAcceptedIdealTimeAsync)
-            .RequireAuthorization("OperationalRead").WithName("ReadLocalAcceptedIdealTime")
+            .RequireMachineAccess().RequireAuthorization("OperationalRead").WithName("ReadLocalAcceptedIdealTime")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/approved-demo-evidence", ReadApprovedDemoEvidenceAsync)
-            .RequireAuthorization("OperationalRead").WithName("ReadApprovedDemoEvidence")
+            .RequireMachineAccess().RequireAuthorization("OperationalRead").WithName("ReadApprovedDemoEvidence")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/accepted-quality", ReadAcceptedQualityAsync)
-            .RequireAuthorization("OperationalRead").WithName("ReadLocalAcceptedQuality")
+            .RequireMachineAccess().RequireAuthorization("OperationalRead").WithName("ReadLocalAcceptedQuality")
             .WithGroupName("supervisor-local-v1");
-        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/entries", CreateAsync).RequireAuthorization("SupervisorWrite")
+        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/entries", CreateAsync).RequireMachineAccess().RequireAuthorization("SupervisorWrite")
             .WithName("CreateLocalSupervisorProductionEntry")
             .WithGroupName("supervisor-local-v1")
             .Produces<SupervisorProductionEntryRecord>(201)
             .ProducesProblem(403)
             .ProducesProblem(409)
             .ProducesProblem(503);
-        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/reviews", ReadReviewsAsync).RequireAuthorization("OperationalRead")
+        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/reviews", ReadReviewsAsync).RequireMachineAccess().RequireAuthorization("OperationalRead")
             .WithName("ReadLocalSupervisorReviews")
             .WithGroupName("supervisor-local-v1");
-        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/entries/{entryId:guid}/review", ReviewAsync).RequireAuthorization("SupervisorWrite")
+        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/entries/{entryId:guid}/review", ReviewAsync).RequireMachineAccess().RequireAuthorization("SupervisorWrite")
             .WithName("DecideLocalSupervisorReview")
             .WithGroupName("supervisor-local-v1");
-        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/entries/{entryId:guid}/revisions", ReadRevisionsAsync).RequireAuthorization("OperationalRead")
+        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/entries/{entryId:guid}/revisions", ReadRevisionsAsync).RequireMachineAccess().RequireAuthorization("OperationalRead")
             .WithName("ReadLocalSupervisorRevisions").WithGroupName("supervisor-local-v1");
-        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/entries/{entryId:guid}/revisions", CreateRevisionAsync).RequireAuthorization("SupervisorWrite")
+        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/entries/{entryId:guid}/revisions", CreateRevisionAsync).RequireMachineAccess().RequireAuthorization("SupervisorWrite")
             .WithName("CreateLocalSupervisorRevision").WithGroupName("supervisor-local-v1");
-        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/revision-reviews", ReadRevisionReviewsAsync).RequireAuthorization("OperationalRead")
+        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/revision-reviews", ReadRevisionReviewsAsync).RequireMachineAccess().RequireAuthorization("OperationalRead")
             .WithName("ReadLocalRevisionReviews").WithGroupName("supervisor-local-v1");
-        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/revisions/{revisionId:guid}/review", ReviewRevisionAsync).RequireAuthorization("SupervisorWrite")
+        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/revisions/{revisionId:guid}/review", ReviewRevisionAsync).RequireMachineAccess().RequireAuthorization("SupervisorWrite")
             .WithName("DecideLocalRevisionReview").WithGroupName("supervisor-local-v1");
-        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/downtime-reviews", ReadDowntimeReviewsAsync).RequireAuthorization("OperationalRead")
+        endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/downtime-reviews", ReadDowntimeReviewsAsync).RequireMachineAccess().RequireAuthorization("OperationalRead")
             .WithName("ReadLocalSupervisorDowntimeReviews")
             .WithGroupName("supervisor-local-v1");
-        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/downtime-explanations/{explanationId:guid}/review", ReviewDowntimeExplanationAsync).RequireAuthorization("SupervisorWrite")
+        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/downtime-explanations/{explanationId:guid}/review", ReviewDowntimeExplanationAsync).RequireMachineAccess().RequireAuthorization("SupervisorWrite")
             .WithName("ReviewLocalSupervisorDowntimeExplanation")
             .WithGroupName("supervisor-local-v1");
-        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/downtime-explanations", CreateDowntimeExplanationAsync).RequireAuthorization("SupervisorWrite")
+        endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/downtime-explanations", CreateDowntimeExplanationAsync).RequireMachineAccess().RequireAuthorization("SupervisorWrite")
             .WithName("CreateLocalSupervisorDowntimeExplanation")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/downtime-explanations",
-            ReadDowntimeExplanationsAsync).RequireAuthorization("OperationalRead")
+            ReadDowntimeExplanationsAsync).RequireMachineAccess().RequireAuthorization("OperationalRead")
             .WithName("ReadLocalSupervisorDowntimeExplanations")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/downtime-reasons", ReadDowntimeReasonsAsync).RequireAuthorization("OperationalRead")
@@ -93,13 +93,13 @@ public static class SupervisorProductionEntryEndpoints
         endpoints.MapPut("/api/supervisor/v1/downtime-reasons/{reasonCode}", UpsertDowntimeReasonAsync).RequireAuthorization("AdministratorWrite")
             .WithName("UpsertLocalDowntimeReason").WithGroupName("supervisor-local-v1");
         endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/entries/{entryId:guid}/qualify", QualifyAsync)
-            .RequireAuthorization("AdministratorWrite").WithName("QualifySupervisorRevision")
+            .RequireMachineAccess().RequireAuthorization("AdministratorWrite").WithName("QualifySupervisorRevision")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/qualification-receipts/{receiptId:guid}/verify", VerifyQualificationAsync)
-            .RequireAuthorization("AdministratorWrite").WithName("VerifySupervisorQualification")
+            .RequireMachineAccess().RequireAuthorization("AdministratorWrite").WithName("VerifySupervisorQualification")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/qualification-receipts/{receiptId:guid}/publish", PublishQualificationAsync)
-            .RequireAuthorization("AdministratorWrite").WithName("PublishVerifiedSupervisorProduction")
+            .RequireMachineAccess().RequireAuthorization("AdministratorWrite").WithName("PublishVerifiedSupervisorProduction")
             .WithGroupName("supervisor-local-v1");
         return endpoints;
     }

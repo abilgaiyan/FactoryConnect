@@ -87,7 +87,138 @@ internal static class SqlRepositorySchemaDescriptors
                 Index("IX_MachineObservation_CounterPeriod",
                     ["MachineId", "StreamKeyBinary", "ObservedAt", "Position"],
                     ["Source", "Address"])] }
-            : table), LocalUser(), PartMaster(), OperationMaster(), SupervisorCycleReview(), SupervisorCycleDefaultSnapshot(), SupervisorCompletionEvidence()]);
+            : table), LocalUser(), PartMaster(), OperationMaster(), SupervisorCycleReview(), SupervisorCycleDefaultSnapshot(), SupervisorCompletionEvidence(), AdministrationRole(), AdministrationPermission(), AdministrationRolePermission(), AdministrationUserRole(), AdministrationAudit(), AdministrationUserMachine(), OrganizationCompany(), OrganizationSite(), OrganizationDepartment(), OrganizationProductionLine(), OrganizationMachine(), OrganizationAudit(), AdministrationMachineAudit()]);
+
+    private static SqlTableDescriptor AdministrationRole() => Table("AdministrationRole",
+        columns: [Column("RoleId", "uniqueidentifier"),
+            Column("RoleName", "nvarchar", 64, collation: "Latin1_General_100_CI_AS"),
+            Column("IsSystem", "bit"),
+            Column("IsActive", "bit")],
+        primaryKey: PrimaryKey("PK_AdministrationRole", "RoleId"),
+        uniques: [Unique("UQ_AdministrationRole_Name", "RoleName")],
+        checks: [Check("CK_AdministrationRole_Name", "(len(ltrim(rtrim([RoleName])))>(0))")]);
+
+    private static SqlTableDescriptor AdministrationPermission() => Table("AdministrationPermission",
+        columns: [Column("PermissionCode", "nvarchar", 64, collation: "Latin1_General_100_BIN2")],
+        primaryKey: PrimaryKey("PK_AdministrationPermission", "PermissionCode"));
+
+    private static SqlTableDescriptor AdministrationRolePermission() => Table("AdministrationRolePermission",
+        columns: [Column("RoleId", "uniqueidentifier"),
+            Column("PermissionCode", "nvarchar", 64, collation: "Latin1_General_100_BIN2")],
+        primaryKey: PrimaryKey("PK_AdministrationRolePermission", "RoleId", "PermissionCode"),
+        foreignKeys: [ForeignKey("FK_AdministrationRolePermission_RoleId", ["RoleId"], "AdministrationRole", ["RoleId"]), ForeignKey("FK_AdministrationRolePermission_PermissionCode", ["PermissionCode"], "AdministrationPermission", ["PermissionCode"])]);
+
+    private static SqlTableDescriptor AdministrationUserRole() => Table("AdministrationUserRole",
+        columns: [Column("UserId", "uniqueidentifier"),
+            Column("RoleId", "uniqueidentifier")],
+        primaryKey: PrimaryKey("PK_AdministrationUserRole", "UserId", "RoleId"),
+        foreignKeys: [ForeignKey("FK_AdministrationUserRole_UserId", ["UserId"], "LocalUser", ["UserId"]), ForeignKey("FK_AdministrationUserRole_RoleId", ["RoleId"], "AdministrationRole", ["RoleId"])]);
+
+    private static SqlTableDescriptor AdministrationAudit() => Table("AdministrationAudit",
+        columns: [IdentityBigInt("AuditId"),
+            new("OccurredAtUtc", "datetime2", null, null, 7, false, null, null),
+            Column("ActorUserId", "uniqueidentifier"),
+            Column("ActionCode", "nvarchar", 32, collation: "Latin1_General_100_BIN2"),
+            Column("RoleId", "uniqueidentifier"),
+            Column("TargetUserId", "uniqueidentifier", isNullable: true),
+            Column("Details", "nvarchar", 512, collation: "Latin1_General_100_BIN2")],
+        primaryKey: PrimaryKey("PK_AdministrationAudit", "AuditId"),
+        foreignKeys: [ForeignKey("FK_AdministrationAudit_ActorUserId", ["ActorUserId"], "LocalUser", ["UserId"]), ForeignKey("FK_AdministrationAudit_RoleId", ["RoleId"], "AdministrationRole", ["RoleId"]), ForeignKey("FK_AdministrationAudit_TargetUserId", ["TargetUserId"], "LocalUser", ["UserId"])]);
+
+    private static SqlTableDescriptor AdministrationUserMachine() => Table("AdministrationUserMachine",
+        columns: [Column("UserId", "uniqueidentifier"),
+            Column("MachineId", "uniqueidentifier"),
+            Column("GrantedByUserId", "uniqueidentifier"),
+            new("GrantedAtUtc", "datetime2", null, null, 7, false, null, null)],
+        primaryKey: PrimaryKey("PK_AdministrationUserMachine", "UserId", "MachineId"),
+        foreignKeys: [ForeignKey("FK_AdministrationUserMachine_UserId", ["UserId"], "LocalUser", ["UserId"]), ForeignKey("FK_AdministrationUserMachine_GrantedByUserId", ["GrantedByUserId"], "LocalUser", ["UserId"]), ForeignKey("FK_AdministrationUserMachine_OrganizationMachine", ["MachineId"], "OrganizationMachine", ["MachineId"])],
+        checks: [Check("CK_AdministrationUserMachine_Machine", "([MachineId]<>'00000000-0000-0000-0000-000000000000')")],
+        indexes: [Index("IX_AdministrationUserMachine_Machine", ["MachineId", "UserId"], [])]);
+
+    private static SqlTableDescriptor OrganizationCompany() => Table("OrganizationCompany",
+        columns: [Column("CompanyId", "uniqueidentifier"),
+            Column("Code", "nvarchar", 64, collation: "Latin1_General_100_CI_AS"),
+            Column("DisplayName", "nvarchar", 200, collation: "Latin1_General_100_BIN2"),
+            Column("IsActive", "bit")],
+        primaryKey: PrimaryKey("PK_OrganizationCompany", "CompanyId"),
+        uniques: [Unique("UQ_OrganizationCompany_Code", "Code")],
+        checks: [Check("CK_OrganizationCompany_Values", "(len(ltrim(rtrim([Code])))>(0) AND len(ltrim(rtrim([DisplayName])))>(0))")]);
+
+    private static SqlTableDescriptor OrganizationSite() => Table("OrganizationSite",
+        columns: [Column("SiteId", "uniqueidentifier"),
+            Column("CompanyId", "uniqueidentifier"),
+            Column("Code", "nvarchar", 64, collation: "Latin1_General_100_CI_AS"),
+            Column("DisplayName", "nvarchar", 200, collation: "Latin1_General_100_BIN2"),
+            Column("IsActive", "bit")],
+        primaryKey: PrimaryKey("PK_OrganizationSite", "SiteId"),
+        uniques: [Unique("UQ_OrganizationSite_Code", "CompanyId", "Code")],
+        foreignKeys: [ForeignKey("FK_OrganizationSite_CompanyId", ["CompanyId"], "OrganizationCompany", ["CompanyId"])],
+        checks: [Check("CK_OrganizationSite_Values", "(len(ltrim(rtrim([Code])))>(0) AND len(ltrim(rtrim([DisplayName])))>(0))")]);
+
+    private static SqlTableDescriptor OrganizationDepartment() => Table("OrganizationDepartment",
+        columns: [Column("DepartmentId", "uniqueidentifier"),
+            Column("SiteId", "uniqueidentifier"),
+            Column("Code", "nvarchar", 64, collation: "Latin1_General_100_CI_AS"),
+            Column("DisplayName", "nvarchar", 200, collation: "Latin1_General_100_BIN2"),
+            Column("IsActive", "bit")],
+        primaryKey: PrimaryKey("PK_OrganizationDepartment", "DepartmentId"),
+        uniques: [Unique("UQ_OrganizationDepartment_Code", "SiteId", "Code")],
+        foreignKeys: [ForeignKey("FK_OrganizationDepartment_SiteId", ["SiteId"], "OrganizationSite", ["SiteId"])],
+        checks: [Check("CK_OrganizationDepartment_Values", "(len(ltrim(rtrim([Code])))>(0) AND len(ltrim(rtrim([DisplayName])))>(0))")]);
+
+    private static SqlTableDescriptor OrganizationProductionLine() => Table("OrganizationProductionLine",
+        columns: [Column("ProductionLineId", "uniqueidentifier"),
+            Column("DepartmentId", "uniqueidentifier"),
+            Column("Code", "nvarchar", 64, collation: "Latin1_General_100_CI_AS"),
+            Column("DisplayName", "nvarchar", 200, collation: "Latin1_General_100_BIN2"),
+            Column("IsActive", "bit")],
+        primaryKey: PrimaryKey("PK_OrganizationProductionLine", "ProductionLineId"),
+        uniques: [Unique("UQ_OrganizationProductionLine_Code", "DepartmentId", "Code")],
+        foreignKeys: [ForeignKey("FK_OrganizationProductionLine_DepartmentId", ["DepartmentId"], "OrganizationDepartment", ["DepartmentId"])],
+        checks: [Check("CK_OrganizationProductionLine_Values", "(len(ltrim(rtrim([Code])))>(0) AND len(ltrim(rtrim([DisplayName])))>(0))")]);
+
+    private static SqlTableDescriptor OrganizationMachine() => Table("OrganizationMachine",
+        columns: [Column("MachineId", "uniqueidentifier"),
+            Column("ProductionLineId", "uniqueidentifier"),
+            Column("Code", "nvarchar", 64, collation: "Latin1_General_100_CI_AS"),
+            Column("DisplayName", "nvarchar", 200, collation: "Latin1_General_100_BIN2"),
+            Column("IsActive", "bit")],
+        primaryKey: PrimaryKey("PK_OrganizationMachine", "MachineId"),
+        uniques: [Unique("UQ_OrganizationMachine_Code", "ProductionLineId", "Code")],
+        foreignKeys: [ForeignKey("FK_OrganizationMachine_ProductionLineId", ["ProductionLineId"], "OrganizationProductionLine", ["ProductionLineId"])],
+        checks: [Check("CK_OrganizationMachine_Values", "([MachineId]<>'00000000-0000-0000-0000-000000000000' AND len(ltrim(rtrim([Code])))>(0) AND len(ltrim(rtrim([DisplayName])))>(0))")]);
+
+    private static SqlTableDescriptor OrganizationAudit() => Table("OrganizationAudit",
+        columns: [IdentityBigInt("AuditId"),
+            new("OccurredAtUtc", "datetime2", null, null, 7, false, null, null),
+            Column("ActorUserId", "uniqueidentifier"),
+            Column("EntityType", "nvarchar", 32, collation: "Latin1_General_100_BIN2"),
+            Column("EntityId", "uniqueidentifier"),
+            Column("ActionCode", "nvarchar", 16, collation: "Latin1_General_100_BIN2"),
+            Column("ParentId", "uniqueidentifier", isNullable: true),
+            Column("Code", "nvarchar", 64, collation: "Latin1_General_100_BIN2"),
+            Column("DisplayName", "nvarchar", 200, collation: "Latin1_General_100_BIN2"),
+            Column("IsActive", "bit")],
+        primaryKey: PrimaryKey("PK_OrganizationAudit", "AuditId"),
+        foreignKeys: [ForeignKey("FK_OrganizationAudit_ActorUserId", ["ActorUserId"], "LocalUser", ["UserId"])],
+        checks: [Check("CK_OrganizationAudit_Type", "([EntityType]=N'Machine' OR [EntityType]=N'ProductionLine' OR [EntityType]=N'Department' OR [EntityType]=N'Site' OR [EntityType]=N'Company')"), Check("CK_OrganizationAudit_Action", "([ActionCode]=N'Update' OR [ActionCode]=N'Create')")],
+        indexes: [DescendingAuditIndex("IX_OrganizationAudit_Entity", ["EntityType", "EntityId", "AuditId"])]);
+
+    private static SqlTableDescriptor AdministrationMachineAudit() => Table("AdministrationMachineAudit",
+        columns: [IdentityBigInt("AuditId"),
+            new("OccurredAtUtc", "datetime2", null, null, 7, false, null, null),
+            Column("ActorUserId", "uniqueidentifier"),
+            Column("TargetUserId", "uniqueidentifier"),
+            Column("MachineId", "uniqueidentifier"),
+            Column("IsAssigned", "bit")],
+        primaryKey: PrimaryKey("PK_AdministrationMachineAudit", "AuditId"),
+        foreignKeys: [ForeignKey("FK_AdministrationMachineAudit_ActorUserId", ["ActorUserId"], "LocalUser", ["UserId"]), ForeignKey("FK_AdministrationMachineAudit_TargetUserId", ["TargetUserId"], "LocalUser", ["UserId"]), ForeignKey("FK_AdministrationMachineAudit_MachineId", ["MachineId"], "OrganizationMachine", ["MachineId"])],
+        indexes: [DescendingAuditIndex("IX_AdministrationMachineAudit_Target", ["TargetUserId", "AuditId"])]);
+    private static SqlIndexDescriptor DescendingAuditIndex(string name, string[] keys) => new(
+        name, false, true, new SqlIndexStructureDescriptor(false,
+            keys.Select((key, index) => new SqlIndexColumnDescriptor(key,
+                index == keys.Length - 1 ? SqlIndexColumnDirection.Descending : SqlIndexColumnDirection.Ascending,
+                index + 1)).ToImmutableArray(), [], null));
 
     private static SqlTableDescriptor SupervisorCompletionEvidence() => Table(
         "SupervisorCompletionEvidence",

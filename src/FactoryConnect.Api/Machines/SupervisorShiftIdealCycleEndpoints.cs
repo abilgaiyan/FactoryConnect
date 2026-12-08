@@ -20,16 +20,16 @@ public static class SupervisorShiftIdealCycleEndpoints
     public static IEndpointRouteBuilder MapSupervisorShiftIdealCycleEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/ideal-cycles", ReadAsync)
-            .RequireAuthorization("OperationalRead").WithName("ReadLocalSupervisorShiftIdealCycles")
+            .RequireMachineAccess().RequireAuthorization("OperationalRead").WithName("ReadLocalSupervisorShiftIdealCycles")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/ideal-cycles", CreateAsync)
-            .RequireAuthorization("SupervisorWrite").WithName("CreateLocalSupervisorShiftIdealCycleRevision")
+            .RequireMachineAccess().RequireAuthorization("SupervisorWrite").WithName("CreateLocalSupervisorShiftIdealCycleRevision")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapGet("/api/supervisor/v1/machines/{machineId:guid}/ideal-cycle-reviews", ReadCycleReviewsAsync)
-            .RequireAuthorization("OperationalRead").WithName("ReadLocalSupervisorCycleReviews")
+            .RequireMachineAccess().RequireAuthorization("OperationalRead").WithName("ReadLocalSupervisorCycleReviews")
             .WithGroupName("supervisor-local-v1");
         endpoints.MapPost("/api/supervisor/v1/machines/{machineId:guid}/ideal-cycle-reviews", ReviewCycleAsync)
-            .RequireAuthorization("SupervisorWrite").WithName("CreateLocalSupervisorCycleReview")
+            .RequireMachineAccess().RequireAuthorization("SupervisorWrite").WithName("CreateLocalSupervisorCycleReview")
             .WithGroupName("supervisor-local-v1");
         return endpoints;
     }

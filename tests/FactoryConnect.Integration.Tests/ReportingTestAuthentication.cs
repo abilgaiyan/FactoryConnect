@@ -37,7 +37,8 @@ internal sealed class ReportingTestHandler(
             {
                 new Claim(ClaimTypes.NameIdentifier, "11111111-1111-1111-1111-111111111111"),
                 new Claim(ClaimTypes.Name, "reporting-test"),
-                new Claim(ClaimTypes.Role, "Manager")
+                new Claim(ClaimTypes.Role, "Manager"),
+                new Claim("fc.permission", "OperationalRead")
             }, Scheme.Name);
         return Task.FromResult(AuthenticateResult.Success(
             new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
