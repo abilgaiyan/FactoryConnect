@@ -1,3 +1,4 @@
+using Xunit;
 using FactoryConnect.Edge;
 
 namespace FactoryConnect.Edge.Tests;
