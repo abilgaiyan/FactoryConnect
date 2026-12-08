@@ -76,7 +76,20 @@ public sealed class SqlRepositorySchemaDescriptorTests
                 "OperationMaster",
                 "SupervisorCycleReview",
                 "SupervisorCycleDefaultSnapshot",
-                "SupervisorCompletionEvidence"
+                "SupervisorCompletionEvidence",
+                "AdministrationRole",
+                "AdministrationPermission",
+                "AdministrationRolePermission",
+                "AdministrationUserRole",
+                "AdministrationAudit",
+                "AdministrationUserMachine",
+                "OrganizationCompany",
+                "OrganizationSite",
+                "OrganizationDepartment",
+                "OrganizationProductionLine",
+                "OrganizationMachine",
+                "OrganizationAudit",
+                "AdministrationMachineAudit"
             ],
             current.Tables.Skip(legacy.Tables.Length).Select(static table => table.Name.ObjectName));
     }
