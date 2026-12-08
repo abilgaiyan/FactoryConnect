@@ -47,14 +47,22 @@ internal sealed partial class SqlServerMetricAggregationStore
             throw HistoricalRevisionUnavailable();
         }
 
+        var accumulator = new MetricInputContributionAggregator.OrderedAccumulator(requiredRevision.StreamId);
         var inputs = await ReadHistoricalContributionsAsync(
             connection,
             processor.Value.RowId,
             processor.Value.StreamRowId,
             requiredRevision.Position,
-            cancellationToken);
-        return await AvailabilityScopeConflictEvidenceBuilder.BuildSnapshotAsync(
-            request, requiredRevision, inputs, BuildComponentsAsync);
+            cancellationToken,
+            retainInput: input =>
+            {
+                if (input.Position.Value == 0 || input.Position > requiredRevision.Position)
+                    throw new InvalidDataException("Contribution outside the committed cut.");
+                accumulator.Append(input);
+                return BelongsToPeriod(input, request.EvaluationKey.PeriodId);
+            });
+        return await AvailabilityScopeConflictEvidenceBuilder.BuildFromValidatedCutAsync(
+            request, requiredRevision, inputs, accumulator.Complete(), BuildComponentsAsync);
 
         async Task<IReadOnlyList<OperationalMetricComponent>> BuildComponentsAsync(MetricAggregateContributionSet contributionSet)
         {
@@ -241,7 +249,8 @@ internal sealed partial class SqlServerMetricAggregationStore
         SqlTransaction? transaction = null,
         MachineId? quantityMachine = null,
         MetricInputPosition? previousQuantityPosition = null,
-        ShiftOccurrenceId? exactShift = null)
+        ShiftOccurrenceId? exactShift = null,
+        Func<PositionedMetricInputFact, bool>? retainInput = null)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -308,17 +317,21 @@ internal sealed partial class SqlServerMetricAggregationStore
         while (true)
         {
             var count = 0;
+            ulong lastPosition = 0;
             await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
             {
                 while (await reader.ReadAsync(cancellationToken))
                 {
-                    inputs.Add(MaterializeHistoricalInput(reader));
+                    var input = MaterializeHistoricalInput(reader);
+                    lastPosition = input.Position.Value;
+                    if (retainInput is null || retainInput(input))
+                        inputs.Add(input);
                     count++;
                 }
             }
             if (count < batchSize)
                 break;
-            after.Value = (decimal)inputs[^1].Position.Value;
+            after.Value = (decimal)lastPosition;
         }
 
         return inputs;

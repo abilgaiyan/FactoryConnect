@@ -239,6 +239,41 @@ public sealed class MetricInputContributionAggregatorTests
             MetricInputContributionAggregator.Aggregate(stream, inputs.Append(inputs[^1]).ToArray()));
     }
 
+    [Fact]
+    public void IncrementalCutMatchesBatchAcrossPagesAndPeriods()
+    {
+        var stream = MetricInputStreamId.ForMachine(MachineOne);
+        var first = CreateOccurrence("SHIFT-A", "SCHEDULE-A", 6, 14);
+        var second = CreateOccurrence("SHIFT-B", "SCHEDULE-B", 14, 22);
+        var day = new ProductionDayId(new SiteId("SITE-1"), new DateOnly(2026, 8, 27));
+        var inputs = Enumerable.Range(1, 4097)
+            .Select(i => CreateInput(stream, (ulong)i, $"FACT-{i}", "running-duration",
+                0.125m, "seconds", i <= 2048 ? first : second, day, i <= 2048 ? 7 : 15, 0))
+            .ToArray();
+        var incremental = new MetricInputContributionAggregator.OrderedAccumulator(stream);
+        foreach (var input in inputs)
+            incremental.Append(input);
+        var expected = MetricInputContributionAggregator.Aggregate(stream, inputs);
+        var actual = incremental.Complete();
+        Assert.Equal(expected.ShiftContributions, actual.ShiftContributions);
+        Assert.Equal(expected.ProductionDayContributions, actual.ProductionDayContributions);
+    }
+
+    [Fact]
+    public void IncrementalCutRejectsDuplicateIdentityAcrossPeriodsAndNonIncreasingPositions()
+    {
+        var stream = MetricInputStreamId.ForMachine(MachineOne);
+        var first = CreateOccurrence("SHIFT-A", "SCHEDULE-A", 6, 14);
+        var second = CreateOccurrence("SHIFT-B", "SCHEDULE-B", 14, 22);
+        var day = new ProductionDayId(new SiteId("SITE-1"), new DateOnly(2026, 8, 27));
+        var input = CreateInput(stream, 1, "FACT-1", "running-duration", 10m, "seconds", first, day, 7, 0);
+        var duplicate = CreateInput(stream, 2049, "FACT-1", "running-duration", 10m, "seconds", second, day, 15, 0);
+        var incremental = new MetricInputContributionAggregator.OrderedAccumulator(stream);
+        incremental.Append(input);
+        Assert.Throws<ArgumentException>(() => incremental.Append(duplicate));
+        Assert.Throws<ArgumentException>(() => incremental.Append(input));
+    }
+
     private static ShiftOccurrenceId CreateOccurrence(
         string shiftId,
         string scheduleId,
