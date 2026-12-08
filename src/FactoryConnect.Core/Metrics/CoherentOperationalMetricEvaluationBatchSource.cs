@@ -114,17 +114,6 @@ public sealed class CoherentOperationalMetricEvaluationBatchSource : IOperationa
                 "Coherent operational metric evaluation requires at least one definition for the affected period scope.");
         }
 
-        if (_useAvailabilityContainmentV1)
-        {
-            var evaluator = new OperationalMetricEvaluator(_catalog, new PinnedReader(_snapshotReader, revision),
-                _aggregationProcessorId, useAvailabilityContainmentV1: true);
-            var contained = new List<OperationalMetricEvaluation>();
-            foreach (var definition in definitions)
-                contained.Add(await evaluator.EvaluateAsync(new OperationalMetricEvaluationKey(_sourceStreamId.MachineId,
-                    periodId, definition.Id, _contextKey), cancellationToken));
-            return new ReadOnlyCollection<OperationalMetricEvaluation>(contained);
-        }
-
         var plans = definitions
             .Select(definition => _planner.CreatePlan(new OperationalMetricEvaluationKey(
                 _sourceStreamId.MachineId,
@@ -138,7 +127,8 @@ public sealed class CoherentOperationalMetricEvaluationBatchSource : IOperationa
             new OperationalMetricComponentSnapshotRequest(
                 anchorKey,
                 _aggregationProcessorId,
-                snapshotOperands),
+                snapshotOperands,
+                _useAvailabilityContainmentV1),
             revision,
             cancellationToken).ConfigureAwait(false);
 
@@ -166,8 +156,11 @@ public sealed class CoherentOperationalMetricEvaluationBatchSource : IOperationa
             var rootSnapshot = new OperationalMetricComponentSnapshot(
                 plan.RootKey,
                 revision,
-                components);
-            var session = new OperationalMetricEvaluationSession(plan, rootSnapshot);
+                components,
+                plan.ComponentRequirements.Any(requirement => requirement.ComponentKey == MetricInputKeys.ActualProductionTime) &&
+                plan.ComponentRequirements.Any(requirement => requirement.ComponentKey == MetricInputKeys.PlannedOperatingTime)
+                    ? snapshot.AvailabilityScopeConflictEvidence : null);
+            var session = new OperationalMetricEvaluationSession(plan, rootSnapshot, _useAvailabilityContainmentV1);
             OperationalMetricEvaluator.ValidateSnapshotComponents(session);
             evaluations.Add(OperationalMetricEvaluator.EvaluateDefinition(
                 session,
