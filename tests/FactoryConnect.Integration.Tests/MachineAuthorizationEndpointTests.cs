@@ -1,6 +1,9 @@
 using System.Net;
 using System.Security.Claims;
 using FactoryConnect.Api;
+using FactoryConnect.Abstractions;
+using FactoryConnect.Core.Machines;
+using Microsoft.Extensions.DependencyInjection;
 using FactoryConnect.Api.Machines;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -28,6 +31,10 @@ public sealed class MachineAuthorizationEndpointTests
             ["Commissioning:ReadOnlyConnectionString"] = ""
         });
         builder.Services.AddLocalAuthentication();
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<ICurrentStateOwnerResolver>(_ => throw new InvalidOperationException("Unexpected owner resolution"));
+        builder.Services.AddSingleton<ICurrentStateAuthorityCutProvider>(_ => throw new InvalidOperationException("Unexpected authority cut resolution"));
+        builder.Services.AddSingleton<IProductionContextActivityReader>(_ => throw new InvalidOperationException("Unexpected activity reader resolution"));
         await using var app = builder.Build();
         app.UseRouting();
         app.UseAuthentication();
