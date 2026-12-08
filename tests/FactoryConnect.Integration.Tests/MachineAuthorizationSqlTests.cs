@@ -60,13 +60,23 @@ public sealed class MachineAuthorizationSqlTests
         var supervisorContext = Context(supervisor.Id, supervisor.SessionVersion);
         Assert.True(await MachineAuthorization.CanAccessAsync(machine, config, adminContext));
         Assert.False(await MachineAuthorization.CanAccessAsync(machine, config, supervisorContext));
+        Assert.True(await MachineAuthorization.CanAccessAllAsync([machine, other], config, adminContext));
+        Assert.False(await MachineAuthorization.CanAccessAllAsync([machine], config, supervisorContext));
+        Assert.False(await MachineAuthorization.CanAccessAllAsync([], config, adminContext));
+        Assert.False(await MachineAuthorization.CanAccessAllAsync([Guid.Empty], config, adminContext));
+        Assert.False(await MachineAuthorization.CanAccessAllAsync([machine, Guid.NewGuid()], config, adminContext));
+        Assert.False(await MachineAuthorization.CanAccessAllAsync(Enumerable.Range(0, 101).Select(_ => Guid.NewGuid()).ToArray(), config, adminContext));
         await ExecuteAsync("""
             INSERT dbo.AdministrationUserMachine(UserId,MachineId,GrantedByUserId)
             VALUES (@user,@machine,@admin);
             """);
         Assert.True(await MachineAuthorization.CanAccessAsync(machine, config, supervisorContext));
         Assert.False(await MachineAuthorization.CanAccessAsync(other, config, supervisorContext));
+        Assert.True(await MachineAuthorization.CanAccessAllAsync([machine, machine], config, supervisorContext));
+        Assert.False(await MachineAuthorization.CanAccessAllAsync([machine, other], config, supervisorContext));
         await ExecuteAsync("UPDATE dbo.OrganizationCompany SET IsActive=0;");
+        Assert.False(await MachineAuthorization.CanAccessAllAsync([machine, other], config, adminContext));
+        Assert.False(await MachineAuthorization.CanAccessAllAsync([machine], config, supervisorContext));
         Assert.False(await MachineAuthorization.CanAccessAsync(machine, config, supervisorContext));
         Assert.False(await MachineAuthorization.CanAccessAsync(machine, config, adminContext));
         await ExecuteAsync("UPDATE dbo.OrganizationCompany SET IsActive=1;");
@@ -79,7 +89,9 @@ public sealed class MachineAuthorizationSqlTests
             UPDATE dbo.LocalUser SET SessionVersion=NEWID() WHERE UserId=@user;
             """);
         Assert.False(await MachineAuthorization.CanAccessAsync(machine, config, supervisorContext));
+        Assert.False(await MachineAuthorization.CanAccessAllAsync([machine], config, supervisorContext));
         var renewed = (await users.VerifyAsync("supervisor", password, ct))!.Value;
         Assert.True(await MachineAuthorization.CanAccessAsync(machine, config, Context(renewed.Id, renewed.SessionVersion)));
+        Assert.True(await MachineAuthorization.CanAccessAllAsync([machine], config, Context(renewed.Id, renewed.SessionVersion)));
     }
 }
