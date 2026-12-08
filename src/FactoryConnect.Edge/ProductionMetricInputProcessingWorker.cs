@@ -27,11 +27,14 @@ public sealed class ProductionMetricInputProcessingWorker(
         ProductionContextProcessingRuntime runtime,
         CancellationToken stoppingToken)
     {
+        var consecutiveFailures = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                if (await runtime.RunCycleAsync(stoppingToken) > 0)
+                var processed = await runtime.RunCycleAsync(stoppingToken);
+                consecutiveFailures = 0;
+                if (processed > 0)
                 {
                     continue;
                 }
@@ -43,10 +46,11 @@ public sealed class ProductionMetricInputProcessingWorker(
             }
             catch (Exception exception)
             {
+                consecutiveFailures = Math.Min(consecutiveFailures + 1, 6);
                 ProducerFailed(logger, runtime.ProcessorId.Value, exception);
             }
 
-            if (!await DelayAsync(stoppingToken))
+            if (!await DelayAsync(consecutiveFailures, stoppingToken))
             {
                 break;
             }
@@ -57,11 +61,14 @@ public sealed class ProductionMetricInputProcessingWorker(
         ProductionQuantityFactProcessingRuntime runtime,
         CancellationToken stoppingToken)
     {
+        var consecutiveFailures = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                if (await runtime.RunCycleAsync(stoppingToken) > 0)
+                var processed = await runtime.RunCycleAsync(stoppingToken);
+                consecutiveFailures = 0;
+                if (processed > 0)
                 {
                     continue;
                 }
@@ -73,21 +80,26 @@ public sealed class ProductionMetricInputProcessingWorker(
             }
             catch (Exception exception)
             {
+                consecutiveFailures = Math.Min(consecutiveFailures + 1, 6);
                 ProducerFailed(logger, runtime.ProcessorId.Value, exception);
             }
 
-            if (!await DelayAsync(stoppingToken))
+            if (!await DelayAsync(consecutiveFailures, stoppingToken))
             {
                 break;
             }
         }
     }
 
-    private async Task<bool> DelayAsync(CancellationToken stoppingToken)
+    private async Task<bool> DelayAsync(int consecutiveFailures, CancellationToken stoppingToken)
     {
         try
         {
-            await Task.Delay(runtimes.PollingInterval, stoppingToken);
+            var delay = consecutiveFailures == 0
+                ? runtimes.PollingInterval
+                : TimeSpan.FromSeconds(Math.Max(runtimes.PollingInterval.TotalSeconds,
+                    Math.Min(60, 5 * (1 << (consecutiveFailures - 1)))));
+            await Task.Delay(delay, stoppingToken);
             return true;
         }
         catch (OperationCanceledException)
