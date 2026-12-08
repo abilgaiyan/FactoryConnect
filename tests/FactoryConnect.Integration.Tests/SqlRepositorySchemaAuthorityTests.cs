@@ -11,6 +11,13 @@ public sealed class SqlRepositorySchemaAuthorityTests
         "AcquisitionContactAuthority",
         "AcquisitionEvidenceHead",
         "AcquisitionEvidencePublication",
+        "AdministrationAudit",
+        "AdministrationMachineAudit",
+        "AdministrationPermission",
+        "AdministrationRole",
+        "AdministrationRolePermission",
+        "AdministrationUserMachine",
+        "AdministrationUserRole",
         "AssumedBreakAssessment",
         "AssumedBreakConfigurationAdmission",
         "AssumedBreakConfigurationSnapshot",
@@ -48,6 +55,12 @@ public sealed class SqlRepositorySchemaAuthorityTests
         "OperationalMetricProjectionProcessor",
         "OperationalMetricPublicationResultArchive",
         "OperationalMetricResultWitnessReference",
+        "OrganizationAudit",
+        "OrganizationCompany",
+        "OrganizationDepartment",
+        "OrganizationMachine",
+        "OrganizationProductionLine",
+        "OrganizationSite",
         "PartMaster",
         "ProductionAdmissionRecoveryAudit",
         "ProductionContextCheckpoint",
@@ -81,7 +94,7 @@ public sealed class SqlRepositorySchemaAuthorityTests
     {
         var ownedTables = SqlRepositorySchemaAuthority.OwnedObjects.OwnedTables;
 
-        Assert.Equal(66, ownedTables.Length);
+        Assert.Equal(79, ownedTables.Length);
         Assert.All(ownedTables, static table => Assert.Equal("dbo", table.SchemaName));
         Assert.Equal(ExpectedOwnedTableNames, ownedTables.Select(static table => table.ObjectName));
     }
