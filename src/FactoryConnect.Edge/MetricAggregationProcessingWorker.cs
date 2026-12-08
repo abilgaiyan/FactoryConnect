@@ -34,11 +34,13 @@ public sealed class MetricAggregationProcessingWorker(
         MetricAggregationProcessingRuntime runtime,
         CancellationToken stoppingToken)
     {
+        var consecutiveFailures = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
                 var processed = await runtime.RunCycleAsync(stoppingToken);
+                consecutiveFailures = 0;
                 if (processed > 0)
                 {
                     continue;
@@ -51,12 +53,18 @@ public sealed class MetricAggregationProcessingWorker(
             }
             catch (Exception exception)
             {
+                consecutiveFailures = Math.Min(consecutiveFailures + 1, 6);
                 AggregationFailed(logger, runtime.ProcessorId.Value, exception);
             }
 
             try
             {
-                await Task.Delay(runtimes.PollingInterval, stoppingToken);
+                // Match projection retry pacing without delaying healthy machine loops.
+                var delay = consecutiveFailures == 0
+                    ? runtimes.PollingInterval
+                    : TimeSpan.FromSeconds(Math.Max(runtimes.PollingInterval.TotalSeconds,
+                        Math.Min(60, 5 * (1 << (consecutiveFailures - 1)))));
+                await Task.Delay(delay, stoppingToken);
             }
             catch (OperationCanceledException)
                 when (stoppingToken.IsCancellationRequested)
