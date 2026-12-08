@@ -81,9 +81,9 @@ public sealed class SqlServerProductionReferenceTimeOutcomeStoreIntegrationTests
         var current = await store.ReadAtRevisionAsync(processor, new(2), CancellationToken.None, ids);
         Assert.Equal(2, current.Count);
         Assert.Equal(first.Resolution.IdealDurationSeconds,
-            Assert.Single(current.Where(x => x.SourceQuantityEvidenceId == first.SourceQuantityEvidenceId)).Resolution.IdealDurationSeconds);
+            Assert.Single(current, x => x.SourceQuantityEvidenceId == first.SourceQuantityEvidenceId).Resolution.IdealDurationSeconds);
         Assert.Equal(second.Resolution.ConflictingStandardVersionIds,
-            Assert.Single(current.Where(x => x.SourceQuantityEvidenceId == second.SourceQuantityEvidenceId)).Resolution.ConflictingStandardVersionIds);
+            Assert.Single(current, x => x.SourceQuantityEvidenceId == second.SourceQuantityEvidenceId).Resolution.ConflictingStandardVersionIds);
         Assert.Equal(first.SourceQuantityEvidenceId, Assert.Single(await store.ReadAtRevisionAsync(
             processor, new(2), CancellationToken.None, new[] { first.SourceQuantityEvidenceId })).SourceQuantityEvidenceId);
         Assert.Empty(await store.ReadAtRevisionAsync(processor, new(2), CancellationToken.None,
