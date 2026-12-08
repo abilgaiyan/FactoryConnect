@@ -44,11 +44,16 @@ internal static class MachineAuthorization
                 Reporting.ShiftOperationalMetricQueryRequest r => r.Sources?.Select(s => s?.MachineId ?? Guid.Empty),
                 Reporting.ProductionDayOperationalMetricQueryRequest r => r.Sources?.Select(s => s?.MachineId ?? Guid.Empty),
                 Reporting.ProductionDayShiftOperationalMetricQueryRequest r => r.Sources?.Select(s => s?.MachineId ?? Guid.Empty),
+                Reporting.ProductionLineOeeRequest r => r.Sources?.Select(s => s?.MachineId ?? Guid.Empty),
+                Reporting.FactoryOeeRequest r => r.Sources?.Select(s => s?.MachineId ?? Guid.Empty),
                 Reporting.HistoricalFactoryOeeRequest r when http.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.IEndpointNameMetadata>()?.EndpointName is
                     "QueryHistoricalMachineOee" or "QueryHistoricalMachineQuality" or
-                    "QueryHistoricalMachineAvailabilityLoss" or "QueryHistoricalMachineDowntime"
+                    "QueryHistoricalMachineAvailabilityLoss" or "QueryHistoricalMachineDowntime" or
+                    "QueryHistoricalFactoryOee" or "QueryHistoricalLineOee" or
+                    "QueryHistoricalLineAvailabilityLoss" or "QueryHistoricalFactoryAvailabilityLoss" or
+                    "QueryHistoricalLineDowntime" or "QueryHistoricalFactoryDowntime"
                     => r.Sources?.Select(s => s?.MachineId ?? Guid.Empty),
-                // Shared historical DTO does not authorize line or factory aggregates.
+                // Aggregates are explicitly selected-machine reports; never infer full inventory.
                 _ => null
             };
             if (machines is not null) break;
