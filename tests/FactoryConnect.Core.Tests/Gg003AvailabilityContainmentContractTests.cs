@@ -76,6 +76,59 @@ public sealed partial class Gg003AvailabilityContainmentContractTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SharedContainmentSnapshotPreservesConflictThroughOee(bool shift)
+    {
+        var inputs = LoadInputs();
+        var fixture = Create(shift, inputs);
+        fixture.Reader.Override(MetricInputKeys.ProductionReferenceTime, 1m);
+        fixture.Reader.Override(MetricInputKeys.ProducedQuantity, 1m);
+        fixture.Reader.Override(MetricInputKeys.GoodQuantity, 1m);
+        var reader = new ConflictBatchReader(fixture.Reader, inputs, shift);
+        var source = new CoherentOperationalMetricEvaluationBatchSource(
+            new OperationalMetricDefinitionCatalog(BuiltInOperationalMetricDefinitions.All),
+            reader, reader, Processor, Stream, OperationalMetricEvaluationContextKey.Unpartitioned, true);
+        var batch = await source.ReadAsync(new OperationalMetricEvaluationBatchRequest(Processor, Stream, null),
+            CancellationToken.None);
+        Assert.NotNull(batch);
+        Assert.Equal(1, reader.ReadCount);
+        var availability = Assert.Single(batch.Evaluations, x => x.Key.DefinitionId == BuiltInOperationalMetricDefinitions.AvailabilityId);
+        var oee = Assert.Single(batch.Evaluations, x => x.Key.DefinitionId == BuiltInOperationalMetricDefinitions.OeeId);
+        Assert.Equal(OperationalMetricEvaluationReasonCode.RunningOutsidePlannedProduction, availability.ReasonCode);
+        Assert.NotNull(availability.AvailabilityScopeConflictEvidence);
+        Assert.Equal(OperationalMetricEvaluationStatus.Unavailable, oee.Status);
+        Assert.Null(oee.Value);
+        var dependency = Assert.Single(oee.DependencyEvidence, x => x.DefinitionId == BuiltInOperationalMetricDefinitions.AvailabilityId);
+        Assert.Equal(availability.AvailabilityScopeConflictEvidence, dependency.Evaluation.AvailabilityScopeConflictEvidence);
+        Assert.Equal(Revision, dependency.Evaluation.SourceRevision);
+    }
+
+    private sealed class ConflictBatchReader(SnapshotReader reader, IReadOnlyList<PositionedMetricInputFact> inputs, bool shift)
+        : IMetricAggregationRevisionReader, IRevisionedOperationalMetricComponentSnapshotReader
+    {
+        public int ReadCount { get; private set; }
+        public ValueTask<MetricAggregationRevisionChange?> ReadNextAsync(MetricAggregationProcessorId processorId,
+            MetricInputStreamId streamId, MetricAggregationCheckpoint? afterRevision, CancellationToken cancellationToken)
+            => ReadExactAsync(Revision, cancellationToken);
+
+        public ValueTask<MetricAggregationRevisionChange?> ReadExactAsync(MetricAggregationCheckpoint revision, CancellationToken cancellationToken)
+            => ValueTask.FromResult<MetricAggregationRevisionChange?>(new MetricAggregationRevisionChange(
+                Revision, shift ? [Shift] : [], shift ? [] : [Day]));
+
+        public async ValueTask<OperationalMetricComponentSnapshot> ReadAtRevisionAsync(
+            OperationalMetricComponentSnapshotRequest request, MetricAggregationCheckpoint requiredRevision, CancellationToken cancellationToken)
+        {
+            Assert.Equal(Revision, requiredRevision);
+            Assert.True(request.IncludeAvailabilityScopeConflictEvidence);
+            ReadCount++;
+            var snapshot = await reader.ReadAsync(request, cancellationToken);
+            return new OperationalMetricComponentSnapshot(request.EvaluationKey, Revision, snapshot.Components,
+                AvailabilityScopeConflictEvidenceBuilder.Build(request, Revision, inputs, snapshot.Components));
+        }
+    }
+
     private static Stream ReadFixture() => typeof(Gg003AvailabilityContainmentContractTests).Assembly.GetManifestResourceStream(
         "FactoryConnect.Core.Tests.TestData.gg003-revision-534-components.json")!;
 
