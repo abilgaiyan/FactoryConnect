@@ -95,10 +95,7 @@ public sealed class ProductionMetricInputProcessingWorker(
     {
         try
         {
-            var delay = consecutiveFailures == 0
-                ? runtimes.PollingInterval
-                : TimeSpan.FromSeconds(Math.Max(runtimes.PollingInterval.TotalSeconds,
-                    Math.Min(60, 5 * (1 << (consecutiveFailures - 1)))));
+            var delay = BackgroundRetryPolicy.GetDelay(runtimes.PollingInterval, consecutiveFailures);
             await Task.Delay(delay, stoppingToken);
             return true;
         }
