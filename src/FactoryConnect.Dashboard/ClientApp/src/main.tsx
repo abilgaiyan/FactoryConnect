@@ -30,7 +30,9 @@ function ScopedDashboard() {
         const configuration = scope.enforced ? {
           ...full.configuration,
           sources: full.configuration.sources.filter(source => ids.has(source.machineId.toLowerCase())),
-          machineProfiles: full.configuration.machineProfiles?.filter(profile => ids.has(profile.machineId.toLowerCase())),
+          ...(full.configuration.machineProfiles === undefined ? {} : {
+            machineProfiles: full.configuration.machineProfiles.filter(profile => ids.has(profile.machineId.toLowerCase())),
+          }),
         } : full.configuration;
         if (!controller.signal.aborted) setRuntime({ ...full, configuration });
       } catch {
