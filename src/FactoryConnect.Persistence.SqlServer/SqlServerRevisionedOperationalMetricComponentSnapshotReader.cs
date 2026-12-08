@@ -159,7 +159,7 @@ internal sealed partial class SqlServerMetricAggregationStore
         var outcomeStore = new SqlServerProductionReferenceTimeOutcomeStore(_connectionString);
         var published = await outcomeStore.ReadAtRevisionAsync(
             requiredRevision.ProcessorId,
-            transition.CompletedReferenceTimeRevision,
+            transition.CompletedReferenceTimeRevision.Value,
             cancellationToken,
             producedSources);
         var outcomes = published
