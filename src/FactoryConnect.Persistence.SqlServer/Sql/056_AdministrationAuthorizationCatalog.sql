@@ -13,14 +13,14 @@ CREATE TABLE dbo.AdministrationPermission
 );
 CREATE TABLE dbo.AdministrationRolePermission
 (
-    RoleId uniqueidentifier NOT NULL REFERENCES dbo.AdministrationRole(RoleId),
-    PermissionCode nvarchar(64) COLLATE Latin1_General_100_BIN2 NOT NULL REFERENCES dbo.AdministrationPermission(PermissionCode),
+    RoleId uniqueidentifier NOT NULL CONSTRAINT FK_AdministrationRolePermission_RoleId REFERENCES dbo.AdministrationRole(RoleId),
+    PermissionCode nvarchar(64) COLLATE Latin1_General_100_BIN2 NOT NULL CONSTRAINT FK_AdministrationRolePermission_PermissionCode REFERENCES dbo.AdministrationPermission(PermissionCode),
     CONSTRAINT PK_AdministrationRolePermission PRIMARY KEY (RoleId, PermissionCode)
 );
 CREATE TABLE dbo.AdministrationUserRole
 (
-    UserId uniqueidentifier NOT NULL REFERENCES dbo.LocalUser(UserId),
-    RoleId uniqueidentifier NOT NULL REFERENCES dbo.AdministrationRole(RoleId),
+    UserId uniqueidentifier NOT NULL CONSTRAINT FK_AdministrationUserRole_UserId REFERENCES dbo.LocalUser(UserId),
+    RoleId uniqueidentifier NOT NULL CONSTRAINT FK_AdministrationUserRole_RoleId REFERENCES dbo.AdministrationRole(RoleId),
     CONSTRAINT PK_AdministrationUserRole PRIMARY KEY (UserId, RoleId)
 );
 INSERT dbo.AdministrationRole (RoleId, RoleName, IsSystem, IsActive)
