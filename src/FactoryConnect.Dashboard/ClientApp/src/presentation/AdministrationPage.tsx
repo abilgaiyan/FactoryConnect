@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import "./supervisor-preview.css";
 
 interface Role {
@@ -17,6 +17,43 @@ export default function AdministrationPage() {
   const [data, setData] = useState<RolePage | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const [editing, setEditing] = useState<Role | null>(null);
+  const [roleName, setRoleName] = useState("");
+  const [active, setActive] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [writeError, setWriteError] = useState("");
+  const [notice, setNotice] = useState("");
+  function selectRole(role: Role | null) {
+    setEditing(role);
+    setRoleName(role?.roleName ?? "");
+    setActive(role?.isActive ?? true);
+    setWriteError("");
+    setNotice("");
+  }
+  async function saveRole(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving || editing?.isSystem || !roleName.trim() || roleName.trim().length > 64) return;
+    setSaving(true);
+    setWriteError("");
+    setNotice("");
+    try {
+      const response = await fetch(editing ? `/api/admin/v1/roles/${encodeURIComponent(editing.roleId)}` : "/api/admin/v1/roles", {
+        method: editing ? "PUT" : "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-FC-Request": "write-role" },
+        body: JSON.stringify({ roleName: roleName.trim(), isActive: active }),
+      });
+      if (!response.ok) throw new Error(response.status === 409 ? "Role name already exists or the role cannot be changed." : `Unable to save role (HTTP ${response.status}).`);
+      selectRole(null);
+      setNotice("Role saved.");
+      setPage(1);
+      setRevision(value => value + 1);
+    } catch (cause) {
+      setWriteError(cause instanceof Error ? cause.message : "Unable to save role.");
+    } finally {
+      setSaving(false);
+    }
+  }
   useEffect(() => {
     const controller = new AbortController();
     setData(null);
@@ -38,12 +75,22 @@ export default function AdministrationPage() {
   return <section className="supervisor-preview" aria-label="Administration workspace">
     <h1>Administration</h1>
     <h2>Roles</h2>
+    <form onSubmit={saveRole} aria-label={editing ? "Edit custom role" : "Create custom role"}>
+      <h3>{editing ? "Edit custom role" : "Create custom role"}</h3>
+      <label htmlFor="admin-role-name">Role name</label>
+      <input id="admin-role-name" required maxLength={64} value={roleName} disabled={saving} onChange={event => setRoleName(event.currentTarget.value)} />
+      <label><input type="checkbox" checked={active} disabled={saving} onChange={event => setActive(event.currentTarget.checked)} /> Active</label>
+      <button type="submit" disabled={saving || !roleName.trim()}>{saving ? "Saving…" : editing ? "Save changes" : "Create role"}</button>
+      {editing && <button type="button" disabled={saving} onClick={() => selectRole(null)}>Cancel edit</button>}
+      {writeError && <p role="alert">{writeError}</p>}
+      {notice && <p role="status">{notice}</p>}
+    </form>
     <button type="button" onClick={() => setRevision(value => value + 1)}>Refresh</button>
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">Loading roles…</p>}
     {data && <>
-      <table><thead><tr><th scope="col">Role</th><th scope="col">Type</th><th scope="col">Status</th></tr></thead>
-        <tbody>{data.items.map(role => <tr key={role.roleId}><td>{role.roleName}</td><td>{role.isSystem ? "System" : "Custom"}</td><td>{role.isActive ? "Active" : "Inactive"}</td></tr>)}</tbody>
+      <table><thead><tr><th scope="col">Role</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+        <tbody>{data.items.map(role => <tr key={role.roleId}><td>{role.roleName}</td><td>{role.isSystem ? "System" : "Custom"}</td><td>{role.isActive ? "Active" : "Inactive"}</td><td>{role.isSystem ? "Protected" : <button type="button" disabled={saving} onClick={() => selectRole(role)}>Edit {role.roleName}</button>}</td></tr>)}</tbody>
       </table>
       {data.items.length === 0 && <p>No roles found.</p>}
       <nav aria-label="Role pagination">
