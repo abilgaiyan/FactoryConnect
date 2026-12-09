@@ -309,6 +309,33 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
         Assert.Equal(1L, component.Aggregate.InputCount);
     }
 
+    [Fact]
+    public async Task RevisionedSnapshotPreservesDistinctOperandsSharingComponent()
+    {
+        var machine = new MachineId(Guid.NewGuid());
+        var inputStore = new SqlServerMetricInputStore(_fixture.ConnectionString);
+        var store = new SqlServerMetricAggregationStore(_fixture.ConnectionString);
+        var input = await inputStore.AppendAsync(CreateAppend(machine, "shared-component", 17m, 0), CancellationToken.None);
+        var processor = new MetricAggregationProcessorId($"shared-component-{Guid.NewGuid():N}");
+        var revision = new MetricAggregationCheckpoint(processor, input.StreamId, input.Position);
+        await store.CommitAsync(new MetricAggregationCommit(processor, null, revision, [input]), CancellationToken.None);
+        var original = CreateSnapshotRequest(machine, input, processor, "shared-component");
+        var request = new OperationalMetricComponentSnapshotRequest(original.EvaluationKey, processor,
+        [
+            new OperationalMetricOperandDefinition { OperandName = "first", Source = new OperationalMetricOperandSource.Component(input.Fact.Key), RequiredDimension = MetricDimension.Duration, RequiredUnit = "seconds" },
+            new OperationalMetricOperandDefinition { OperandName = "second", Source = new OperationalMetricOperandSource.Component(input.Fact.Key), RequiredDimension = MetricDimension.Duration, RequiredUnit = "seconds" },
+            new OperationalMetricOperandDefinition { OperandName = "missing", Source = new OperationalMetricOperandSource.Component("missing-component"), RequiredDimension = MetricDimension.Duration, RequiredUnit = "seconds" }
+        ]);
+        var snapshot = await store.ReadAtRevisionAsync(request, revision, CancellationToken.None);
+        Assert.Equal(revision, snapshot.Revision);
+        Assert.Equal(2, snapshot.Components.Count);
+        Assert.All(snapshot.Components, component =>
+        {
+            Assert.Equal(17m, component.Aggregate.Value);
+            Assert.Equal(1L, component.Aggregate.InputCount);
+        });
+    }
+
     private static OperationalMetricComponentSnapshotRequest CreateSnapshotRequest(MachineId machineId, PositionedMetricInputFact input, MetricAggregationProcessorId processorId, string definitionId) =>
         new(new OperationalMetricEvaluationKey(machineId, new OperationalMetricPeriodId.Shift(input.ShiftOccurrenceId), new OperationalMetricDefinitionId(definitionId, "1"), OperationalMetricEvaluationContextKey.Unpartitioned), processorId,
         [new OperationalMetricOperandDefinition { OperandName = "running", Source = new OperationalMetricOperandSource.Component(input.Fact.Key), RequiredDimension = MetricDimension.Duration, RequiredUnit = "seconds" }]);
