@@ -307,6 +307,24 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
         var component = Assert.Single(snapshot.Components);
         Assert.Equal(17m, component.Aggregate.Value);
         Assert.Equal(1L, component.Aggregate.InputCount);
+        var dayRequest = new OperationalMetricComponentSnapshotRequest(
+            new OperationalMetricEvaluationKey(machine, new OperationalMetricPeriodId.ProductionDay(day),
+                new OperationalMetricDefinitionId("paged-day-cut", "1"), OperationalMetricEvaluationContextKey.Unpartitioned),
+            processor, request.Operands);
+        foreach (var periodRequest in new[] { request, dayRequest })
+        {
+            foreach (var cut in new[] { early, late })
+            {
+                var full = await store.ReadAtRevisionAsync(periodRequest, cut, CancellationToken.None);
+                var scoped = await store.ReadPeriodScopedSnapshotForQualificationAsync(periodRequest, cut, CancellationToken.None);
+                Assert.Equal(full.Revision, scoped.Revision);
+                Assert.Equal(full.Components.Count, scoped.Components.Count);
+                if (cut == early)
+                    Assert.Empty(scoped.Components);
+                else
+                    Assert.Equal(Assert.Single(full.Components).Aggregate, Assert.Single(scoped.Components).Aggregate);
+            }
+        }
     }
 
     [Fact]
