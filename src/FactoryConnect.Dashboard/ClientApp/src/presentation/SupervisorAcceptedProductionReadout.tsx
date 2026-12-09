@@ -23,7 +23,7 @@ export function validPublication(value: unknown, machine: ShiftPerformanceMachin
   if (!value || typeof value !== "object") return false;
   const p = value as Partial<AcceptedPublication>;
   return p.classification === "AcceptedShiftProduction" &&
-    typeof p.publicationId === "string" && /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(p.publicationId) &&
+    typeof p.publicationId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.publicationId) &&
     p.machineId === machine.machineId &&
     p.shiftScheduleAssignmentId === shift.shift.shiftScheduleAssignmentId &&
     p.shiftId === shift.shift.shiftId &&
@@ -47,10 +47,14 @@ export function SupervisorAcceptedProductionReadout({ machine, shift }: {
   readonly shift: ShiftPerformanceShift;
 }) {
   const [refresh, setRefresh] = useState(0);
-  const [state, setState] = useState<
+  const selectionKey = JSON.stringify([machine.machineId, shift.shift.shiftScheduleAssignmentId,
+    shift.shift.shiftId, shift.shift.startsAtUtc, shift.shift.endsAtUtc, refresh]);
+  const [result, setResult] = useState<{ key: string; state:
+
     { kind: "loading" } | { kind: "unavailable"; reason: string } |
     { kind: "error"; message: string } | { kind: "ready"; publication: AcceptedPublication }
-  >({ kind: "loading" });
+  }>();
+  const state = result?.key === selectionKey ? result.state : { kind: "loading" as const };
   useEffect(() => {
     const controller = new AbortController();
     const query = new URLSearchParams({
@@ -59,7 +63,7 @@ export function SupervisorAcceptedProductionReadout({ machine, shift }: {
       shiftStartsAtUtc: shift.shift.startsAtUtc,
       shiftEndsAtUtc: shift.shift.endsAtUtc
     });
-    setState({ kind: "loading" });
+    setResult({ key: selectionKey, state: { kind: "loading" } });
     void fetch(`/api/supervisor/v1/machines/${encodeURIComponent(machine.machineId)}/accepted-shift-production?${query}`,
       { signal: controller.signal }).then(async response => {
         if (!response.ok) throw new Error(`Accepted production read failed (HTTP ${response.status})`);
@@ -67,14 +71,14 @@ export function SupervisorAcceptedProductionReadout({ machine, shift }: {
         if (body && typeof body === "object" && "classification" in body &&
           body.classification === "AcceptedProductionUnavailable" &&
           "reason" in body && typeof body.reason === "string") {
-          if (!controller.signal.aborted) setState({ kind: "unavailable", reason: body.reason });
+          if (!controller.signal.aborted) setResult({ key: selectionKey, state: { kind: "unavailable", reason: body.reason } });
           return;
         }
         if (!validPublication(body, machine, shift))
           throw new Error("Accepted production response invalid or mismatched to selected shift");
-        if (!controller.signal.aborted) setState({ kind: "ready", publication: body });
+        if (!controller.signal.aborted) setResult({ key: selectionKey, state: { kind: "ready", publication: body } });
       }).catch(error => {
-        if (!controller.signal.aborted) setState({ kind: "error", message: String(error) });
+        if (!controller.signal.aborted) setResult({ key: selectionKey, state: { kind: "error", message: String(error) } });
       });
     return () => controller.abort();
   }, [machine.machineId, shift.shift.shiftScheduleAssignmentId, shift.shift.shiftId,
