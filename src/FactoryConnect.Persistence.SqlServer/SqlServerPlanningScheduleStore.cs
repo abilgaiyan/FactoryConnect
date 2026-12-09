@@ -14,6 +14,25 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
     public async Task<PlanningScheduleRevision> CreateAsync(Guid siteId, DateOnly effectiveFrom,
         IReadOnlyList<PlanningShiftDefinition> shifts, Guid actorId, CancellationToken cancellationToken)
     {
+        return await SaveAsync(siteId, effectiveFrom, shifts, actorId, false, cancellationToken);
+    }
+
+    // Explicit bootstrap only. Never replaces an existing schedule, including a prior import.
+    public async Task<PlanningScheduleRevision> ImportInitialAsync(Guid siteId, byte[] document,
+        string confirmedDigest, Guid actorId, CancellationToken cancellationToken)
+    {
+        var preview = PlanningScheduleBootstrapPreview.Read(document);
+        if (preview.Schedule.SiteId != siteId ||
+            !string.Equals(preview.SourceSha256, confirmedDigest, StringComparison.Ordinal))
+            throw new ArgumentException("Bootstrap site or confirmed digest does not match.");
+        return await SaveAsync(siteId, preview.Schedule.EffectiveFrom, preview.Schedule.Shifts,
+            actorId, true, cancellationToken);
+    }
+
+    private async Task<PlanningScheduleRevision> SaveAsync(Guid siteId, DateOnly effectiveFrom,
+        IReadOnlyList<PlanningShiftDefinition> shifts, Guid actorId, bool initialOnly,
+        CancellationToken cancellationToken)
+    {
         if (siteId == Guid.Empty || actorId == Guid.Empty || effectiveFrom == default)
             throw new ArgumentException("Site, actor and effective date are required.");
         PlanningScheduleValidation.Validate(shifts);
@@ -23,6 +42,17 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         await LockSiteAsync(connection, transaction, siteId, cancellationToken);
+        if (initialOnly)
+        {
+            await using var existing = connection.CreateCommand();
+            existing.Transaction = transaction;
+            existing.CommandText = """
+                SELECT COUNT_BIG(*) FROM dbo.PlanningScheduleRevision WHERE SiteId = @site;
+                """;
+            existing.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = siteId;
+            if ((long)(await existing.ExecuteScalarAsync(cancellationToken) ?? 0L) != 0)
+                throw new InvalidOperationException("Initial import requires a site without saved schedule revisions.");
+        }
         foreach (var shift in Deserialize(payload))
         {
             await using var scope = connection.CreateCommand();
