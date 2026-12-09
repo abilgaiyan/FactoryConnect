@@ -41,6 +41,8 @@ export default function AdministrationPage() {
 
 function Roles() {
   const [permissionRole, setPermissionRole] = useState<Role | null>(null);
+  const [view, setView] = useState<"list" | "add" | "edit" | "detail">("list");
+  const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(1);
   const [data, setData] = useState<RolePage | null>(null);
   const [error, setError] = useState("");
@@ -73,6 +75,7 @@ function Roles() {
       });
       if (!response.ok) throw new Error(response.status === 409 ? "Role name already exists or the role cannot be changed." : `Unable to save role (HTTP ${response.status}).`);
       selectRole(null);
+      setView("list");
       setNotice("Role saved.");
       setPage(1);
       setRevision(value => value + 1);
@@ -88,7 +91,7 @@ function Roles() {
     setError("");
     void (async () => {
       try {
-        const response = await fetch(`/api/admin/v1/roles?page=${page}&pageSize=25`, {
+        const response = await fetch(`/api/admin/v1/roles?page=${page}&pageSize=${pageSize}`, {
           credentials: "same-origin", cache: "no-store", signal: controller.signal,
         });
         if (!response.ok) throw new Error(`Unable to load roles (HTTP ${response.status}).`);
@@ -99,33 +102,45 @@ function Roles() {
       }
     })();
     return () => controller.abort();
-  }, [page, revision]);
-  return <section aria-label="Roles and permissions">
-    <h2>Roles</h2>
+  }, [page, revision, pageSize]);
+  if (view === "detail" && permissionRole) return <section aria-label="Role details">
+    <h2>{permissionRole.roleName}</h2>
+    <p>{permissionRole.isSystem ? "Protected system role" : "Custom role"} · {permissionRole.isActive ? "Active" : "Inactive"}</p>
+    <RolePermissions key={permissionRole.roleId} role={permissionRole} close={() => { setPermissionRole(null); setView("list"); }} />
+  </section>;
+  if (view === "add" || view === "edit") return <section aria-label="Role editor">
+    <button type="button" disabled={saving} onClick={() => { selectRole(null); setView("list"); }}>Back to roles</button>
     <form onSubmit={saveRole} aria-label={editing ? "Edit custom role" : "Create custom role"}>
       <h3>{editing ? "Edit custom role" : "Create custom role"}</h3>
       <label htmlFor="admin-role-name">Role name</label>
       <input id="admin-role-name" required maxLength={64} value={roleName} disabled={saving} onChange={event => setRoleName(event.currentTarget.value)} />
       <label><input type="checkbox" checked={active} disabled={saving} onChange={event => setActive(event.currentTarget.checked)} /> Active</label>
       <button type="submit" disabled={saving || !roleName.trim()}>{saving ? "Saving…" : editing ? "Save changes" : "Create role"}</button>
-      {editing && <button type="button" disabled={saving} onClick={() => selectRole(null)}>Cancel edit</button>}
+      <button type="button" disabled={saving} onClick={() => { selectRole(null); setView("list"); }}>Cancel</button>
       {writeError && <p role="alert">{writeError}</p>}
       {notice && <p role="status">{notice}</p>}
     </form>
+  </section>;
+  return <section aria-label="Roles and permissions">
+    <h2>Roles</h2>
+    <button type="button" onClick={() => { selectRole(null); setView("add"); }}>Add role</button>
+    <label>Rows per page<select value={pageSize} onChange={event => { setPageSize(Number(event.currentTarget.value)); setPage(1); }}>{[25,50,100].map(size => <option key={size} value={size}>{size}</option>)}</select></label>
+    {notice && <p role="status">{notice}</p>}
+
     <button type="button" onClick={() => setRevision(value => value + 1)}>Refresh</button>
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">Loading roles…</p>}
     {data && <>
       <table><thead><tr><th scope="col">Role</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
-        <tbody>{data.items.map(role => <tr key={role.roleId}><td>{role.roleName}</td><td>{role.isSystem ? "System" : "Custom"}</td><td>{role.isActive ? "Active" : "Inactive"}</td><td>{role.isSystem ? "Protected" : <button type="button" disabled={saving} onClick={() => selectRole(role)}>Edit {role.roleName}</button>} <button type="button" onClick={() => setPermissionRole(role)}>Permissions for {role.roleName}</button></td></tr>)}</tbody>
+        <tbody>{data.items.map(role => <tr key={role.roleId}><td>{role.roleName}</td><td>{role.isSystem ? "System" : "Custom"}</td><td>{role.isActive ? "Active" : "Inactive"}</td><td>{role.isSystem ? "Protected" : <button type="button" disabled={saving} onClick={() => { selectRole(role); setView("edit"); }}>Edit {role.roleName}</button>} <button type="button" onClick={() => { setPermissionRole(role); setView("detail"); }}>Permissions for {role.roleName}</button></td></tr>)}</tbody>
       </table>
       {data.items.length === 0 && <p>No roles found.</p>}
       <nav aria-label="Role pagination">
+        <button type="button" disabled={page === 1} onClick={() => setPage(1)}>First</button>
         <button type="button" disabled={page === 1} onClick={() => setPage(value => value - 1)}>Previous</button>
         <span>Page {page}</span>
         <button type="button" disabled={!data.hasMore} onClick={() => setPage(value => value + 1)}>Next</button>
       </nav>
     </>}
-    {permissionRole && <RolePermissions key={permissionRole.roleId} role={permissionRole} close={() => setPermissionRole(null)} />}
   </section>;
 }
