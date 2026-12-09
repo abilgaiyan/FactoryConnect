@@ -14,6 +14,8 @@ internal sealed partial class SqlServerMetricAggregationStore
         CancellationToken cancellationToken) =>
         ReadHistoricalSnapshotAsync(request, requiredRevision, false, cancellationToken);
 
+    // Qualification only: period equivalence does not prove integrity of excluded history.
+    // Production retains full-cut validation until a durable integrity authority is established.
     internal ValueTask<OperationalMetricComponentSnapshot> ReadPeriodScopedSnapshotForQualificationAsync(
         OperationalMetricComponentSnapshotRequest request,
         MetricAggregationCheckpoint requiredRevision,
