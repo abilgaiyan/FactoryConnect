@@ -1,3 +1,4 @@
+import { PlanningScheduleEditor } from "./PlanningScheduleEditor.tsx";
 import { useCatalogPage, CatalogPagination } from "./CatalogPagination.tsx";
 import { useEffect, useState } from "react";
 import { isCommissioningSnapshot, type CommissioningField } from "./CommissioningPage.tsx";
@@ -43,6 +44,7 @@ export function ScheduleMaster() {
   const breakPage = useCatalogPage(breaks, (entry, query) => [entry[0], ...Object.values(entry[1])].some(value => value?.toLowerCase().includes(query)), () => true);
   return <section aria-label="Shift and break master">
     <h2>Shift and break master</h2>
+    <PlanningScheduleEditor />
     <p>Read-only captured configuration. These values do not establish runtime activation or historical roster coverage.</p>
     <button type="button" onClick={() => setPreview({ name: "", start: "07:30", end: "16:00", effective: "" })}>Preview new shift</button>
     {preview && <section aria-label="Shift draft preview"><h3>New shift preview</h3><p>Unsaved preview only. No runtime schedule or database changes are made.</p><form onSubmit={event => event.preventDefault()}>
@@ -66,7 +68,7 @@ export function ScheduleMaster() {
       {breakPage.rows.map(([key, row]) => <tr key={key}><td>{key}</td><td>{row.StartsAtLocal ?? "Unknown"}</td><td>{row.EndsAtLocal ?? "Unknown"}</td><td>{row.StartDayOffset ?? "Not specified"}</td></tr>)}
       </tbody></table></div>}
       <CatalogPagination catalog={breakPage} />
-      <p>Break windows are not automatically attributed to a shift on this screen. Editing and activation are not yet available.</p>
+      <p>Break windows are not automatically attributed to a shift on this screen. Captured configuration remains read-only.</p>
     </>}
   </section>;
 }
