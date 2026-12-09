@@ -54,8 +54,12 @@ public sealed class SqlServerOperationMasterStore(string connectionString)
         await transaction.CommitAsync(cancellationToken);
     }
 
+    public Task<IReadOnlyList<OperationMasterRecord>> ListAsync(string partNumber, bool activeOnly,
+        int offset, int limit, CancellationToken cancellationToken = default) =>
+        ListAsync(partNumber, activeOnly, offset, limit, null, null, cancellationToken);
+
     public async Task<IReadOnlyList<OperationMasterRecord>> ListAsync(string partNumber, bool activeOnly,
-        int offset, int limit, CancellationToken cancellationToken = default, string? search = null, bool? active = null)
+        int offset, int limit, string? search, bool? active, CancellationToken cancellationToken = default)
     {
         if (!ValidKey(partNumber) || offset < 0 || limit is < 1 or > 100 || search?.Length > 200)
             throw new ArgumentException("Invalid operation master page.");

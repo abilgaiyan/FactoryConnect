@@ -53,8 +53,10 @@ public sealed class SqlServerPartMasterStore(string connectionString)
         await transaction.CommitAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<PartMasterRecord>> ListAsync(bool activeOnly, int offset, int limit,
-        CancellationToken cancellationToken = default, string? search = null, bool? active = null)
+    public Task<IReadOnlyList<PartMasterRecord>> ListAsync(bool activeOnly, int offset, int limit, CancellationToken cancellationToken = default) =>
+        ListAsync(activeOnly, offset, limit, null, null, cancellationToken);
+
+    public async Task<IReadOnlyList<PartMasterRecord>> ListAsync(bool activeOnly, int offset, int limit, string? search, bool? active, CancellationToken cancellationToken = default)
     {
         if (offset < 0 || limit is < 1 or > 100 || search?.Length > 200) throw new ArgumentOutOfRangeException(nameof(limit));
         await using var connection = new SqlConnection(connectionString);
