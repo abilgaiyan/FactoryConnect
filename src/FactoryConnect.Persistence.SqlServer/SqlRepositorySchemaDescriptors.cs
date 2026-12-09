@@ -87,7 +87,19 @@ internal static class SqlRepositorySchemaDescriptors
                 Index("IX_MachineObservation_CounterPeriod",
                     ["MachineId", "StreamKeyBinary", "ObservedAt", "Position"],
                     ["Source", "Address"])] }
-            : table), LocalUser(), PartMaster(), OperationMaster(), SupervisorCycleReview(), SupervisorCycleDefaultSnapshot(), SupervisorCompletionEvidence(), AdministrationRole(), AdministrationPermission(), AdministrationRolePermission(), AdministrationUserRole(), AdministrationAudit(), AdministrationUserMachine(), OrganizationCompany(), OrganizationSite(), OrganizationDepartment(), OrganizationProductionLine(), OrganizationMachine(), OrganizationAudit(), AdministrationMachineAudit()]);
+            : table), LocalUser(), PartMaster(), OperationMaster(), SupervisorCycleReview(), SupervisorCycleDefaultSnapshot(), SupervisorCompletionEvidence(), AdministrationRole(), AdministrationPermission(), AdministrationRolePermission(), AdministrationUserRole(), AdministrationAudit(), AdministrationUserMachine(), OrganizationCompany(), OrganizationSite(), OrganizationDepartment(), OrganizationProductionLine(), OrganizationMachine(), OrganizationAudit(), AdministrationMachineAudit(), PlanningScheduleRevision()]);
+
+    private static SqlTableDescriptor PlanningScheduleRevision() => Table("PlanningScheduleRevision",
+        columns: [Column("RevisionId", "uniqueidentifier"),
+            Column("SiteId", "uniqueidentifier"),
+            Column("EffectiveFrom", "date"),
+            ColumnMax("SchedulePayload", "nvarchar", collation: BinaryCollation),
+            Column("CreatedByUserId", "uniqueidentifier"),
+            new("CreatedAtUtc", "datetime2", null, null, 7, false, null, null)],
+        primaryKey: PrimaryKey("PK_PlanningScheduleRevision", "RevisionId"),
+        foreignKeys: [ForeignKey("FK_PlanningScheduleRevision_Site", ["SiteId"], "OrganizationSite", ["SiteId"]),
+            ForeignKey("FK_PlanningScheduleRevision_User", ["CreatedByUserId"], "LocalUser", ["UserId"])],
+        indexes: [Index("IX_PlanningScheduleRevision_SiteDate", ["SiteId", "EffectiveFrom", "RevisionId"], [])]);
 
     private static SqlTableDescriptor AdministrationRole() => Table("AdministrationRole",
         columns: [Column("RoleId", "uniqueidentifier"),
