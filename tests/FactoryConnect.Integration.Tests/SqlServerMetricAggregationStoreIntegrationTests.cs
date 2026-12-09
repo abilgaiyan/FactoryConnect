@@ -330,6 +330,45 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
     }
 
     [Fact]
+    public async Task PeriodScopedSnapshotMatchesFullCutAcrossMachinesAndRevisions()
+    {
+        var machine = new MachineId(Guid.NewGuid());
+        var otherMachine = new MachineId(Guid.NewGuid());
+        var inputStore = new SqlServerMetricInputStore(_fixture.ConnectionString);
+        var store = new SqlServerMetricAggregationStore(_fixture.ConnectionString);
+        var first = await inputStore.AppendAsync(CreateAppend(machine, "scope-first", 10m, 0), CancellationToken.None);
+        var other = await inputStore.AppendAsync(CreateAppend(otherMachine, "scope-other", 99m, 1), CancellationToken.None);
+        var last = await inputStore.AppendAsync(CreateAppend(machine, "scope-last", 20m, 2), CancellationToken.None);
+        var processor = new MetricAggregationProcessorId($"scope-isolation-{Guid.NewGuid():N}");
+        var early = new MetricAggregationCheckpoint(processor, first.StreamId, other.Position);
+        var late = new MetricAggregationCheckpoint(processor, first.StreamId, last.Position);
+        await store.CommitAsync(new MetricAggregationCommit(processor, null, early, [first, other]), CancellationToken.None);
+        await store.CommitAsync(new MetricAggregationCommit(processor, early, late, [last]), CancellationToken.None);
+
+        foreach (var selected in new[] { machine, otherMachine })
+        {
+            var shift = CreateSnapshotRequest(selected, first, processor, "scope-shift");
+            var day = new OperationalMetricComponentSnapshotRequest(
+                new OperationalMetricEvaluationKey(selected, new OperationalMetricPeriodId.ProductionDay(first.ProductionDayId),
+                    new OperationalMetricDefinitionId("scope-day", "1"), OperationalMetricEvaluationContextKey.Unpartitioned),
+                processor, shift.Operands);
+            foreach (var request in new[] { shift, day })
+            {
+                foreach (var cut in new[] { early, late })
+                {
+                    var full = await store.ReadAtRevisionAsync(request, cut, CancellationToken.None);
+                    var scoped = await store.ReadPeriodScopedSnapshotForQualificationAsync(request, cut, CancellationToken.None);
+                    Assert.Equal(full.Revision, scoped.Revision);
+                    var aggregate = Assert.Single(scoped.Components).Aggregate;
+                    Assert.Equal(Assert.Single(full.Components).Aggregate, aggregate);
+                    Assert.Equal(selected == otherMachine ? 99m : cut == early ? 10m : 30m, aggregate.Value);
+                    Assert.Equal(selected == machine && cut == late ? 2L : 1L, aggregate.InputCount);
+                }
+            }
+        }
+    }
+
+    [Fact]
     public async Task RevisionedSnapshotPreservesDistinctOperandsSharingComponent()
     {
         var machine = new MachineId(Guid.NewGuid());
