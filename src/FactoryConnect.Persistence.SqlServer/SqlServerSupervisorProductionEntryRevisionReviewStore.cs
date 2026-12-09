@@ -86,9 +86,9 @@ public sealed class SqlServerSupervisorProductionEntryRevisionReviewStore
 
     public async Task<IReadOnlyList<SupervisorProductionEntryRevisionReviewRecord>> ListAsync(
         Guid machineId, DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Guid? entryId = null)
     {
-        if (machineId == Guid.Empty || shiftStartsAtUtc.Offset != TimeSpan.Zero ||
+        if (entryId == Guid.Empty || machineId == Guid.Empty || shiftStartsAtUtc.Offset != TimeSpan.Zero ||
             shiftEndsAtUtc.Offset != TimeSpan.Zero || shiftEndsAtUtc <= shiftStartsAtUtc ||
             shiftEndsAtUtc - shiftStartsAtUtc > TimeSpan.FromHours(24))
             throw new ArgumentException("Exact machine and UTC shift are required.");
@@ -103,9 +103,11 @@ public sealed class SqlServerSupervisorProductionEntryRevisionReviewStore
             LEFT JOIN dbo.SupervisorProductionEntryRevisionReview AS r ON r.RevisionId = v.RevisionId
             WHERE e.MachineId = @MachineId
               AND e.ShiftStartsAtUtc = @Starts AND e.ShiftEndsAtUtc = @Ends
+            AND (@EntryId IS NULL OR e.EntryId = @EntryId)
             ORDER BY v.RevisedAtUtc DESC, v.RevisionId DESC;
             """;
         command.Parameters.Add("@MachineId", SqlDbType.UniqueIdentifier).Value = machineId;
+        command.Parameters.Add("@EntryId", SqlDbType.UniqueIdentifier).Value = (object?)entryId ?? DBNull.Value;
         command.Parameters.Add("@Starts", SqlDbType.DateTimeOffset).Value = shiftStartsAtUtc;
         command.Parameters.Add("@Ends", SqlDbType.DateTimeOffset).Value = shiftEndsAtUtc;
         var rows = new List<SupervisorProductionEntryRevisionReviewRecord>();
