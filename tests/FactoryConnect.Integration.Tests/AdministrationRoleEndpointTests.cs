@@ -48,6 +48,12 @@ public sealed class AdministrationRoleEndpointTests
         foreach (var path in new[]
         {
             "/api/admin/v1/roles", "/api/admin/v1/permissions", "/api/admin/v1/audit",
+            "/api/admin/v1/roles?search=gear&active=false&page=2&pageSize=25",
+            "/api/admin/v1/organization/companies?search=gear&active=true",
+            $"/api/admin/v1/organization/sites?parentId={id:D}&search=gear&active=false",
+            "/api/admin/v1/organization/departments?search=gear",
+            "/api/admin/v1/organization/production-lines?active=true",
+            "/api/admin/v1/organization/machines?search=gear&active=false",
             $"/api/admin/v1/roles/{id:D}/permissions", $"/api/admin/v1/users/{id:D}/roles"
         })
         {
@@ -86,6 +92,17 @@ public sealed class AdministrationRoleEndpointTests
                 using var response = await client.SendAsync(request);
                 Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
             }
+            foreach (var catalog in new[] { "roles", "organization/companies", "organization/sites",
+                "organization/departments", "organization/production-lines", "organization/machines" })
+            {
+                foreach (var query in new[] { "search=" + new string('x', 201), "active=invalid", "page=0", "pageSize=101" })
+                {
+                    using var invalid = await client.GetAsync($"/api/admin/v1/{catalog}?{query}");
+                    Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+                }
+            }
+            using var invalidParent = await client.GetAsync($"/api/admin/v1/organization/companies?parentId={id:D}");
+            Assert.Equal(HttpStatusCode.BadRequest, invalidParent.StatusCode);
             using var invalidPage = await client.GetAsync("/api/admin/v1/audit?pageSize=101");
             Assert.Equal(HttpStatusCode.BadRequest, invalidPage.StatusCode);
         }
