@@ -31,7 +31,7 @@ export function SupervisorLocalRevisionPanel({ machineId, entry, startsAtUtc, en
     const value: unknown = await response.json();
     if (!Array.isArray(value)) throw new Error("Invalid revision history");
     setHistory(value as Revision[]);
-    const query = new URLSearchParams({ shiftStartsAtUtc: startsAtUtc, shiftEndsAtUtc: endsAtUtc });
+    const query = new URLSearchParams({ shiftStartsAtUtc: startsAtUtc, shiftEndsAtUtc: endsAtUtc, entryId: entry.entryId });
     const reviewResponse = await fetch(`/api/supervisor/v1/machines/${encodeURIComponent(machineId)}/revision-reviews?${query}`, signal ? { signal } : {});
     if (!reviewResponse.ok) throw new Error(`Revision review history unavailable (HTTP ${reviewResponse.status})`);
     const reviewBody: unknown = await reviewResponse.json();

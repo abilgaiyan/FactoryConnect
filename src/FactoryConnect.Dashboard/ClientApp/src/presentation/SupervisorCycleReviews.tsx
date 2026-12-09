@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 type Scope = { machineId: string; shiftScheduleAssignmentId: string; shiftId: string; startsAtUtc: string; endsAtUtc: string };
 type Revision = { cycleRevisionId: string; revisionNumber: number; idealCycleSeconds: number; productionOrder: string | null; partNumber: string | null; operation: string | null };
@@ -28,13 +28,16 @@ export function SupervisorCycleReviews({scope, history}: {scope: Scope; history:
     return () => controller.abort();
   }, [url, query, refresh]);
   const key = (r: Revision) => JSON.stringify([r.productionOrder,r.partNumber,r.operation]);
-  const byId = new Map(reviews?.map(r => [r.cycleRevisionId,r]));
-  const accepted = new Map<string, Revision>();
-  for (const r of history) if (byId.get(r.cycleRevisionId)?.decision === 0) {
-    const previous = accepted.get(key(r));
-    if (!previous || previous.revisionNumber < r.revisionNumber) accepted.set(key(r),r);
-  }
-  const filtered = history.filter(r => filter === "all" || (filter === "pending" ? !byId.has(r.cycleRevisionId) : byId.get(r.cycleRevisionId)?.decision === (filter === "accepted" ? 0 : 1)));
+  const byId = useMemo(() => new Map(reviews?.map(r => [r.cycleRevisionId,r])), [reviews]);
+  const accepted = useMemo(() => {
+    const result = new Map<string, Revision>();
+    for (const r of history) if (byId.get(r.cycleRevisionId)?.decision === 0) {
+      const previous = result.get(key(r));
+      if (!previous || previous.revisionNumber < r.revisionNumber) result.set(key(r),r);
+    }
+    return result;
+  }, [history, byId]);
+  const filtered = useMemo(() => history.filter(r => filter === "all" || (filter === "pending" ? !byId.has(r.cycleRevisionId) : byId.get(r.cycleRevisionId)?.decision === (filter === "accepted" ? 0 : 1))), [history, filter, byId]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / 25));
   const currentPage = Math.min(page, pageCount - 1);
   async function submit(r: Revision, isAccepted: boolean) {
