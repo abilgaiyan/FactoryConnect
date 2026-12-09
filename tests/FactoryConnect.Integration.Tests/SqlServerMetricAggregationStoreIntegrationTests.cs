@@ -276,6 +276,8 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
         var neverCommittedRevision = new MetricAggregationCheckpoint(processorId, first.StreamId, second.Position);
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(async () => await store.ReadAtRevisionAsync(request, neverCommittedRevision, CancellationToken.None));
         Assert.Equal("Requested historical aggregation revision is not available.", exception.Message);
+        var scopedException = await Assert.ThrowsAsync<InvalidOperationException>(async () => await store.ReadPeriodScopedSnapshotForQualificationAsync(request, neverCommittedRevision, CancellationToken.None));
+        Assert.Equal(exception.Message, scopedException.Message);
     }
 
     [Fact]
