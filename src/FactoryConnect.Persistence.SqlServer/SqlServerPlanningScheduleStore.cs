@@ -21,7 +21,35 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         var revisionId = Guid.NewGuid();
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        foreach (var shift in Deserialize(payload))
+        {
+            await using var scope = connection.CreateCommand();
+            scope.Transaction = transaction;
+            scope.CommandText = """
+                SELECT COUNT_BIG(*) FROM dbo.OrganizationSite s
+                WHERE s.SiteId = @site AND s.IsActive = 1
+                  AND (@line IS NULL OR EXISTS (
+                    SELECT 1 FROM dbo.OrganizationProductionLine l
+                    JOIN dbo.OrganizationDepartment d ON d.DepartmentId = l.DepartmentId
+                    WHERE l.ProductionLineId = @line AND d.SiteId = s.SiteId
+                      AND l.IsActive = 1 AND d.IsActive = 1))
+                  AND (@machine IS NULL OR EXISTS (
+                    SELECT 1 FROM dbo.OrganizationMachine m
+                    JOIN dbo.OrganizationProductionLine l ON l.ProductionLineId = m.ProductionLineId
+                    JOIN dbo.OrganizationDepartment d ON d.DepartmentId = l.DepartmentId
+                    WHERE m.MachineId = @machine AND d.SiteId = s.SiteId
+                      AND (@line IS NULL OR l.ProductionLineId = @line)
+                      AND m.IsActive = 1 AND l.IsActive = 1 AND d.IsActive = 1));
+                """;
+            scope.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = siteId;
+            scope.Parameters.Add("@line", SqlDbType.UniqueIdentifier).Value = (object?)shift.ProductionLineId ?? DBNull.Value;
+            scope.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = (object?)shift.MachineId ?? DBNull.Value;
+            if ((long)(await scope.ExecuteScalarAsync(cancellationToken) ?? 0L) != 1)
+                throw new ArgumentException("Schedule scope does not belong to an active site hierarchy.", nameof(shifts));
+        }
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             INSERT dbo.PlanningScheduleRevision
                 (RevisionId, SiteId, EffectiveFrom, SchedulePayload, CreatedByUserId, CreatedAtUtc)
@@ -35,6 +63,7 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         command.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actorId;
         var created = (DateTime)(await command.ExecuteScalarAsync(cancellationToken)
             ?? throw new InvalidOperationException("Schedule revision was not saved."));
+        await transaction.CommitAsync(cancellationToken);
         return new(revisionId, siteId, effectiveFrom, Deserialize(payload), actorId,
             DateTime.SpecifyKind(created, DateTimeKind.Utc));
     }
