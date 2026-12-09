@@ -68,13 +68,19 @@ internal sealed partial class SqlServerMetricAggregationStore
         {
             var components = new List<OperationalMetricComponent>(request.Operands.Count);
 
+            // Resolve each component once, even when several operands use it.
+            var aggregates = new Dictionary<string, (MetricAggregateValue? Value, string Key)>(StringComparer.Ordinal);
             foreach (var operand in request.Operands)
             {
                 var source = (OperationalMetricOperandSource.Component)operand.Source;
                 MetricAggregateValue? aggregate;
                 string aggregateKey;
 
-                if (string.Equals(
+                if (aggregates.TryGetValue(source.ComponentKey, out var cached))
+                {
+                    (aggregate, aggregateKey) = cached;
+                }
+                else if (string.Equals(
                         source.ComponentKey,
                         MetricInputKeys.ProductionReferenceTime,
                         StringComparison.Ordinal))
@@ -103,6 +109,7 @@ internal sealed partial class SqlServerMetricAggregationStore
                     }
                 }
 
+                aggregates[source.ComponentKey] = (aggregate, aggregateKey);
                 if (aggregate is null)
                 {
                     continue;
