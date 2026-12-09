@@ -95,11 +95,15 @@ internal static class SqlRepositorySchemaDescriptors
             Column("EffectiveFrom", "date"),
             ColumnMax("SchedulePayload", "nvarchar", collation: BinaryCollation),
             Column("CreatedByUserId", "uniqueidentifier"),
+            Column("BootstrapSourceSha256", "binary", 32, isNullable: true),
             new("CreatedAtUtc", "datetime2", null, null, 7, false, null, null)],
         primaryKey: PrimaryKey("PK_PlanningScheduleRevision", "RevisionId"),
         foreignKeys: [ForeignKey("FK_PlanningScheduleRevision_Site", ["SiteId"], "OrganizationSite", ["SiteId"]),
             ForeignKey("FK_PlanningScheduleRevision_User", ["CreatedByUserId"], "LocalUser", ["UserId"])],
-        indexes: [Index("IX_PlanningScheduleRevision_SiteDate", ["SiteId", "EffectiveFrom", "RevisionId"], [])]);
+        indexes: [Index("IX_PlanningScheduleRevision_SiteDate", ["SiteId", "EffectiveFrom", "RevisionId"], []),
+            new SqlIndexDescriptor("UX_PlanningScheduleRevision_BootstrapSite", IsUnique: true, IsEnabled: true,
+                new SqlIndexStructureDescriptor(IsClustered: false, KeyColumns: IndexColumns(["SiteId"]),
+                    IncludedColumns: [], CanonicalFilterDefinition: "([BootstrapSourceSha256] IS NOT NULL)"))]);
 
     private static SqlTableDescriptor AdministrationRole() => Table("AdministrationRole",
         columns: [Column("RoleId", "uniqueidentifier"),
