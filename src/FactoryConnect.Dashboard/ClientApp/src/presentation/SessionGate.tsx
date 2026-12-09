@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent, createContext, useContext, type PropsWithChildren } from "react";
 
-import { UserMaster } from "./UserMaster.tsx";
 
 type Session = { username: string; role: "Administrator" | "Supervisor" | "Manager" };
 
 const SessionRoleContext = createContext<Session["role"] | null>(null);
+const SessionIdentityContext = createContext<{ username: string; endSession: () => void } | null>(null);
+export function useSessionIdentity() { return useContext(SessionIdentityContext); }
 export function useSessionRole() { return useContext(SessionRoleContext); }
 
 function parseSession(value: unknown): Session {
@@ -17,7 +18,6 @@ function parseSession(value: unknown): Session {
 }
 
 export function SessionGate({ children }: PropsWithChildren) {
-  const [showUsers, setShowUsers] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [checking, setChecking] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -56,12 +56,12 @@ export function SessionGate({ children }: PropsWithChildren) {
           if (controller.signal.aborted) return;
           if (current.username !== expectedSession.username || current.role !== expectedSession.role) {
             setSession(null);
-            setShowUsers(false);
+            
             setError("The active account has changed. Please sign in again.");
           }
         } else if (response.status === 401 || response.status === 403) {
           setSession(null);
-          setShowUsers(false);
+          
           setError("Your session has ended. Please sign in again.");
         }
       } catch {
@@ -106,7 +106,7 @@ export function SessionGate({ children }: PropsWithChildren) {
       const response = await fetch("/api/auth/v1/logout", {
         method: "POST", headers: { "X-FC-Request": "logout" }, cache: "no-store",
       });
-      if (response.ok || response.status === 401) { setSession(null); setShowUsers(false); }
+      if (response.ok || response.status === 401) { setSession(null);  }
       else setError("Sign-out failed. Please retry.");
     } catch {
       setError("Sign-out failed. Please retry.");
@@ -118,11 +118,10 @@ export function SessionGate({ children }: PropsWithChildren) {
   if (checking) return <p role="status">Checking session…</p>;
   if (session) return <>
     <div className="session-bar"><span>{session.username} · {session.role}</span>
-      {session.role === "Administrator" && <button type="button" onClick={() => setShowUsers(value => !value)}>{showUsers ? "Dashboard" : "User Master"}</button>}
       <button type="button" disabled={busy} onClick={() => void logout()}>Sign out</button>
       {error && <p role="alert">{error}</p>}
     </div>
-    {showUsers && session.role === "Administrator" ? <UserMaster currentUsername={session.username} onSessionEnded={() => { setSession(null); setShowUsers(false); setPassword(""); setError("Please sign in again."); }} /> : <SessionRoleContext.Provider value={session.role}>{children}</SessionRoleContext.Provider>}
+    <SessionIdentityContext.Provider value={{ username: session.username, endSession: () => { setSession(null); setPassword(""); setError("Please sign in again."); } }}><SessionRoleContext.Provider value={session.role}>{children}</SessionRoleContext.Provider></SessionIdentityContext.Provider>
   </>;
   return <main className="session-login">
     <form onSubmit={event => void login(event)}>

@@ -35,6 +35,123 @@ app.MapPut("/api/auth/v1/users/{userId:guid}/access", (Guid userId, HttpContext 
     gateway.ForwardAsync(context, $"api/auth/v1/users/{userId:D}/access", HttpMethod.Put));
 app.MapPut("/api/auth/v1/users/{userId:guid}/password", (Guid userId, HttpContext context, ReportingGateway gateway) =>
     gateway.ForwardAsync(context, $"api/auth/v1/users/{userId:D}/password", HttpMethod.Put));
+string[] administrationGetPostMethods = ["GET", "POST"];
+string[] administrationGetMethods = ["GET"];
+string[] administrationPutMethods = ["PUT"];
+string[] administrationPutGetMethods = ["PUT", "GET"];
+string[] administrationPutDeleteMethods = ["PUT", "DELETE"];
+// Explicit administration allowlist; upstream enforces AdministratorWrite and write intent.
+app.MapMethods("/api/admin/v1/roles", administrationGetPostMethods, (HttpContext context, ReportingGateway gateway) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, "api/admin/v1/roles" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/permissions", administrationGetMethods, (HttpContext context, ReportingGateway gateway) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, "api/admin/v1/permissions" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/roles/{roleId:guid}", administrationPutMethods, (HttpContext context, ReportingGateway gateway, Guid roleId) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, $"api/admin/v1/roles/{roleId:D}" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/roles/{roleId:guid}/permissions", administrationPutGetMethods, (HttpContext context, ReportingGateway gateway, Guid roleId) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, $"api/admin/v1/roles/{roleId:D}/permissions" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/users/{userId:guid}/roles/{roleId:guid}", administrationPutDeleteMethods, (HttpContext context, ReportingGateway gateway, Guid userId, Guid roleId) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, $"api/admin/v1/users/{userId:D}/roles/{roleId:D}" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/users/{userId:guid}/roles", administrationGetMethods, (HttpContext context, ReportingGateway gateway, Guid userId) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, $"api/admin/v1/users/{userId:D}/roles" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/audit/organization", administrationGetMethods, (HttpContext context, ReportingGateway gateway) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, "api/admin/v1/audit/organization" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/audit/machine-access", administrationGetMethods, (HttpContext context, ReportingGateway gateway) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, "api/admin/v1/audit/machine-access" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/audit", administrationGetMethods, (HttpContext context, ReportingGateway gateway) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, "api/admin/v1/audit" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/organization/companies", administrationGetPostMethods, (HttpContext context, ReportingGateway gateway) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, "api/admin/v1/organization/companies" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/organization/sites", administrationGetPostMethods, (HttpContext context, ReportingGateway gateway) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, "api/admin/v1/organization/sites" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/organization/departments", administrationGetPostMethods, (HttpContext context, ReportingGateway gateway) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, "api/admin/v1/organization/departments" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/organization/production-lines", administrationGetPostMethods, (HttpContext context, ReportingGateway gateway) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, "api/admin/v1/organization/production-lines" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/organization/machines", administrationGetPostMethods, (HttpContext context, ReportingGateway gateway) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, "api/admin/v1/organization/machines" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/organization/companies/{id:guid}", administrationPutMethods, (HttpContext context, ReportingGateway gateway, Guid id) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, $"api/admin/v1/organization/companies/{id:D}" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/organization/sites/{id:guid}", administrationPutMethods, (HttpContext context, ReportingGateway gateway, Guid id) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, $"api/admin/v1/organization/sites/{id:D}" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/organization/departments/{id:guid}", administrationPutMethods, (HttpContext context, ReportingGateway gateway, Guid id) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, $"api/admin/v1/organization/departments/{id:D}" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/organization/production-lines/{id:guid}", administrationPutMethods, (HttpContext context, ReportingGateway gateway, Guid id) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, $"api/admin/v1/organization/production-lines/{id:D}" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/organization/machines/{id:guid}", administrationPutMethods, (HttpContext context, ReportingGateway gateway, Guid id) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, $"api/admin/v1/organization/machines/{id:D}" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/users/{userId:guid}/machines/{machineId:guid}", administrationPutDeleteMethods, (HttpContext context, ReportingGateway gateway, Guid userId, Guid machineId) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, $"api/admin/v1/users/{userId:D}/machines/{machineId:D}" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+app.MapMethods("/api/admin/v1/users/{userId:guid}/machines", administrationGetMethods, (HttpContext context, ReportingGateway gateway, Guid userId) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, $"api/admin/v1/users/{userId:D}/machines" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+});
+
+app.MapGet("/api/auth/v1/visible-machines", (HttpContext context, ReportingGateway gateway) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, "api/auth/v1/visible-machines", HttpMethod.Get);
+});
 app.MapGet("/api/auth/v1/me", (HttpContext context, ReportingGateway gateway) =>
     gateway.ForwardAsync(context, "api/auth/v1/me", HttpMethod.Get));
 app.MapPost("/api/auth/v1/logout", (HttpContext context, ReportingGateway gateway) =>
@@ -307,10 +424,19 @@ app.MapGet("/health/ready", (IWebHostEnvironment environment) =>
         : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 });
 
-app.MapGet("/dashboard/config", (IOptions<DashboardOptions> options) =>
+app.MapGet("/dashboard/config", async (IOptions<DashboardOptions> options, HttpContext context, IConfiguration configuration, ReportingGateway gateway) =>
 {
+    context.Response.Headers.CacheControl = "no-store";
     var dashboard = options.Value;
+    HashSet<Guid>? allowed = null;
+    var scope = await gateway.ReadVisibleMachineScopeAsync(context);
+    if (scope is not { Enforced: not null, MachineIds: not null } ||
+        (configuration.GetValue<bool>("Administration:EnforceMachineAccess") && scope.Enforced != true))
+        return (IResult)Results.Problem(statusCode: 403, title: "Machine configuration scope unavailable");
+    if (scope.Enforced == true)
+        allowed = scope.MachineIds.ToHashSet();
     var sources = dashboard.Sources
+        .Where(source => allowed is null || allowed.Contains(source.MachineId))
         .OrderBy(static source => source.DisplayOrder)
         .ThenBy(static source => source.GroupName, StringComparer.Ordinal)
         .ThenBy(static source => source.DisplayName, StringComparer.Ordinal)
@@ -331,7 +457,7 @@ app.MapGet("/dashboard/config", (IOptions<DashboardOptions> options) =>
         checked((int)dashboard.RequestTimeout.TotalMilliseconds),
         sources,
         1,
-        DashboardMachineProfileAdapter.Project(dashboard)));
+        DashboardMachineProfileAdapter.Project(dashboard).Where(profile => allowed is null || allowed.Contains(profile.MachineId)).ToArray()));
 });
 
 app.MapPost('/' + shiftReportingPath, (HttpContext context, ReportingGateway gateway) =>

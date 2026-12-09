@@ -53,21 +53,27 @@ public sealed class SqlServerPartMasterStore(string connectionString)
         await transaction.CommitAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<PartMasterRecord>> ListAsync(bool activeOnly, int offset, int limit,
-        CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<PartMasterRecord>> ListAsync(bool activeOnly, int offset, int limit, CancellationToken cancellationToken = default) =>
+        ListAsync(activeOnly, offset, limit, null, null, cancellationToken);
+
+    public async Task<IReadOnlyList<PartMasterRecord>> ListAsync(bool activeOnly, int offset, int limit, string? search, bool? active, CancellationToken cancellationToken = default)
     {
-        if (offset < 0 || limit is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(limit));
+        if (offset < 0 || limit is < 1 or > 100 || search?.Length > 200) throw new ArgumentOutOfRangeException(nameof(limit));
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT PartNumber, DisplayName, Description, IdealCycleSeconds, IsActive
             FROM dbo.PartMaster WHERE (@ActiveOnly=0 OR IsActive=1)
+            AND (@Status IS NULL OR IsActive=@Status)
+            AND (@Search IS NULL OR CHARINDEX(@Search, PartNumber COLLATE Latin1_General_100_CI_AS)>0 OR CHARINDEX(@Search, DisplayName COLLATE Latin1_General_100_CI_AS)>0)
             ORDER BY PartNumber OFFSET @Offset ROWS FETCH NEXT @Limit ROWS ONLY;
             """;
         command.Parameters.Add("@ActiveOnly", SqlDbType.Bit).Value = activeOnly;
         command.Parameters.Add("@Offset", SqlDbType.Int).Value = offset;
         command.Parameters.Add("@Limit", SqlDbType.Int).Value = limit;
+        command.Parameters.Add("@Search", SqlDbType.NVarChar, 200).Value = string.IsNullOrWhiteSpace(search) ? DBNull.Value : search.Trim();
+        command.Parameters.Add("@Status", SqlDbType.Bit).Value = (object?)active ?? DBNull.Value;
         var rows = new List<PartMasterRecord>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
