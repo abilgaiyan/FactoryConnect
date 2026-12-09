@@ -306,6 +306,25 @@ jobs:
           --filter "FullyQualifiedName~Gg003SqlHistoricalReaderAcceptanceTests"
           --logger "console;verbosity=normal"
 
+      - name: Measure P075 historical reporting read growth
+        run: >-
+          dotnet test tests/FactoryConnect.Integration.Tests/FactoryConnect.Integration.Tests.csproj
+          --configuration Release
+          --no-build
+          --filter "FullyQualifiedName~HistoricalReaderReportsSyntheticPeriodReadMeasurements"
+          --logger "console;verbosity=detailed"
+          --logger "trx;LogFileName=p075-historical-read.trx"
+          --results-directory TestResults/P075HistoricalRead
+
+      - name: Retain P075 historical read measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 14
+          name: p075-historical-read-measurements
+          path: TestResults/P075HistoricalRead
+          if-no-files-found: warn
+
       - name: Test SQL Server integration suite
         run: >-
           dotnet test tests/FactoryConnect.Integration.Tests/FactoryConnect.Integration.Tests.csproj
