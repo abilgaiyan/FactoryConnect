@@ -8,9 +8,24 @@ namespace FactoryConnect.Persistence.SqlServer;
 
 internal sealed partial class SqlServerMetricAggregationStore
 {
-    public async ValueTask<OperationalMetricComponentSnapshot> ReadAtRevisionAsync(
+    public ValueTask<OperationalMetricComponentSnapshot> ReadAtRevisionAsync(
         OperationalMetricComponentSnapshotRequest request,
         MetricAggregationCheckpoint requiredRevision,
+        CancellationToken cancellationToken) =>
+        ReadHistoricalSnapshotAsync(request, requiredRevision, false, cancellationToken);
+
+    // Qualification only: period equivalence does not prove integrity of excluded history.
+    // Production retains full-cut validation until a durable integrity authority is established.
+    internal ValueTask<OperationalMetricComponentSnapshot> ReadPeriodScopedSnapshotForQualificationAsync(
+        OperationalMetricComponentSnapshotRequest request,
+        MetricAggregationCheckpoint requiredRevision,
+        CancellationToken cancellationToken) =>
+        ReadHistoricalSnapshotAsync(request, requiredRevision, true, cancellationToken);
+
+    private async ValueTask<OperationalMetricComponentSnapshot> ReadHistoricalSnapshotAsync(
+        OperationalMetricComponentSnapshotRequest request,
+        MetricAggregationCheckpoint requiredRevision,
+        bool periodScoped,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -54,12 +69,16 @@ internal sealed partial class SqlServerMetricAggregationStore
             processor.Value.StreamRowId,
             requiredRevision.Position,
             cancellationToken,
+            exactShift: periodScoped && request.EvaluationKey.PeriodId is OperationalMetricPeriodId.Shift shift ? shift.ShiftOccurrenceId : null,
+            exactDay: periodScoped && request.EvaluationKey.PeriodId is OperationalMetricPeriodId.ProductionDay day ? day.ProductionDayId : null,
             retainInput: input =>
             {
                 if (input.Position.Value == 0 || input.Position > requiredRevision.Position)
                     throw new InvalidDataException("Contribution outside the committed cut.");
-                accumulator.Append(input);
-                return BelongsToPeriod(input, request.EvaluationKey.PeriodId);
+                var belongs = BelongsToPeriod(input, request.EvaluationKey.PeriodId);
+                if (!periodScoped || belongs)
+                    accumulator.Append(input);
+                return belongs;
             });
         // The immutable cut is fully materialized; return the connection to the pool
         // before reference-time resolution opens its own SQL connections.
@@ -253,7 +272,8 @@ internal sealed partial class SqlServerMetricAggregationStore
         MachineId? quantityMachine = null,
         MetricInputPosition? previousQuantityPosition = null,
         ShiftOccurrenceId? exactShift = null,
-        Func<PositionedMetricInputFact, bool>? retainInput = null)
+        Func<PositionedMetricInputFact, bool>? retainInput = null,
+        ProductionDayId? exactDay = null)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -291,7 +311,14 @@ internal sealed partial class SqlServerMetricAggregationStore
                 "AND f.OccurrenceSiteId = @ShiftSite AND f.OccurrenceShiftScheduleAssignmentId = @ShiftAssignment " +
                 "AND f.OccurrenceShiftId = @ShiftId AND f.OccurrenceStartsAtUtc = @ShiftStart " +
                 "AND f.OccurrenceEndsAtUtc = @ShiftEnd ") +
+            (exactDay is null ? "" :
+                "AND f.ProductionDaySiteId = @DaySite AND f.ProductionBusinessDate = @DayDate ") +
             "ORDER BY c.Position ASC;";
+        if (exactDay is { } day)
+        {
+            command.Parameters.Add("@DaySite", SqlDbType.NVarChar, -1).Value = day.SiteId.Value;
+            command.Parameters.Add("@DayDate", SqlDbType.Date).Value = day.BusinessDate.ToDateTime(TimeOnly.MinValue);
+        }
         if (exactShift is { } shift)
         {
             command.Parameters.Add("@ShiftSite", SqlDbType.NVarChar, -1).Value = shift.SiteId.Value;

@@ -276,6 +276,8 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
         var neverCommittedRevision = new MetricAggregationCheckpoint(processorId, first.StreamId, second.Position);
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(async () => await store.ReadAtRevisionAsync(request, neverCommittedRevision, CancellationToken.None));
         Assert.Equal("Requested historical aggregation revision is not available.", exception.Message);
+        var scopedException = await Assert.ThrowsAsync<InvalidOperationException>(async () => await store.ReadPeriodScopedSnapshotForQualificationAsync(request, neverCommittedRevision, CancellationToken.None));
+        Assert.Equal(exception.Message, scopedException.Message);
     }
 
     [Fact]
@@ -307,6 +309,24 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
         var component = Assert.Single(snapshot.Components);
         Assert.Equal(17m, component.Aggregate.Value);
         Assert.Equal(1L, component.Aggregate.InputCount);
+        var dayRequest = new OperationalMetricComponentSnapshotRequest(
+            new OperationalMetricEvaluationKey(machine, new OperationalMetricPeriodId.ProductionDay(day),
+                new OperationalMetricDefinitionId("paged-day-cut", "1"), OperationalMetricEvaluationContextKey.Unpartitioned),
+            processor, request.Operands);
+        foreach (var periodRequest in new[] { request, dayRequest })
+        {
+            foreach (var cut in new[] { early, late })
+            {
+                var full = await store.ReadAtRevisionAsync(periodRequest, cut, CancellationToken.None);
+                var scoped = await store.ReadPeriodScopedSnapshotForQualificationAsync(periodRequest, cut, CancellationToken.None);
+                Assert.Equal(full.Revision, scoped.Revision);
+                Assert.Equal(full.Components.Count, scoped.Components.Count);
+                if (cut == early)
+                    Assert.Empty(scoped.Components);
+                else
+                    Assert.Equal(Assert.Single(full.Components).Aggregate, Assert.Single(scoped.Components).Aggregate);
+            }
+        }
     }
 
     [Fact]
