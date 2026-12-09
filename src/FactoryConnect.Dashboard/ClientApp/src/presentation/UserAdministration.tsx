@@ -14,8 +14,8 @@ const base = "/api/auth/v1/users";
 const pageSize = 25;
 
 export default function UserAdministration() {
-  const [machineUser, setMachineUser] = useState<User | null>(null);
-  const [assignmentUser, setAssignmentUser] = useState<User | null>(null);
+  const [view, setView] = useState<"list" | "create" | "detail">("list");
+  const [tab, setTab] = useState<"account" | "roles" | "machines" | "password">("account");
   const [users, setUsers] = useState<User[] | null>(null);
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
@@ -75,6 +75,7 @@ export default function UserAdministration() {
       });
       if (!response.ok) throw new Error(response.status === 409 ? "Account conflict. Refresh and check the account details." : `Unable to save user (HTTP ${response.status}).`);
       select(null, "create");
+      setView("list");
       setNotice(mode === "password" ? "Password reset. Existing sessions are invalidated; sign in again if needed." : "User saved.");
       setRevision(value => value + 1);
     } catch (cause) {
@@ -84,19 +85,31 @@ export default function UserAdministration() {
       setSaving(false);
     }
   }
-  return <section aria-label="User administration">
-    <h2>Users</h2>
-    <form onSubmit={save} aria-label="User account editor">
+  if (view !== "list") return <section aria-label="User details">
+    <button type="button" disabled={saving} onClick={() => { select(null, "create"); setView("list"); }}>Back to users</button>
+    <h2>{view === "create" ? "Add user" : selected?.username}</h2>
+    {view === "detail" && selected && <nav aria-label="User detail sections" className="supervisor-workspace-tabs">
+      {([["account", "Account"], ["roles", "Roles"], ["machines", "Machine access"], ["password", "Reset password"]] as const).map(([id,label]) => <button key={id} type="button" disabled={saving} aria-pressed={tab === id} onClick={() => { select(selected, id === "password" ? "password" : "access"); setTab(id); }}>{label}</button>)}
+    </nav>}
+    {view === "detail" && selected && tab === "roles" ? <UserRoleAssignments key={selected.userId} user={selected} close={() => setTab("account")} /> :
+      view === "detail" && selected && tab === "machines" ? <UserMachineAssignments key={selected.userId} user={selected} close={() => setTab("account")} /> :
+      <form onSubmit={save} aria-label="User account editor">
       <h3>{mode === "create" ? "Create user" : mode === "access" ? `Edit access: ${username}` : `Reset password: ${username}`}</h3>
       {mode === "create" && <label>Username <input required minLength={3} maxLength={64} pattern="[A-Za-z0-9._-]+" value={username} disabled={saving} onChange={event => setUsername(event.currentTarget.value)} /></label>}
       {mode !== "password" && <label>Account role <select value={role} disabled={saving} onChange={event => setRole(event.currentTarget.value)}>{roles.map(value => <option key={value}>{value}</option>)}</select></label>}
       {mode === "access" && <label><input type="checkbox" checked={active} disabled={saving} onChange={event => setActive(event.currentTarget.checked)} /> Active</label>}
       {mode !== "access" && <label>Password <input type="password" autoComplete="new-password" required minLength={14} maxLength={256} value={password} disabled={saving} onChange={event => setPassword(event.currentTarget.value)} /></label>}
       <button type="submit" disabled={saving}>{saving ? "Saving…" : mode === "create" ? "Create user" : mode === "access" ? "Save access" : "Reset password"}</button>
-      {mode !== "create" && <button type="button" disabled={saving} onClick={() => select(null, "create")}>Cancel</button>}
+      <button type="button" disabled={saving} onClick={() => { select(null, "create"); setView("list"); }}>Cancel</button>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-    </form>
+    </form>}
+  </section>;
+  return <section aria-label="User administration">
+    <h2>Users</h2>
+    <button type="button" onClick={() => { select(null, "create"); setView("create"); }}>Add user</button>
+    {notice && <p role="status">{notice}</p>}
+
     <button type="button" onClick={() => setRevision(value => value + 1)}>Refresh users</button>
     {loadingError && <p role="alert">{loadingError}</p>}
     {!users && !loadingError && <p role="status">Loading users…</p>}
@@ -104,12 +117,11 @@ export default function UserAdministration() {
       <table><thead><tr><th scope="col">Username</th><th scope="col">Account role</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
         <tbody>{users.slice((page - 1) * pageSize, page * pageSize).map(user => <tr key={user.userId}>
           <td>{user.username}</td><td>{user.role}</td><td>{user.isActive ? "Active" : "Inactive"}</td>
-          <td><button type="button" disabled={saving} onClick={() => select(user, "access")}>Edit access</button> <button type="button" disabled={saving} onClick={() => select(user, "password")}>Reset password</button> <button type="button" onClick={() => { setMachineUser(null); setAssignmentUser(user); }}>Roles for {user.username}</button> <button type="button" onClick={() => { setAssignmentUser(null); setMachineUser(user); }}>Machines for {user.username}</button></td>
+          <td><button type="button" onClick={() => { select(user, "access"); setTab("account"); setView("detail"); }}>View / edit</button></td>
         </tr>)}</tbody></table>
       {users.length === 0 && <p>No users found.</p>}
       <nav aria-label="User pagination"><button type="button" disabled={page === 1} onClick={() => setPage(value => value - 1)}>Previous</button><span>Page {page}</span><button type="button" disabled={page * pageSize >= users.length} onClick={() => setPage(value => value + 1)}>Next</button></nav>
     </>}
-    {machineUser && <UserMachineAssignments key={machineUser.userId} user={machineUser} close={() => setMachineUser(null)} />}
-    {assignmentUser && <UserRoleAssignments key={assignmentUser.userId} user={assignmentUser} close={() => setAssignmentUser(null)} />}
+
   </section>;
 }
