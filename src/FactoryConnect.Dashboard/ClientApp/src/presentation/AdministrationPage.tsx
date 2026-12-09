@@ -1,3 +1,4 @@
+import type { DashboardRuntimeSource } from "../application/runtime-configuration.ts";
 import { type FormEvent, useEffect, useState } from "react";
 import "./supervisor-preview.css";
 import "./administration.css";
@@ -24,7 +25,7 @@ const sections = [
   ["users", "Users & machine access"], ["roles", "Roles & permissions"], ["audit", "Audit history"],
 ] as const;
 
-export default function AdministrationPage() {
+export default function AdministrationPage({ sources }: { sources: readonly DashboardRuntimeSource[] }) {
   const [section, setSection] = useState<string>("companies");
   return <section className="supervisor-preview administration-workspace" aria-label="Administration workspace">
     <h1>Administration</h1>
@@ -33,7 +34,7 @@ export default function AdministrationPage() {
         {sections.map(([id, label]) => <button key={id} type="button" aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>{label}</button>)}
       </nav>
       <div className="administration-content">
-        {section === "users" ? <UserAdministration /> : section === "roles" ? <Roles /> : section === "audit" ? <><h2>Audit history</h2><AdministrationAudit /><AdditionalAdministrationAudit /></> : <OrganizationMasters key={section} level={section} />}
+        {section === "users" ? <UserAdministration /> : section === "roles" ? <Roles /> : section === "audit" ? <><h2>Audit history</h2><AdministrationAudit /><AdditionalAdministrationAudit /></> : <OrganizationMasters key={section} level={section} sources={sources} />}
       </div>
     </div>
   </section>;

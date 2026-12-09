@@ -1,3 +1,4 @@
+import type { DashboardRuntimeSource } from "../application/runtime-configuration.ts";
 import { type FormEvent, useEffect, useState } from "react";
 
 interface Entity { id: string; parentId: string | null; code: string; displayName: string; isActive: boolean }
@@ -27,7 +28,7 @@ function useEntities(level: string, page: number, revision: number, parentId?: s
   return { data, error };
 }
 
-function Master({ level, title, parent }: { level: string; title: string; parent?: Entity }) {
+function Master({ level, title, parent, sources }: { level: string; title: string; parent?: Entity; sources: readonly DashboardRuntimeSource[] }) {
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
   const [pageSize, setPageSize] = useState(25);
@@ -41,13 +42,14 @@ function Master({ level, title, parent }: { level: string; title: string; parent
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [failure, setFailure] = useState("");
+  const configuredMachines = [...new Map(sources.filter(source => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(source.machineId)).map(source => [source.machineId.toLowerCase(), source])).values()];
   function select(entity: Entity | null) {
     setEditing(entity); setMachineId(entity?.id ?? ""); setCode(entity?.code ?? ""); setName(entity?.displayName ?? "");
     setActive(entity?.isActive ?? true); setMessage(""); setFailure("");
   }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !code.trim() || !name.trim()) return;
+    if (saving || !code.trim() || !name.trim() || (level === "machines" && !editing && !configuredMachines.some(source => source.machineId === machineId))) return;
     setSaving(true); setFailure(""); setMessage("");
     try {
       const response = await fetch(`${base}/${level}${editing ? "/" + encodeURIComponent(editing.id) : ""}`, {
@@ -68,11 +70,18 @@ function Master({ level, title, parent }: { level: string; title: string; parent
       <dl><dt>Code</dt><dd>{editing.code}</dd><dt>Name</dt><dd>{editing.displayName}</dd><dt>Status</dt><dd>{editing.isActive ? "Active" : "Inactive"}</dd></dl>
       <button type="button" onClick={() => setView("edit")}>Edit</button>
     </> : <form onSubmit={save}>
-      {level === "machines" && <label>Existing machine ID (GUID) <input required pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" value={machineId} disabled={saving || editing !== null} onChange={event => setMachineId(event.currentTarget.value)} /></label>}
+      {level === "machines" && !editing && <>
+        <label>Configured machine<select required value={machineId} disabled={saving} onChange={event => {
+          const source = configuredMachines.find(item => item.machineId === event.currentTarget.value);
+          setMachineId(source?.machineId ?? ""); setName(source?.displayName ?? ""); setCode("");
+        }}><option value="">Select machine</option>{configuredMachines.map(source => <option key={source.machineId} value={source.machineId}>{source.displayName} — {source.siteId} / {source.productionLineId}</option>)}</select></label>
+        {configuredMachines.length === 0 && <p role="status">No visible configured machines are available. Review dashboard configuration and machine access before registration.</p>}
+      </>}
+
       <label>Code <input required maxLength={64} value={code} disabled={saving} onChange={event => setCode(event.currentTarget.value)} /></label>
       <label>Name <input required maxLength={200} value={name} disabled={saving} onChange={event => setName(event.currentTarget.value)} /></label>
       <label><input type="checkbox" checked={active} disabled={saving} onChange={event => setActive(event.currentTarget.checked)} /> Active</label>
-      <button type="submit" disabled={saving || !code.trim() || !name.trim()}>{saving ? "Saving…" : "Save"}</button>
+      <button type="submit" disabled={saving || !code.trim() || !name.trim() || (level === "machines" && !machineId)}>{saving ? "Saving…" : "Save"}</button>
       <button type="button" disabled={saving} onClick={() => { select(null); setView("list"); }}>Cancel</button>
       {failure && <p role="alert">{failure}</p>}{message && <p role="status">{message}</p>}
     </form>}
@@ -104,12 +113,12 @@ const levels = [
   { id: "machines", title: "Machine" },
 ];
 
-function ParentPicker({ index, target, parent }: { index: number; target: number; parent?: Entity }) {
+function ParentPicker({ index, target, parent, sources }: { index: number; target: number; parent?: Entity; sources: readonly DashboardRuntimeSource[] }) {
   const definition = levels[index]!;
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Entity | null>(null);
   const { data, error } = useEntities(definition.id, page, 0, parent?.id, 25, index !== target);
-  if (index === target) return <Master level={definition.id} title={definition.title} {...(parent ? { parent } : {})} />;
+  if (index === target) return <Master sources={sources} level={definition.id} title={definition.title} {...(parent ? { parent } : {})} />;
   return <>
     <div className="administration-parent">
       <label>{definition.title}
@@ -127,15 +136,15 @@ function ParentPicker({ index, target, parent }: { index: number; target: number
       {!data && !error && <p role="status">Loading…</p>}
       {data?.items.length === 0 && <p>No {definition.title.toLowerCase()} records. Create one in Administration first.</p>}
     </div>
-    {selected ? <ParentPicker key={selected.id} index={index + 1} target={target} parent={selected} /> : <p>Select a {definition.title.toLowerCase()} to continue.</p>}
+    {selected ? <ParentPicker sources={sources} key={selected.id} index={index + 1} target={target} parent={selected} /> : <p>Select a {definition.title.toLowerCase()} to continue.</p>}
   </>;
 }
 
-export default function OrganizationMasters({ level }: { level: string }) {
+export default function OrganizationMasters({ level, sources }: { level: string; sources: readonly DashboardRuntimeSource[] }) {
   const target = levels.findIndex(item => item.id === level);
   if (target < 0) return null;
   return <section aria-label="Organization masters">
     <h2>{levels[target]!.title} master</h2>
-    <ParentPicker index={0} target={target} />
+    <ParentPicker sources={sources} index={0} target={target} />
   </section>;
 }
