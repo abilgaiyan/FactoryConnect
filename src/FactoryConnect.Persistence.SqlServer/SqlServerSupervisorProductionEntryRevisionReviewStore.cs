@@ -84,9 +84,14 @@ public sealed class SqlServerSupervisorProductionEntryRevisionReviewStore
         return inserted;
     }
 
+    public Task<IReadOnlyList<SupervisorProductionEntryRevisionReviewRecord>> ListAsync(
+        Guid machineId, DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
+        CancellationToken cancellationToken = default) =>
+        ListAsync(machineId, shiftStartsAtUtc, shiftEndsAtUtc, null, cancellationToken);
+
     public async Task<IReadOnlyList<SupervisorProductionEntryRevisionReviewRecord>> ListAsync(
         Guid machineId, DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
-        CancellationToken cancellationToken = default, Guid? entryId = null)
+        Guid? entryId, CancellationToken cancellationToken = default)
     {
         if (entryId == Guid.Empty || machineId == Guid.Empty || shiftStartsAtUtc.Offset != TimeSpan.Zero ||
             shiftEndsAtUtc.Offset != TimeSpan.Zero || shiftEndsAtUtc <= shiftStartsAtUtc ||
