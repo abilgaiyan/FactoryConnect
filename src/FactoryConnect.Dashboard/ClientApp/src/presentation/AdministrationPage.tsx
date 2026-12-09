@@ -46,6 +46,8 @@ function Roles() {
   const [permissionRole, setPermissionRole] = useState<Role | null>(null);
   const [view, setView] = useState<"list" | "add" | "edit" | "detail">("list");
   const [pageSize, setPageSize] = useState(25);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
   const [data, setData] = useState<RolePage | null>(null);
   const [error, setError] = useState("");
@@ -94,7 +96,10 @@ function Roles() {
     setError("");
     void (async () => {
       try {
-        const response = await fetch(`/api/admin/v1/roles?page=${page}&pageSize=${pageSize}`, {
+        const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+        if (search.trim()) query.set("search", search.trim());
+        if (status) query.set("active", status);
+        const response = await fetch(`/api/admin/v1/roles?${query}`, {
           credentials: "same-origin", cache: "no-store", signal: controller.signal,
         });
         if (!response.ok) throw new Error(`Unable to load roles (HTTP ${response.status}).`);
@@ -105,7 +110,7 @@ function Roles() {
       }
     })();
     return () => controller.abort();
-  }, [page, revision, pageSize]);
+  }, [page, revision, pageSize, search, status]);
   if (view === "detail" && permissionRole) return <section aria-label="Role details">
     <h2>{permissionRole.roleName}</h2>
     <p>{permissionRole.isSystem ? "Protected system role" : "Custom role"} · {permissionRole.isActive ? "Active" : "Inactive"}</p>
@@ -127,7 +132,9 @@ function Roles() {
   return <section aria-label="Roles and permissions">
     <h2>Roles</h2>
     <button type="button" onClick={() => { selectRole(null); setView("add"); }}>Add role</button>
-    <label>Rows per page<select value={pageSize} onChange={event => { setPageSize(Number(event.currentTarget.value)); setPage(1); }}>{[25,50,100].map(size => <option key={size} value={size}>{size}</option>)}</select></label>
+    <label>Search<input type="search" maxLength={200} value={search} onChange={event => { setSearch(event.currentTarget.value); setPage(1); }} /></label>
+      <label>Status<select value={status} onChange={event => { setStatus(event.currentTarget.value); setPage(1); }}><option value="">All</option><option value="true">Active</option><option value="false">Inactive</option></select></label>
+      <label>Rows per page<select value={pageSize} onChange={event => { setPageSize(Number(event.currentTarget.value)); setPage(1); }}>{[25,50,100].map(size => <option key={size} value={size}>{size}</option>)}</select></label>
     {notice && <p role="status">{notice}</p>}
 
     <button type="button" onClick={() => setRevision(value => value + 1)}>Refresh</button>

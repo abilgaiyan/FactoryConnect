@@ -4,7 +4,7 @@ import { type FormEvent, useEffect, useState } from "react";
 interface Entity { id: string; parentId: string | null; code: string; displayName: string; isActive: boolean }
 interface Page { items: Entity[]; hasMore: boolean }
 const base = "/api/admin/v1/organization";
-function useEntities(level: string, page: number, revision: number, parentId?: string, pageSize = 25, enabled = true) {
+function useEntities(level: string, page: number, revision: number, parentId?: string, pageSize = 25, enabled = true, search = "", status = "") {
   const [data, setData] = useState<Page | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -12,6 +12,8 @@ function useEntities(level: string, page: number, revision: number, parentId?: s
     const controller = new AbortController();
     setData(null); setError("");
     const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    if (search.trim()) query.set("search", search.trim());
+    if (status) query.set("active", status);
     if (parentId) query.set("parentId", parentId);
     void (async () => {
       try {
@@ -24,7 +26,7 @@ function useEntities(level: string, page: number, revision: number, parentId?: s
       }
     })();
     return () => controller.abort();
-  }, [level, page, revision, parentId, pageSize, enabled]);
+  }, [level, page, revision, parentId, pageSize, enabled, search, status]);
   return { data, error };
 }
 
@@ -33,7 +35,9 @@ function Master({ level, title, parent, sources }: { level: string; title: strin
   const [revision, setRevision] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [view, setView] = useState<"list" | "add" | "edit" | "detail">("list");
-  const { data, error } = useEntities(level, page, revision, parent?.id, pageSize);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const { data, error } = useEntities(level, page, revision, parent?.id, pageSize, true, search, status);
   const [editing, setEditing] = useState<Entity | null>(null);
   const [machineId, setMachineId] = useState("");
   const [code, setCode] = useState("");
@@ -91,6 +95,8 @@ function Master({ level, title, parent, sources }: { level: string; title: strin
     <div className="administration-toolbar">
       <button type="button" onClick={() => { select(null); setView("add"); }}>Add {title.toLowerCase()}</button>
       <button type="button" onClick={() => setRevision(value => value + 1)}>Refresh</button>
+      <label>Search<input type="search" maxLength={200} value={search} onChange={event => { setSearch(event.currentTarget.value); setPage(1); }} /></label>
+      <label>Status<select value={status} onChange={event => { setStatus(event.currentTarget.value); setPage(1); }}><option value="">All</option><option value="true">Active</option><option value="false">Inactive</option></select></label>
       <label>Rows per page<select value={pageSize} onChange={event => { setPageSize(Number(event.currentTarget.value)); setPage(1); }}>{[25,50,100].map(size => <option key={size} value={size}>{size}</option>)}</select></label>
     </div>
     {message && <p role="status">{message}</p>}

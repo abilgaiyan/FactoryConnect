@@ -6,12 +6,12 @@ internal static class AdministrationRoles
 {
     internal static void MapAdministrationRoles(this WebApplication app)
     {
-        app.MapGet("/api/admin/v1/roles", async (int? page, int? pageSize, IConfiguration config, HttpContext http) =>
+        app.MapGet("/api/admin/v1/roles", async (int? page, int? pageSize, string? search, bool? active, IConfiguration config, HttpContext http) =>
         {
             http.Response.Headers.CacheControl = "no-store";
             var number = page ?? 1;
             var size = pageSize ?? 50;
-            if (number < 1 || number > 1000000 || size < 1 || size > 100)
+            if (number < 1 || number > 1000000 || size < 1 || size > 100 || search?.Length > 200)
                 return Results.BadRequest();
             var connection = LocalUsers.ConnectionString(config);
             if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503);
@@ -22,11 +22,13 @@ internal static class AdministrationRoles
                 await using var cmd = new SqlCommand("""
                     SELECT RoleId, RoleName, IsSystem, IsActive
                     FROM dbo.AdministrationRole
+                    WHERE (@active IS NULL OR IsActive=@active) AND (@search IS NULL OR CHARINDEX(@search, RoleName COLLATE Latin1_General_100_CI_AS) > 0)
                     ORDER BY RoleName, RoleId
                     OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY
                     """, db);
                 cmd.Parameters.Add("@offset", System.Data.SqlDbType.Int).Value = (number - 1) * size;
                 cmd.Parameters.Add("@size", System.Data.SqlDbType.Int).Value = size + 1;
+                AddCatalogFilters(cmd, search, active);
                 var rows = new List<RoleSummary>();
                 await using var reader = await cmd.ExecuteReaderAsync(http.RequestAborted);
                 while (await reader.ReadAsync(http.RequestAborted))
@@ -72,16 +74,16 @@ internal static class AdministrationRoles
         app.MapGet("/api/admin/v1/audit/machine-access", (int? page, int? pageSize, IConfiguration config, HttpContext http) =>
             ReadAdditionalAudit(page, pageSize, false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapGet("/api/admin/v1/audit", ReadAudit).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
-        app.MapGet("/api/admin/v1/organization/companies", (int? page, int? pageSize, Guid? parentId, IConfiguration config, HttpContext http) =>
-            ReadOrganization(page, pageSize, parentId, "SELECT CompanyId,CAST(NULL AS uniqueidentifier),Code,DisplayName,IsActive FROM dbo.OrganizationCompany WHERE @parent IS NULL ORDER BY Code,CompanyId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
-        app.MapGet("/api/admin/v1/organization/sites", (int? page, int? pageSize, Guid? parentId, IConfiguration config, HttpContext http) =>
-            ReadOrganization(page, pageSize, parentId, "SELECT SiteId,CompanyId,Code,DisplayName,IsActive FROM dbo.OrganizationSite WHERE (@parent IS NULL OR CompanyId=@parent) ORDER BY Code,SiteId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
-        app.MapGet("/api/admin/v1/organization/departments", (int? page, int? pageSize, Guid? parentId, IConfiguration config, HttpContext http) =>
-            ReadOrganization(page, pageSize, parentId, "SELECT DepartmentId,SiteId,Code,DisplayName,IsActive FROM dbo.OrganizationDepartment WHERE (@parent IS NULL OR SiteId=@parent) ORDER BY Code,DepartmentId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
-        app.MapGet("/api/admin/v1/organization/production-lines", (int? page, int? pageSize, Guid? parentId, IConfiguration config, HttpContext http) =>
-            ReadOrganization(page, pageSize, parentId, "SELECT ProductionLineId,DepartmentId,Code,DisplayName,IsActive FROM dbo.OrganizationProductionLine WHERE (@parent IS NULL OR DepartmentId=@parent) ORDER BY Code,ProductionLineId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
-        app.MapGet("/api/admin/v1/organization/machines", (int? page, int? pageSize, Guid? parentId, IConfiguration config, HttpContext http) =>
-            ReadOrganization(page, pageSize, parentId, "SELECT MachineId,ProductionLineId,Code,DisplayName,IsActive FROM dbo.OrganizationMachine WHERE (@parent IS NULL OR ProductionLineId=@parent) ORDER BY Code,MachineId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/organization/companies", (int? page, int? pageSize, Guid? parentId, string? search, bool? active, IConfiguration config, HttpContext http) =>
+            ReadOrganization(page, pageSize, parentId, search, active, "SELECT CompanyId,CAST(NULL AS uniqueidentifier),Code,DisplayName,IsActive FROM dbo.OrganizationCompany WHERE @parent IS NULL AND (@active IS NULL OR IsActive=@active) AND (@search IS NULL OR CHARINDEX(@search, Code COLLATE Latin1_General_100_CI_AS)>0 OR CHARINDEX(@search, DisplayName COLLATE Latin1_General_100_CI_AS)>0) ORDER BY Code,CompanyId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", false, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/organization/sites", (int? page, int? pageSize, Guid? parentId, string? search, bool? active, IConfiguration config, HttpContext http) =>
+            ReadOrganization(page, pageSize, parentId, search, active, "SELECT SiteId,CompanyId,Code,DisplayName,IsActive FROM dbo.OrganizationSite WHERE (@parent IS NULL OR CompanyId=@parent) AND (@active IS NULL OR IsActive=@active) AND (@search IS NULL OR CHARINDEX(@search, Code COLLATE Latin1_General_100_CI_AS)>0 OR CHARINDEX(@search, DisplayName COLLATE Latin1_General_100_CI_AS)>0) ORDER BY Code,SiteId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/organization/departments", (int? page, int? pageSize, Guid? parentId, string? search, bool? active, IConfiguration config, HttpContext http) =>
+            ReadOrganization(page, pageSize, parentId, search, active, "SELECT DepartmentId,SiteId,Code,DisplayName,IsActive FROM dbo.OrganizationDepartment WHERE (@parent IS NULL OR SiteId=@parent) AND (@active IS NULL OR IsActive=@active) AND (@search IS NULL OR CHARINDEX(@search, Code COLLATE Latin1_General_100_CI_AS)>0 OR CHARINDEX(@search, DisplayName COLLATE Latin1_General_100_CI_AS)>0) ORDER BY Code,DepartmentId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/organization/production-lines", (int? page, int? pageSize, Guid? parentId, string? search, bool? active, IConfiguration config, HttpContext http) =>
+            ReadOrganization(page, pageSize, parentId, search, active, "SELECT ProductionLineId,DepartmentId,Code,DisplayName,IsActive FROM dbo.OrganizationProductionLine WHERE (@parent IS NULL OR DepartmentId=@parent) AND (@active IS NULL OR IsActive=@active) AND (@search IS NULL OR CHARINDEX(@search, Code COLLATE Latin1_General_100_CI_AS)>0 OR CHARINDEX(@search, DisplayName COLLATE Latin1_General_100_CI_AS)>0) ORDER BY Code,ProductionLineId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapGet("/api/admin/v1/organization/machines", (int? page, int? pageSize, Guid? parentId, string? search, bool? active, IConfiguration config, HttpContext http) =>
+            ReadOrganization(page, pageSize, parentId, search, active, "SELECT MachineId,ProductionLineId,Code,DisplayName,IsActive FROM dbo.OrganizationMachine WHERE (@parent IS NULL OR ProductionLineId=@parent) AND (@active IS NULL OR IsActive=@active) AND (@search IS NULL OR CHARINDEX(@search, Code COLLATE Latin1_General_100_CI_AS)>0 OR CHARINDEX(@search, DisplayName COLLATE Latin1_General_100_CI_AS)>0) ORDER BY Code,MachineId OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", true, config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPost("/api/admin/v1/organization/companies", (OrganizationWrite request, IConfiguration config, HttpContext http) =>
             WriteOrganization(null, request, "INSERT dbo.OrganizationCompany (CompanyId,Code,DisplayName,IsActive) VALUES (@id,@code,@name,@active)", "UPDATE dbo.OrganizationCompany SET Code=@code,DisplayName=@name,IsActive=@active WHERE CompanyId=@id", false, false, "Company", config, http)).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPut("/api/admin/v1/organization/companies/{id:guid}", (Guid id, OrganizationWrite request, IConfiguration config, HttpContext http) =>
@@ -260,12 +262,12 @@ internal static class AdministrationRoles
         catch (SqlException) { return Results.Problem(statusCode: 503); }
     }
 
-    private static async Task<IResult> ReadOrganization(int? page, int? pageSize, Guid? parentId, string sql, bool hasParent, IConfiguration config, HttpContext http)
+    private static async Task<IResult> ReadOrganization(int? page, int? pageSize, Guid? parentId, string? search, bool? active, string sql, bool hasParent, IConfiguration config, HttpContext http)
     {
         http.Response.Headers.CacheControl = "no-store";
         var number = page ?? 1;
         var size = pageSize ?? 50;
-        if (number < 1 || number > 1000000 || size < 1 || size > 100 || (!hasParent && parentId.HasValue))
+        if (number < 1 || number > 1000000 || size < 1 || size > 100 || (!hasParent && parentId.HasValue) || search?.Length > 200)
             return Results.BadRequest();
         var connection = LocalUsers.ConnectionString(config);
         if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503);
@@ -277,6 +279,7 @@ internal static class AdministrationRoles
             cmd.Parameters.Add("@parent", System.Data.SqlDbType.UniqueIdentifier).Value = (object?)parentId ?? DBNull.Value;
             cmd.Parameters.Add("@offset", System.Data.SqlDbType.Int).Value = (number - 1) * size;
             cmd.Parameters.Add("@size", System.Data.SqlDbType.Int).Value = size + 1;
+            AddCatalogFilters(cmd, search, active);
             var rows = new List<OrganizationSummary>();
             await using var reader = await cmd.ExecuteReaderAsync(http.RequestAborted);
             while (await reader.ReadAsync(http.RequestAborted))
@@ -285,6 +288,12 @@ internal static class AdministrationRoles
             return Results.Ok(new { page = number, pageSize = size, hasMore = rows.Count > size, items = rows.Take(size).ToArray() });
         }
         catch (SqlException) { return Results.Problem(statusCode: 503); }
+    }
+
+    private static void AddCatalogFilters(SqlCommand cmd, string? search, bool? active)
+    {
+        cmd.Parameters.Add("@search", System.Data.SqlDbType.NVarChar, 200).Value = string.IsNullOrWhiteSpace(search) ? DBNull.Value : search.Trim();
+        cmd.Parameters.Add("@active", System.Data.SqlDbType.Bit).Value = (object?)active ?? DBNull.Value;
     }
 
     internal sealed record OrganizationSummary(Guid Id, Guid? ParentId, string Code, string DisplayName, bool IsActive);
