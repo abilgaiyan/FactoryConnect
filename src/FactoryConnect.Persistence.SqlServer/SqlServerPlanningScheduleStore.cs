@@ -14,7 +14,7 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
     public async Task<PlanningScheduleRevision> CreateAsync(Guid siteId, DateOnly effectiveFrom,
         IReadOnlyList<PlanningShiftDefinition> shifts, Guid actorId, CancellationToken cancellationToken)
     {
-        return await SaveAsync(siteId, effectiveFrom, shifts, actorId, false, cancellationToken);
+        return await SaveAsync(siteId, effectiveFrom, shifts, actorId, null, cancellationToken);
     }
 
     // Explicit bootstrap only. Never replaces an existing schedule, including a prior import.
@@ -26,11 +26,11 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
             !string.Equals(preview.SourceSha256, confirmedDigest, StringComparison.Ordinal))
             throw new ArgumentException("Bootstrap site or confirmed digest does not match.");
         return await SaveAsync(siteId, preview.Schedule.EffectiveFrom, preview.Schedule.Shifts,
-            actorId, true, cancellationToken);
+            actorId, Convert.FromHexString(preview.SourceSha256), cancellationToken);
     }
 
     private async Task<PlanningScheduleRevision> SaveAsync(Guid siteId, DateOnly effectiveFrom,
-        IReadOnlyList<PlanningShiftDefinition> shifts, Guid actorId, bool initialOnly,
+        IReadOnlyList<PlanningShiftDefinition> shifts, Guid actorId, byte[]? bootstrapDigest,
         CancellationToken cancellationToken)
     {
         if (siteId == Guid.Empty || actorId == Guid.Empty || effectiveFrom == default)
@@ -42,8 +42,29 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         await LockSiteAsync(connection, transaction, siteId, cancellationToken);
-        if (initialOnly)
+        if (bootstrapDigest is not null)
         {
+            await using (var receipt = connection.CreateCommand())
+            {
+                receipt.Transaction = transaction;
+                receipt.CommandText = """
+                    SELECT RevisionId, EffectiveFrom, SchedulePayload, CreatedByUserId, CreatedAtUtc
+                    FROM dbo.PlanningScheduleRevision
+                    WHERE SiteId = @site AND BootstrapSourceSha256 = @digest;
+                    """;
+                receipt.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = siteId;
+                receipt.Parameters.Add("@digest", SqlDbType.Binary, 32).Value = bootstrapDigest;
+                await using var reader = await receipt.ExecuteReaderAsync(cancellationToken);
+                if (await reader.ReadAsync(cancellationToken))
+                {
+                    var prior = new PlanningScheduleRevision(reader.GetGuid(0), siteId,
+                        DateOnly.FromDateTime(reader.GetDateTime(1)), Deserialize(reader.GetString(2)),
+                        reader.GetGuid(3), DateTime.SpecifyKind(reader.GetDateTime(4), DateTimeKind.Utc));
+                    await reader.DisposeAsync();
+                    await transaction.CommitAsync(cancellationToken);
+                    return prior;
+                }
+            }
             await using var existing = connection.CreateCommand();
             existing.Transaction = transaction;
             existing.CommandText = """
@@ -83,15 +104,16 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         command.Transaction = transaction;
         command.CommandText = """
             INSERT dbo.PlanningScheduleRevision
-                (RevisionId, SiteId, EffectiveFrom, SchedulePayload, CreatedByUserId, CreatedAtUtc)
+                (RevisionId, SiteId, EffectiveFrom, SchedulePayload, CreatedByUserId, CreatedAtUtc, BootstrapSourceSha256)
             OUTPUT INSERTED.CreatedAtUtc
-            VALUES (@revision, @site, @effective, @payload, @actor, SYSUTCDATETIME());
+            VALUES (@revision, @site, @effective, @payload, @actor, SYSUTCDATETIME(), @digest);
             """;
         command.Parameters.Add("@revision", SqlDbType.UniqueIdentifier).Value = revisionId;
         command.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = siteId;
         command.Parameters.Add("@effective", SqlDbType.Date).Value = effectiveFrom.ToDateTime(TimeOnly.MinValue);
         command.Parameters.Add("@payload", SqlDbType.NVarChar, -1).Value = payload;
         command.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actorId;
+        command.Parameters.Add("@digest", SqlDbType.Binary, 32).Value = (object?)bootstrapDigest ?? DBNull.Value;
         var created = (DateTime)(await command.ExecuteScalarAsync(cancellationToken)
             ?? throw new InvalidOperationException("Schedule revision was not saved."));
         await transaction.CommitAsync(cancellationToken);
