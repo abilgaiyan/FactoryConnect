@@ -26,15 +26,15 @@ public static class PartMasterEndpoints
         ReadAsync(true, offset, limit, context, configuration, cancellationToken);
 
     private static Task<IResult> ReadAllAsync(HttpContext context, IConfiguration configuration,
-        CancellationToken cancellationToken, int offset = 0, int limit = 50) =>
-        ReadAsync(false, offset, limit, context, configuration, cancellationToken);
+        CancellationToken cancellationToken, int offset = 0, int limit = 50, string? search = null, bool? active = null) =>
+        ReadAsync(false, offset, limit, context, configuration, cancellationToken, search, active);
 
     private static async Task<IResult> ReadAsync(bool activeOnly, int offset, int limit,
-        HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
+        HttpContext context, IConfiguration configuration, CancellationToken cancellationToken, string? search = null, bool? active = null)
     {
         if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
-        if (offset < 0 || limit is < 1 or > 100)
+        if (offset < 0 || limit is < 1 or > 100 || search?.Length > 200)
             return Results.BadRequest(new { reason = "InvalidPartPage" });
         var connectionString = configuration["Commissioning:ReadOnlyConnectionString"];
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -42,7 +42,7 @@ public static class PartMasterEndpoints
         try
         {
             return Results.Ok(await new SqlServerPartMasterStore(connectionString)
-                .ListAsync(activeOnly, offset, limit, cancellationToken));
+                .ListAsync(activeOnly, offset, limit, cancellationToken, search, active));
         }
         catch (SqlException)
         {

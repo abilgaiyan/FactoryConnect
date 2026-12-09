@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 type Part = { partNumber: string; displayName: string; idealCycleSeconds: number; isActive: boolean };
 type Operation = { partNumber: string; operationCode: string; displayName: string; idealCycleSeconds: number | null; isActive: boolean };
 const empty = { operationCode: "", displayName: "", idealCycleSeconds: "", isActive: true };
-const size = 25;
 const endpoint = "/api/admin/v1/operations";
 
 async function readPage<T>(url: string, signal: AbortSignal, valid: (value: unknown) => value is T): Promise<T[]> {
@@ -32,6 +31,9 @@ export function OperationMaster() {
   const [part, setPart] = useState<Part | null>(null);
   const [rows, setRows] = useState<Operation[]>([]);
   const [offset, setOffset] = useState(0);
+  const [size, setPageSize] = useState(25);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [form, setForm] = useState(empty);
   const [editing, setEditing] = useState(false);
@@ -45,7 +47,7 @@ export function OperationMaster() {
   useEffect(() => {
     const controller = new AbortController();
     setLoadingParts(true); setPartError(""); setParts([]);
-    readPage("/api/admin/v1/parts?offset=" + partOffset + "&limit=" + size, controller.signal, isPart)
+    readPage("/api/admin/v1/parts?offset=" + partOffset + "&limit=25", controller.signal, isPart)
       .then(data => { if (!controller.signal.aborted) setParts(data); })
       .catch((e: unknown) => { if (!controller.signal.aborted) setPartError(e instanceof Error ? e.message : "Parts unavailable"); })
       .finally(() => { if (!controller.signal.aborted) setLoadingParts(false); });
@@ -56,7 +58,7 @@ export function OperationMaster() {
     if (!partNumber) return;
     const controller = new AbortController();
     setLoading(true); setRows([]); setError("");
-    readPage(endpoint + "?partNumber=" + encodeURIComponent(partNumber) + "&offset=" + offset + "&limit=" + size, controller.signal, isOperation)
+    readPage(endpoint + "?partNumber=" + encodeURIComponent(partNumber) + "&offset=" + offset + "&limit=" + size + "&search=" + encodeURIComponent(search.trim()) + (status ? "&active=" + status : ""), controller.signal, isOperation)
       .then(data => {
         if (data.some(o => o.partNumber !== partNumber)) throw new Error("Operation scope mismatch");
         if (!controller.signal.aborted) setRows(data);
@@ -64,7 +66,7 @@ export function OperationMaster() {
       .catch((e: unknown) => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Operations unavailable"); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [partNumber, offset, refresh]);
+  }, [partNumber, offset, refresh, size, search, status]);
   function selectPart(value: string) {
     setPart(parts.find(p => p.partNumber === value) ?? null);
     setRows([]); setOffset(0); setForm(empty); setEditing(false); setDetail(false); setError(""); setNotice("");
@@ -95,9 +97,9 @@ export function OperationMaster() {
       {part && !parts.some(p => p.partNumber === partNumber) && <option value={partNumber}>{partNumber} — {part.displayName}</option>}
       {parts.map(p => <option key={p.partNumber} value={p.partNumber}>{p.partNumber} — {p.displayName}{p.isActive ? "" : " (inactive)"}</option>)}
     </select></label>
-    <button type="button" disabled={detail || saving || loadingParts || partOffset === 0} onClick={() => setPartOffset(v => Math.max(0, v - size))}>Previous parts</button>
-    <span> Part page {Math.floor(partOffset / size) + 1} </span>
-    <button type="button" disabled={detail || saving || loadingParts || parts.length < size} onClick={() => setPartOffset(v => v + size)}>Next parts</button>
+    <button type="button" disabled={detail || saving || loadingParts || partOffset === 0} onClick={() => setPartOffset(v => Math.max(0, v - 25))}>Previous parts</button>
+    <span> Part page {Math.floor(partOffset / 25) + 1} </span>
+    <button type="button" disabled={detail || saving || loadingParts || parts.length < 25} onClick={() => setPartOffset(v => v + 25)}>Next parts</button>
     <button type="button" disabled={detail || saving || loadingParts || loading} onClick={() => setRefresh(v => v + 1)}>Refresh masters</button>
     {selected && <>
       <p>Part default: {selected.idealCycleSeconds} seconds{selected.isActive ? "" : " (inactive part)"}</p>
@@ -115,6 +117,11 @@ export function OperationMaster() {
         </fieldset>
       </form></> : <>
       <button type="button" disabled={saving || loading} onClick={() => { setForm(empty); setEditing(false); setError(""); setNotice(""); setDetail(true); }}>Add operation</button>
+      <div className="administration-toolbar">
+        <label>Search<input type="search" maxLength={200} value={search} onChange={e => { setSearch(e.currentTarget.value); setOffset(0); }} /></label>
+        <label>Status<select value={status} onChange={e => { setStatus(e.currentTarget.value); setOffset(0); }}><option value="">All</option><option value="true">Active</option><option value="false">Inactive</option></select></label>
+        <label>Rows per page<select value={size} onChange={e => { setPageSize(Number(e.currentTarget.value)); setOffset(0); }}>{[25,50,100].map(n => <option key={n}>{n}</option>)}</select></label>
+      </div>
       {loading ? <p role="status">Loading operations…</p> : <div style={{ overflowX: "auto" }}><table><thead><tr><th>Code</th><th>Name</th><th>Override (s)</th><th>Effective (s)</th><th>Status</th><th>Action</th></tr></thead>
         <tbody>{rows.map(o => <tr key={o.operationCode}><td>{o.operationCode}</td><td>{o.displayName}</td><td>{o.idealCycleSeconds ?? "Part default"}</td><td>{o.idealCycleSeconds ?? selected.idealCycleSeconds}</td><td>{o.isActive ? "Active" : "Inactive"}</td><td><button type="button" disabled={saving} onClick={() => { setForm({ operationCode: o.operationCode, displayName: o.displayName, idealCycleSeconds: o.idealCycleSeconds === null ? "" : String(o.idealCycleSeconds), isActive: o.isActive }); setEditing(true); setDetail(true); }}>Edit</button></td></tr>)}</tbody></table>
         {rows.length === 0 && <p>No operations on this page.</p>}</div>}

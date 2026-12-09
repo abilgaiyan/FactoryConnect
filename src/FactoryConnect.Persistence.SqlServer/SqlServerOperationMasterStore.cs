@@ -55,9 +55,9 @@ public sealed class SqlServerOperationMasterStore(string connectionString)
     }
 
     public async Task<IReadOnlyList<OperationMasterRecord>> ListAsync(string partNumber, bool activeOnly,
-        int offset, int limit, CancellationToken cancellationToken = default)
+        int offset, int limit, CancellationToken cancellationToken = default, string? search = null, bool? active = null)
     {
-        if (!ValidKey(partNumber) || offset < 0 || limit is < 1 or > 100)
+        if (!ValidKey(partNumber) || offset < 0 || limit is < 1 or > 100 || search?.Length > 200)
             throw new ArgumentException("Invalid operation master page.");
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
@@ -66,12 +66,16 @@ public sealed class SqlServerOperationMasterStore(string connectionString)
             SELECT o.PartNumber, o.OperationCode, o.DisplayName, o.IdealCycleSeconds, o.IsActive
             FROM dbo.OperationMaster o JOIN dbo.PartMaster p ON p.PartNumber=o.PartNumber
             WHERE o.PartNumber=@Part AND (@ActiveOnly=0 OR (o.IsActive=1 AND p.IsActive=1))
+            AND (@Status IS NULL OR o.IsActive=@Status)
+            AND (@Search IS NULL OR CHARINDEX(@Search, o.OperationCode COLLATE Latin1_General_100_CI_AS)>0 OR CHARINDEX(@Search, o.DisplayName COLLATE Latin1_General_100_CI_AS)>0)
             ORDER BY o.OperationCode OFFSET @Offset ROWS FETCH NEXT @Limit ROWS ONLY;
             """;
         command.Parameters.Add("@Part", SqlDbType.NVarChar, 200).Value = partNumber;
         command.Parameters.Add("@ActiveOnly", SqlDbType.Bit).Value = activeOnly;
         command.Parameters.Add("@Offset", SqlDbType.Int).Value = offset;
         command.Parameters.Add("@Limit", SqlDbType.Int).Value = limit;
+        command.Parameters.Add("@Search", SqlDbType.NVarChar, 200).Value = string.IsNullOrWhiteSpace(search) ? DBNull.Value : search.Trim();
+        command.Parameters.Add("@Status", SqlDbType.Bit).Value = (object?)active ?? DBNull.Value;
         var rows = new List<OperationMasterRecord>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
