@@ -11,6 +11,7 @@ export function PartMaster() {
   const [refresh, setRefresh] = useState(0);
   const [form, setForm] = useState(empty);
   const [editing, setEditing] = useState(false);
+  const [detail, setDetail] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -40,7 +41,7 @@ export function PartMaster() {
       const response = await fetch(endpoint, { method: "PUT", redirect: "error", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...form, partNumber: form.partNumber.trim(), displayName: form.displayName.trim(), description: form.description.trim() || null, idealCycleSeconds: cycle }) });
       if (!response.ok) throw new Error("Save failed (HTTP " + response.status + ")");
-      setForm(empty); setEditing(false); setNotice("Part saved."); setRefresh(v => v + 1);
+      setForm(empty); setEditing(false); setDetail(false); setNotice("Part saved."); setRefresh(v => v + 1);
     } catch (e: unknown) { setError(e instanceof Error ? e.message : "Save failed"); }
     finally { setSaving(false); }
   }
@@ -49,24 +50,26 @@ export function PartMaster() {
     <p>Maintain default ideal cycle times in seconds. Existing production records are not changed.</p>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    <form onSubmit={e => { e.preventDefault(); if (!saving) void save(); }}>
+    {detail ? <><button type="button" disabled={saving} onClick={() => { setForm(empty); setEditing(false); setDetail(false); setError(""); }}>Back to list</button><form onSubmit={e => { e.preventDefault(); if (!saving) void save(); }}>
       <fieldset disabled={saving}>
-        <legend>{editing ? "Edit part" : "Create or update part"}</legend>
+        <legend>{editing ? "Edit part" : "Add part"}</legend>
         <label>Part number<input required maxLength={200} readOnly={editing} placeholder="e.g. GEAR-001" value={form.partNumber} onChange={e => setForm({ ...form, partNumber: e.target.value })} /></label>
         <label>Part name<input required maxLength={200} placeholder="e.g. Transmission gear" value={form.displayName} onChange={e => setForm({ ...form, displayName: e.target.value })} /></label>
         <label>Description<input maxLength={1000} placeholder="e.g. CNC machined helical gear" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></label>
         <label>Default ideal cycle (seconds)<input required type="number" min="0.001" max="86400" step="0.001" placeholder="e.g. 600" value={form.idealCycleSeconds} onChange={e => setForm({ ...form, idealCycleSeconds: e.target.value })} /></label>
         <label className="production-backdate"><input type="checkbox" checked={form.isActive} onChange={e => setForm({ ...form, isActive: e.target.checked })} />Active</label>
         <button type="submit">{saving ? "Saving…" : "Save part"}</button>
-        <button type="button" onClick={() => { setForm(empty); setEditing(false); }}>Clear</button>
+        <button type="button" onClick={() => { setForm(empty); setEditing(false); setDetail(false); setError(""); }}>Cancel</button>
       </fieldset>
-    </form>
+    </form></> : <>
+      <button type="button" disabled={saving || loading} onClick={() => { setForm(empty); setEditing(false); setError(""); setNotice(""); setDetail(true); }}>Add part</button>
     {loading ? <p role="status">Loading parts…</p> : <div style={{ overflowX: "auto" }}><table><thead><tr><th>Part number</th><th>Name</th><th>Cycle (s)</th><th>Status</th><th>Action</th></tr></thead>
-      <tbody>{rows.map(p => <tr key={p.partNumber}><td>{p.partNumber}</td><td>{p.displayName}</td><td>{p.idealCycleSeconds}</td><td>{p.isActive ? "Active" : "Inactive"}</td><td><button type="button" disabled={saving} onClick={() => { setForm({ ...p, description: p.description ?? "", idealCycleSeconds: String(p.idealCycleSeconds) }); setEditing(true); }}>Edit</button></td></tr>)}</tbody></table>
+      <tbody>{rows.map(p => <tr key={p.partNumber}><td>{p.partNumber}</td><td>{p.displayName}</td><td>{p.idealCycleSeconds}</td><td>{p.isActive ? "Active" : "Inactive"}</td><td><button type="button" disabled={saving} onClick={() => { setForm({ ...p, description: p.description ?? "", idealCycleSeconds: String(p.idealCycleSeconds) }); setEditing(true); setDetail(true); }}>Edit</button></td></tr>)}</tbody></table>
       {rows.length === 0 && <p>No parts on this page.</p>}</div>}
     <button type="button" disabled={loading || offset === 0} onClick={() => setOffset(v => Math.max(0, v - pageSize))}>Previous</button>
     <span> Page {Math.floor(offset / pageSize) + 1} </span>
     <button type="button" disabled={loading || rows.length < pageSize} onClick={() => setOffset(v => v + pageSize)}>Next</button>
     <button type="button" disabled={loading} onClick={() => setRefresh(v => v + 1)}>Refresh</button>
+    </>}
   </section>;
 }
