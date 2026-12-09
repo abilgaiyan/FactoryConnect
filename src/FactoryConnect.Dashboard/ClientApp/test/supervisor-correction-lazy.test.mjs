@@ -34,6 +34,7 @@ test("closed correction panels do not fetch; first expansion loads only its hist
   assert.equal(calls.length, 3);
   assert.match(calls[1], /entries\/entry-0\/revisions$/);
   assert.match(calls[2], /revision-reviews\?/);
+  assert.equal(new URL(calls[2], 'http://localhost').searchParams.get('entryId'), 'entry-0');
   await toggle(false);
   await toggle(true);
   assert.equal(calls.length, 3);
