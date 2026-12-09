@@ -20,3 +20,15 @@
 .administration-toolbar label { display:flex; flex-direction:column; gap:.25rem; }
 .administration-content table { width:100%; border-collapse:collapse; }
 .administration-content th,.administration-content td { padding:.55rem; text-align:left; border-bottom:1px solid #d9e2ec; }
+
+/* Compact administration-only controls; retain the shared dashboard styles elsewhere. */
+#main-content .administration-navigation button { min-height:2rem; padding:.35rem .65rem; font-size:.9rem; }
+#main-content .administration-navigation .administration-group-toggle { background:transparent; border-color:transparent; font-weight:700; }
+.administration-nav-group { gap:.25rem; }
+.administration-content { scroll-margin-top:1rem; }
+.administration-parent { display:flex; flex-wrap:wrap; align-items:end; gap:.5rem 1rem; padding-block:.35rem; }
+.administration-parent > label { flex:1 1 15rem; min-width:0; }
+.administration-content .administration-parent nav { margin:0; }
+#main-content .administration-parent button { min-height:2rem; padding:.35rem .65rem; }
+#main-content .administration-toolbar input, #main-content .administration-toolbar select { width:auto; max-width:100%; }
+@media(min-width:801px) { .administration-navigation { position:sticky; top:1rem; max-height:calc(100vh - 2rem); overflow-y:auto; } }

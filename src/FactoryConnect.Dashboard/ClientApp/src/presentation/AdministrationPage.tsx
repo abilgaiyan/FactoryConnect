@@ -1,5 +1,5 @@
 import type { DashboardRuntimeSource } from "../application/runtime-configuration.ts";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import "./supervisor-preview.css";
 import "./administration.css";
 import UserAdministration from "./UserAdministration.tsx";
@@ -29,13 +29,26 @@ const groups = [
 
 export default function AdministrationPage({ sources, initialSection = "companies" }: { sources: readonly DashboardRuntimeSource[]; initialSection?: string }) {
   const [section, setSection] = useState<string>(initialSection);
+  const [expanded, setExpanded] = useState<string[]>(() => groups.filter(group => group.items.some(([id]) => id === initialSection)).map(group => group.title));
+  const contentRef = useRef<HTMLDivElement>(null);
+  function navigate(id: string) {
+    setSection(id);
+    contentRef.current?.scrollIntoView({ block: "start" });
+  }
   return <section className="supervisor-preview administration-workspace" aria-label="Administration workspace">
     <h1>Administration</h1>
     <div className="administration-layout">
       <nav aria-label="Administration sections" className="administration-navigation">
-        {groups.map(group => <div key={group.title} className="administration-nav-group"><h3>{group.title}</h3>{group.items.map(([id, label]) => <button key={id} type="button" aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>{label}</button>)}</div>)}
+        {groups.map(group => {
+          const open = expanded.includes(group.title);
+          const current = group.items.some(([id]) => id === section);
+          return <div key={group.title} className="administration-nav-group">
+            <button className="administration-group-toggle" type="button" aria-expanded={open} onClick={() => setExpanded(previous => open ? previous.filter(title => title !== group.title) : [...previous, group.title])}>{open ? "▾" : "▸"} {group.title}{current && !open ? " •" : ""}</button>
+            {open && group.items.map(([id, label]) => <button key={id} type="button" aria-current={section === id ? "page" : undefined} onClick={() => navigate(id)}>{label}</button>)}
+          </div>;
+        })}
       </nav>
-      <div className="administration-content">
+      <div className="administration-content" ref={contentRef}>
         {section === "users" ? <UserAdministration /> : section === "roles" ? <Roles /> : section === "audit" ? <><h2>Audit history</h2><AdministrationAudit /><AdditionalAdministrationAudit /></> : ["parts", "operations", "schedule", "downtime", "general"].includes(section) ? <MasterContent key={section} section={section} /> : <OrganizationMasters key={section} level={section} sources={sources} />}
       </div>
     </div>
@@ -131,13 +144,14 @@ function Roles() {
   </section>;
   return <section aria-label="Roles and permissions">
     <h2>Roles</h2>
+    <div className="administration-toolbar">
     <button type="button" onClick={() => { selectRole(null); setView("add"); }}>Add role</button>
     <label>Search<input type="search" maxLength={200} value={search} onChange={event => { setSearch(event.currentTarget.value); setPage(1); }} /></label>
       <label>Status<select value={status} onChange={event => { setStatus(event.currentTarget.value); setPage(1); }}><option value="">All</option><option value="true">Active</option><option value="false">Inactive</option></select></label>
       <label>Rows per page<select value={pageSize} onChange={event => { setPageSize(Number(event.currentTarget.value)); setPage(1); }}>{[25,50,100].map(size => <option key={size} value={size}>{size}</option>)}</select></label>
-    {notice && <p role="status">{notice}</p>}
-
     <button type="button" onClick={() => setRevision(value => value + 1)}>Refresh</button>
+    </div>
+    {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">Loading roles…</p>}
     {data && <>
