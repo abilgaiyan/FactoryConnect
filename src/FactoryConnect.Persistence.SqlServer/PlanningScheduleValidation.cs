@@ -22,25 +22,41 @@ public static class PlanningScheduleValidation
         ArgumentNullException.ThrowIfNull(shifts);
         if (shifts.Count == 0 || shifts.Count > 24)
             throw new ArgumentException("A schedule must contain between one and 24 shifts.", nameof(shifts));
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var occupied = new bool[1440];
+        var validated = new List<PlanningShiftDefinition>();
+        var assignments = new HashSet<Guid>();
         foreach (var shift in shifts)
         {
-            if (shift is null || string.IsNullOrWhiteSpace(shift.Name) || shift.Name.Length > 100 || !names.Add(shift.Name.Trim()))
-                throw new ArgumentException("Shift names must be nonempty and unique.", nameof(shifts));
+            if (shift is null || string.IsNullOrWhiteSpace(shift.Name) || shift.Name.Length > 100)
+                throw new ArgumentException("Shift names must be nonempty and at most 100 characters.", nameof(shifts));
             if (shift.EffectiveFrom is { } from && shift.EffectiveTo is { } to && to < from)
                 throw new ArgumentException("Effective date range is reversed.", nameof(shifts));
+            if (shift.ShiftId == Guid.Empty || shift.AssignmentId == Guid.Empty ||
+                shift.ProductionLineId == Guid.Empty || shift.MachineId == Guid.Empty)
+                throw new ArgumentException("Schedule identities cannot be empty.", nameof(shifts));
+            if (shift.AssignmentId is { } assignment && !assignments.Add(assignment))
+                throw new ArgumentException("Assignment identities must be unique.", nameof(shifts));
+            if (shift.TimeZoneId is { } zone && !TimeZoneInfo.TryFindSystemTimeZoneById(zone, out _))
+                throw new ArgumentException("Unknown schedule time zone.", nameof(shifts));
             var start = Minute(shift.Start);
             var duration = Duration(start, Minute(shift.End));
             if (duration == 0)
                 throw new ArgumentException("Shift start and end must differ.", nameof(shifts));
-            for (var i = 0; i < duration; i++)
+            foreach (var prior in validated)
             {
-                var minute = (start + i) % 1440;
-                if (occupied[minute])
+                if (!MayShareScope(prior, shift))
+                    continue;
+                // Until runtime precedence and effective-date semantics are verified,
+                // overlapping scopes are conservatively checked across all dates.
+                if (string.Equals(prior.Name.Trim(), shift.Name.Trim(), StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("Shift names must be unique within overlapping scopes.", nameof(shifts));
+                if (prior.TimeZoneId != shift.TimeZoneId)
+                    throw new ArgumentException("Overlapping scopes must use the same time zone.", nameof(shifts));
+                var priorStart = Minute(prior.Start);
+                var priorDuration = Duration(priorStart, Minute(prior.End));
+                if (Duration(priorStart, start) < priorDuration || Duration(start, priorStart) < duration)
                     throw new ArgumentException("Shift windows overlap.", nameof(shifts));
-                occupied[minute] = true;
             }
+            validated.Add(shift);
             ArgumentNullException.ThrowIfNull(shift.Breaks);
             var breaks = new bool[duration];
             foreach (var window in shift.Breaks)
@@ -61,6 +77,16 @@ public static class PlanningScheduleValidation
                 }
             }
         }
+    }
+
+    private static bool MayShareScope(PlanningShiftDefinition left, PlanningShiftDefinition right)
+    {
+        if (left.MachineId is { } leftMachine && right.MachineId is { } rightMachine)
+            return leftMachine == rightMachine;
+        if (left.MachineId is not null || right.MachineId is not null)
+            return true; // Machine-to-line membership is not established by this payload.
+        return left.ProductionLineId is null || right.ProductionLineId is null ||
+            left.ProductionLineId == right.ProductionLineId;
     }
 
     private static int Minute(TimeOnly value)
