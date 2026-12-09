@@ -47,26 +47,41 @@ internal sealed partial class SqlServerMetricAggregationStore
             throw HistoricalRevisionUnavailable();
         }
 
+        var accumulator = new MetricInputContributionAggregator.OrderedAccumulator(requiredRevision.StreamId);
         var inputs = await ReadHistoricalContributionsAsync(
             connection,
             processor.Value.RowId,
             processor.Value.StreamRowId,
             requiredRevision.Position,
-            cancellationToken);
-        return await AvailabilityScopeConflictEvidenceBuilder.BuildSnapshotAsync(
-            request, requiredRevision, inputs, BuildComponentsAsync);
+            cancellationToken,
+            retainInput: input =>
+            {
+                if (input.Position.Value == 0 || input.Position > requiredRevision.Position)
+                    throw new InvalidDataException("Contribution outside the committed cut.");
+                accumulator.Append(input);
+                return BelongsToPeriod(input, request.EvaluationKey.PeriodId);
+            });
+        return await AvailabilityScopeConflictEvidenceBuilder.BuildFromValidatedCutAsync(
+            request, requiredRevision, inputs, accumulator.Complete(), BuildComponentsAsync);
 
         async Task<IReadOnlyList<OperationalMetricComponent>> BuildComponentsAsync(MetricAggregateContributionSet contributionSet)
         {
             var components = new List<OperationalMetricComponent>(request.Operands.Count);
 
+            var periodAggregates = IndexHistoricalAggregates(contributionSet, request.EvaluationKey);
+            // Resolve each component once, even when several operands use it.
+            var aggregates = new Dictionary<string, (MetricAggregateValue? Value, string Key)>(StringComparer.Ordinal);
             foreach (var operand in request.Operands)
             {
                 var source = (OperationalMetricOperandSource.Component)operand.Source;
                 MetricAggregateValue? aggregate;
                 string aggregateKey;
 
-                if (string.Equals(
+                if (aggregates.TryGetValue(source.ComponentKey, out var cached))
+                {
+                    (aggregate, aggregateKey) = cached;
+                }
+                else if (string.Equals(
                         source.ComponentKey,
                         MetricInputKeys.ProductionReferenceTime,
                         StringComparison.Ordinal))
@@ -80,21 +95,16 @@ internal sealed partial class SqlServerMetricAggregationStore
                 }
                 else
                 {
-                    aggregate = ReadHistoricalAggregate(
-                        contributionSet,
-                        request.EvaluationKey,
-                        OperationalMetricComponentKeyMapping.AggregateKey(source.ComponentKey));
                     aggregateKey = OperationalMetricComponentKeyMapping.AggregateKey(source.ComponentKey);
+                    aggregate = periodAggregates.GetValueOrDefault(aggregateKey);
                     if (aggregate is null && aggregateKey != source.ComponentKey)
                     {
-                        aggregate = ReadHistoricalAggregate(
-                            contributionSet,
-                            request.EvaluationKey,
-                            source.ComponentKey);
+                        aggregate = periodAggregates.GetValueOrDefault(source.ComponentKey);
                         aggregateKey = source.ComponentKey;
                     }
                 }
 
+                aggregates[source.ComponentKey] = (aggregate, aggregateKey);
                 if (aggregate is null)
                 {
                     continue;
@@ -151,8 +161,9 @@ internal sealed partial class SqlServerMetricAggregationStore
         var outcomeStore = new SqlServerProductionReferenceTimeOutcomeStore(_connectionString);
         var published = await outcomeStore.ReadAtRevisionAsync(
             requiredRevision.ProcessorId,
-            transition.CompletedReferenceTimeRevision,
-            cancellationToken);
+            transition.CompletedReferenceTimeRevision.Value,
+            cancellationToken,
+            producedSources);
         var outcomes = published
             .Where(outcome => sourceSet.Contains(outcome.SourceQuantityEvidenceId))
             .Select(static outcome => outcome.Resolution)
@@ -211,24 +222,21 @@ internal sealed partial class SqlServerMetricAggregationStore
     private static InvalidOperationException HistoricalRevisionUnavailable() =>
         new("Requested historical aggregation revision is not available.");
 
-    private static MetricAggregateValue? ReadHistoricalAggregate(
+    private static Dictionary<string, MetricAggregateValue> IndexHistoricalAggregates(
         MetricAggregateContributionSet contributionSet,
-        OperationalMetricEvaluationKey evaluationKey,
-        string componentKey) =>
+        OperationalMetricEvaluationKey evaluationKey) =>
         evaluationKey.PeriodId switch
         {
             OperationalMetricPeriodId.Shift shift => contributionSet.ShiftContributions
-                .FirstOrDefault(contribution => contribution.Key == new ShiftMetricAggregateKey(
-                    evaluationKey.MachineId,
-                    shift.ShiftOccurrenceId,
-                    componentKey))
-                ?.Value,
-            OperationalMetricPeriodId.ProductionDay productionDay => contributionSet.ProductionDayContributions
-                .FirstOrDefault(contribution => contribution.Key == new ProductionDayMetricAggregateKey(
-                    evaluationKey.MachineId,
-                    productionDay.ProductionDayId,
-                    componentKey))
-                ?.Value,
+                .Where(contribution => contribution.Key.MachineId == evaluationKey.MachineId &&
+                    contribution.Key.ShiftOccurrenceId == shift.ShiftOccurrenceId)
+                .ToDictionary(contribution => contribution.Key.MetricInputKey,
+                    contribution => contribution.Value, StringComparer.Ordinal),
+            OperationalMetricPeriodId.ProductionDay day => contributionSet.ProductionDayContributions
+                .Where(contribution => contribution.Key.MachineId == evaluationKey.MachineId &&
+                    contribution.Key.ProductionDayId == day.ProductionDayId)
+                .ToDictionary(contribution => contribution.Key.MetricInputKey,
+                    contribution => contribution.Value, StringComparer.Ordinal),
             _ => throw new InvalidOperationException("Unsupported operational metric period type."),
         };
 
@@ -241,7 +249,8 @@ internal sealed partial class SqlServerMetricAggregationStore
         SqlTransaction? transaction = null,
         MachineId? quantityMachine = null,
         MetricInputPosition? previousQuantityPosition = null,
-        ShiftOccurrenceId? exactShift = null)
+        ShiftOccurrenceId? exactShift = null,
+        Func<PositionedMetricInputFact, bool>? retainInput = null)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -308,17 +317,21 @@ internal sealed partial class SqlServerMetricAggregationStore
         while (true)
         {
             var count = 0;
+            ulong lastPosition = 0;
             await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
             {
                 while (await reader.ReadAsync(cancellationToken))
                 {
-                    inputs.Add(MaterializeHistoricalInput(reader));
+                    var input = MaterializeHistoricalInput(reader);
+                    lastPosition = input.Position.Value;
+                    if (retainInput is null || retainInput(input))
+                        inputs.Add(input);
                     count++;
                 }
             }
             if (count < batchSize)
                 break;
-            after.Value = (decimal)inputs[^1].Position.Value;
+            after.Value = (decimal)lastPosition;
         }
 
         return inputs;

@@ -63,6 +63,38 @@ public sealed class SqlServerProductionReferenceTimeOutcomeStoreIntegrationTests
     }
 
     [Fact]
+    public async Task ScopedReadPreservesRevisionAndExactSourcesAcrossBatches()
+    {
+        var processor = await CreateAuthorityAsync();
+        var store = new SqlServerProductionReferenceTimeOutcomeStore(_fixture.ConnectionString);
+        var first = CreateOutcome("source-a", 1, ProductionReferenceTimeResolutionStatus.Resolved);
+        var second = CreateOutcome("source-b", 2, ProductionReferenceTimeResolutionStatus.AmbiguousStandard);
+        await store.PublishAsync(processor, new(1), first, CancellationToken.None);
+        await store.PublishAsync(processor, new(2), second, CancellationToken.None);
+
+        var ids = new[] { first.SourceQuantityEvidenceId }
+            .Concat(Enumerable.Range(0, 511).Select(i => new ProductionQuantityEvidenceId($"missing-{i}")))
+            .Append(second.SourceQuantityEvidenceId)
+            .Append(first.SourceQuantityEvidenceId).ToArray();
+        var old = await store.ReadAtRevisionAsync(processor, new(1), CancellationToken.None, ids);
+        Assert.Equal(first.SourceQuantityEvidenceId, Assert.Single(old).SourceQuantityEvidenceId);
+        var current = await store.ReadAtRevisionAsync(processor, new(2), CancellationToken.None, ids);
+        Assert.Equal(2, current.Count);
+        Assert.Equal(first.Resolution.IdealDurationSeconds,
+            Assert.Single(current, x => x.SourceQuantityEvidenceId == first.SourceQuantityEvidenceId).Resolution.IdealDurationSeconds);
+        Assert.Equal(second.Resolution.ConflictingStandardVersionIds,
+            Assert.Single(current, x => x.SourceQuantityEvidenceId == second.SourceQuantityEvidenceId).Resolution.ConflictingStandardVersionIds);
+        Assert.Equal(first.SourceQuantityEvidenceId, Assert.Single(await store.ReadAtRevisionAsync(
+            processor, new(2), CancellationToken.None, new[] { first.SourceQuantityEvidenceId })).SourceQuantityEvidenceId);
+        Assert.Empty(await store.ReadAtRevisionAsync(processor, new(2), CancellationToken.None,
+            new[] { new ProductionQuantityEvidenceId("missing") }));
+        Assert.Empty(await store.ReadAtRevisionAsync(processor, new(2), CancellationToken.None,
+            Array.Empty<ProductionQuantityEvidenceId>()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAtRevisionAsync(
+            processor, new(3), CancellationToken.None, ids));
+    }
+
+    [Fact]
     public async Task MissingAggregationRevisionRollsBackReferenceTimePublication()
     {
         var processor = await CreateAuthorityAsync();

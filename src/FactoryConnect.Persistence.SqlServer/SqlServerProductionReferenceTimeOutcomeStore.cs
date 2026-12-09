@@ -85,7 +85,8 @@ internal sealed class SqlServerProductionReferenceTimeOutcomeStore
     public async Task<IReadOnlyList<PublishedProductionReferenceTimeOutcome>> ReadAtRevisionAsync(
         MetricAggregationProcessorId processorId,
         ProductionReferenceTimeAuthorityRevision revision,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<ProductionQuantityEvidenceId>? sourceIds = null)
     {
         ArgumentNullException.ThrowIfNull(processorId);
         await using var connection = new SqlConnection(_connectionString);
@@ -106,14 +107,36 @@ internal sealed class SqlServerProductionReferenceTimeOutcomeStore
         }
 
         var result = new List<PublishedProductionReferenceTimeOutcome>();
-        await using var outcomes = connection.CreateCommand();
-        outcomes.CommandText = OutcomeSelect + " WHERE o.MetricAggregationProcessorRowId = @Processor AND o.ProductionReferenceTimeRevision <= @Revision ORDER BY o.ProductionReferenceTimeRevision, o.SourceQuantityEvidenceId;";
-        outcomes.Parameters.Add("@Processor", SqlDbType.BigInt).Value = processorRowId;
-        outcomes.Parameters.Add(SqlServerUInt64.CreateParameter("@Revision", checked((ulong)revision.Value)));
-        await using var reader = await outcomes.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        // Keep the legacy full-cut reader for conformance callers. Reporting supplies
+        // the exact produced-source identities and reads bounded parameter batches.
+        var batches = sourceIds is null
+            ? new ProductionQuantityEvidenceId[]?[] { null }
+            : sourceIds.Distinct().Chunk(512).Select(batch => (ProductionQuantityEvidenceId[]?)batch).ToArray();
+        foreach (var batch in batches)
         {
-            result.Add(Materialize(reader));
+            await using var outcomes = connection.CreateCommand();
+            outcomes.CommandText = OutcomeSelect + " WHERE o.MetricAggregationProcessorRowId = @Processor AND o.ProductionReferenceTimeRevision <= @Revision";
+            outcomes.Parameters.Add("@Processor", SqlDbType.BigInt).Value = processorRowId;
+            outcomes.Parameters.Add(SqlServerUInt64.CreateParameter("@Revision", checked((ulong)revision.Value)));
+            var exactIds = batch?.ToHashSet();
+            if (batch is not null)
+            {
+                var names = new string[batch.Length];
+                for (var i = 0; i < batch.Length; i++)
+                {
+                    names[i] = "@Source" + i;
+                    outcomes.Parameters.Add(names[i], SqlDbType.NVarChar, 256).Value = batch[i].Value;
+                }
+                outcomes.CommandText += " AND o.SourceQuantityEvidenceId IN (" + string.Join(", ", names) + ")";
+            }
+            outcomes.CommandText += " ORDER BY o.ProductionReferenceTimeRevision, o.SourceQuantityEvidenceId;";
+            await using var reader = await outcomes.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                // SQL collation may match additional identities; retain exact domain equality.
+                if (exactIds is null || exactIds.Contains(new ProductionQuantityEvidenceId(reader.GetString(1))))
+                    result.Add(Materialize(reader));
+            }
         }
 
         return result;

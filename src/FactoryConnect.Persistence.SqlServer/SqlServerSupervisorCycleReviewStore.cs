@@ -100,6 +100,34 @@ public sealed class SqlServerSupervisorCycleReviewStore(string connectionString)
         return result;
     }
 
+    public async Task<HashSet<Guid>> ReadReviewedCycleIdsAsync(
+        IReadOnlyCollection<Guid> cycleIds, DateTimeOffset asOfUtc,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(cycleIds);
+        var result = new HashSet<Guid>();
+        if (cycleIds.Count == 0) return result;
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        foreach (var batch in cycleIds.Distinct().Chunk(512))
+        {
+            await using var command = connection.CreateCommand();
+            var names = new string[batch.Length];
+            for (var index = 0; index < batch.Length; index++)
+            {
+                names[index] = $"@Cycle{index}";
+                command.Parameters.Add(names[index], SqlDbType.UniqueIdentifier).Value = batch[index];
+            }
+            command.CommandText = "SELECT DISTINCT CycleRevisionId FROM dbo.SupervisorCycleReview " +
+                "WHERE ReviewedAtUtc <= @Cut AND CycleRevisionId IN (" + string.Join(", ", names) + ");";
+            command.Parameters.Add("@Cut", SqlDbType.DateTimeOffset).Value = asOfUtc;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                result.Add(reader.GetGuid(0));
+        }
+        return result;
+    }
+
     private static void Validate(SupervisorCycleReview review)
     {
         ArgumentNullException.ThrowIfNull(review);

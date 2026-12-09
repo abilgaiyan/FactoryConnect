@@ -164,6 +164,53 @@ public sealed class SqlServerSupervisorShiftTargetStore
         return result;
     }
 
+    public async Task<SupervisorShiftTargetRevision?> ReadCurrentAsync(
+        Guid machineId, string assignmentId, DateTimeOffset startsAtUtc,
+        DateTimeOffset endsAtUtc, string shiftId, DateTimeOffset asOfUtc, CancellationToken cancellationToken = default)
+    {
+        if (machineId == Guid.Empty || string.IsNullOrWhiteSpace(assignmentId) ||
+            assignmentId.Length > 200 || startsAtUtc.Offset != TimeSpan.Zero ||
+            endsAtUtc.Offset != TimeSpan.Zero || endsAtUtc <= startsAtUtc)
+            throw new ArgumentException("Invalid exact shift occurrence.");
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT TOP (1) TargetRevisionId, MachineId, ShiftScheduleAssignmentId, ShiftId,
+                   ShiftStartsAtUtc, ShiftEndsAtUtc, RevisionNumber, TargetQuantity,
+                   QuantityUnit, ProductionOrder, PartNumber, Operation, RevisionReason,
+                   EnteredBy, RecordedAtUtc
+            FROM dbo.SupervisorShiftTarget
+            WHERE MachineId = @Machine AND ShiftScheduleAssignmentId = @Assignment
+              AND ShiftStartsAtUtc = @Starts AND ShiftEndsAtUtc = @Ends
+              AND ShiftId COLLATE Latin1_General_100_BIN2 = @Shift COLLATE Latin1_General_100_BIN2
+              AND DATALENGTH(ShiftId) = DATALENGTH(@Shift)
+              AND ShiftScheduleAssignmentId COLLATE Latin1_General_100_BIN2 = @Assignment COLLATE Latin1_General_100_BIN2
+              AND DATALENGTH(ShiftScheduleAssignmentId) = DATALENGTH(@Assignment)
+              AND RecordedAtUtc <= @AsOf
+            ORDER BY RevisionNumber DESC;
+            """;
+        command.Parameters.Add("@Machine", SqlDbType.UniqueIdentifier).Value = machineId;
+        AddText(command, "@Assignment", assignmentId, 200);
+        command.Parameters.Add("@Starts", SqlDbType.DateTimeOffset).Value = startsAtUtc;
+        command.Parameters.Add("@Ends", SqlDbType.DateTimeOffset).Value = endsAtUtc;
+        AddText(command, "@Shift", shiftId, 200);
+        command.Parameters.Add("@AsOf", SqlDbType.DateTimeOffset).Value = asOfUtc;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (await reader.ReadAsync(cancellationToken))
+            return new SupervisorShiftTargetRevision(
+                reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2),
+                reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4),
+                reader.GetFieldValue<DateTimeOffset>(5), reader.GetInt32(6),
+                reader.GetDecimal(7), reader.GetString(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9),
+                reader.IsDBNull(10) ? null : reader.GetString(10),
+                reader.IsDBNull(11) ? null : reader.GetString(11),
+                reader.IsDBNull(12) ? null : reader.GetString(12),
+                reader.GetString(13), reader.GetFieldValue<DateTimeOffset>(14));
+        return null;
+    }
+
     private static void Validate(SupervisorShiftTargetRevision r)
     {
         if (r.TargetRevisionId == Guid.Empty || r.MachineId == Guid.Empty ||

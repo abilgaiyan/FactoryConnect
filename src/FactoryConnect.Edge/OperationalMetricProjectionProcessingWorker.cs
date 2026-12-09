@@ -61,10 +61,7 @@ public sealed class OperationalMetricProjectionProcessingWorker(
             {
                 // Failed historical reads must not immediately compete for SQL memory again.
                 // Preserve the normal polling interval as a lower bound.
-                var delay = consecutiveFailures == 0
-                    ? runtimes.PollingInterval
-                    : TimeSpan.FromSeconds(Math.Max(runtimes.PollingInterval.TotalSeconds,
-                        Math.Min(60, 5 * (1 << (consecutiveFailures - 1)))));
+                var delay = BackgroundRetryPolicy.GetDelay(runtimes.PollingInterval, consecutiveFailures);
                 await Task.Delay(delay, stoppingToken);
             }
             catch (OperationCanceledException)

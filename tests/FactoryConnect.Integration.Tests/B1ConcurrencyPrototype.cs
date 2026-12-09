@@ -146,7 +146,14 @@ internal sealed class B1ConcurrencyPrototype : IAsyncDisposable
         var components = request.Operands.Select(operand =>
         {
             var componentKey = OperationalMetricComponentKeyMapping.AggregateKey(((OperationalMetricOperandSource.Component)operand.Source).ComponentKey);
-            var aggregate = (MetricAggregateValue)Invoke(typeof(SqlServerMetricAggregationStore), "ReadHistoricalAggregate", set, key, componentKey)!;
+            var aggregate = key.PeriodId switch
+            {
+                OperationalMetricPeriodId.Shift shift => set.ShiftContributions.Single(c =>
+                    c.Key == new ShiftMetricAggregateKey(key.MachineId, shift.ShiftOccurrenceId, componentKey)).Value,
+                OperationalMetricPeriodId.ProductionDay day => set.ProductionDayContributions.Single(c =>
+                    c.Key == new ProductionDayMetricAggregateKey(key.MachineId, day.ProductionDayId, componentKey)).Value,
+                _ => throw new InvalidOperationException("Unsupported operational metric period type."),
+            };
             return new OperationalMetricComponent(operand.OperandName, new(Aggregation, Machine, key.PeriodId, componentKey), operand.RequiredDimension, aggregate);
         }).ToArray();
         return new(key, Bound, components, AvailabilityScopeConflictEvidenceBuilder.Build(request, Bound, inputs, components));

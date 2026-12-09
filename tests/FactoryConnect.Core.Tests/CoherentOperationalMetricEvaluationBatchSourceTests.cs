@@ -8,6 +8,23 @@ public sealed class CoherentOperationalMetricEvaluationBatchSourceTests
     private static readonly DateTimeOffset StartsAt = new(2026, 8, 29, 0, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset EndsAt = new(2026, 8, 29, 1, 0, 0, TimeSpan.Zero);
 
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 2)]
+    public async Task ContainmentBatchReadsOncePerPeriodAndPreservesOee(bool includeShift, int expectedReads)
+    {
+        var fixture = CreateReaderFixture(includeShift, useAvailabilityContainmentV1: true);
+        var batch = await fixture.Source.ReadAsync(
+            new OperationalMetricEvaluationBatchRequest(fixture.AggregationProcessorId, fixture.StreamId, null),
+            CancellationToken.None);
+        Assert.NotNull(batch);
+        Assert.Equal(expectedReads, fixture.Reader.ReadCount);
+        Assert.Equal(expectedReads * 5, batch.Evaluations.Count);
+        Assert.All(batch.Evaluations, evaluation => Assert.Equal(fixture.Revision, evaluation.SourceRevision));
+        Assert.All(batch.Evaluations.Where(evaluation => evaluation.Key.DefinitionId == BuiltInOperationalMetricDefinitions.OeeId),
+            evaluation => Assert.Equal(0.36m, evaluation.Value));
+    }
+
     [Fact]
     public async Task ProductionDayChangeEvaluatesCompleteDefinitionSetFromOneExactSnapshot()
     {

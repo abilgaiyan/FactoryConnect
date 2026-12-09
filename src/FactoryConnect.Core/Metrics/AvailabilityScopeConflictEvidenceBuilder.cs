@@ -18,6 +18,22 @@ public static class AvailabilityScopeConflictEvidenceBuilder
             BuildCore(request, revision, committedContributions, components, validated));
     }
 
+    // The caller must have validated the entire committed cut in position order.
+    // Only the requested period's detailed contributions need to remain resident.
+    public static async Task<OperationalMetricComponentSnapshot> BuildFromValidatedCutAsync(
+        OperationalMetricComponentSnapshotRequest request,
+        MetricAggregationCheckpoint revision,
+        IReadOnlyList<PositionedMetricInputFact> periodContributions,
+        MetricAggregateContributionSet validated,
+        Func<MetricAggregateContributionSet, Task<IReadOnlyList<OperationalMetricComponent>>> buildComponents)
+    {
+        ArgumentNullException.ThrowIfNull(validated);
+        ArgumentNullException.ThrowIfNull(buildComponents);
+        var components = await buildComponents(validated);
+        return new OperationalMetricComponentSnapshot(request.EvaluationKey, revision, components,
+            BuildCore(request, revision, periodContributions, components, validated));
+    }
+
     public static AvailabilityScopeConflictEvidenceV1? Build(
         OperationalMetricComponentSnapshotRequest request,
         MetricAggregationCheckpoint revision,

@@ -83,5 +83,22 @@ public sealed class SqlServerSupervisorProductionEntryRevisionIntegrationTests :
             .ListAsync(machine.Value, start, end));
         Assert.Equal("ORDER-1", original.ProductionOrder);
         Assert.Equal(8, original.GoodQuantity);
+
+        // Another declaration in the same machine and shift must not consume
+        // the selected declaration's review window or leak into its response.
+        var other = entry with { EntryId = Guid.NewGuid(), ProductionOrder = "OTHER-ORDER" };
+        Assert.True(await new SqlServerSupervisorProductionEntryWriter(_fixture.ConnectionString).AppendAsync(other));
+        var otherRevision = first with { EntryId = other.EntryId, RevisionId = Guid.NewGuid() };
+        Assert.True(await store.AppendAsync(machine.Value, null, otherRevision));
+        var scoped = await reviewStore.ListAsync(machine.Value, start, end, entry.EntryId);
+        Assert.Equal(2, scoped.Count);
+        Assert.Equal("Approved", Assert.Single(scoped, item => item.RevisionId == first.RevisionId).Decision);
+        Assert.Equal("Pending", Assert.Single(scoped, item => item.RevisionId == second.RevisionId).Decision);
+        Assert.Equal(otherRevision.RevisionId, Assert.Single(await reviewStore.ListAsync(machine.Value, start, end, other.EntryId)).RevisionId);
+        Assert.Equal(3, (await reviewStore.ListAsync(machine.Value, start, end)).Count);
+        Assert.Empty(await reviewStore.ListAsync(Guid.NewGuid(), start, end, entry.EntryId));
+        Assert.Empty(await reviewStore.ListAsync(machine.Value, start.AddDays(1), end.AddDays(1), entry.EntryId));
+        Assert.Empty(await reviewStore.ListAsync(machine.Value, start, end, Guid.NewGuid()));
+        await Assert.ThrowsAsync<ArgumentException>(() => reviewStore.ListAsync(machine.Value, start, end, Guid.Empty));
     }
 }
