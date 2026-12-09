@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text;
 using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Data.SqlClient;
 
@@ -24,6 +25,7 @@ public sealed class PlanningScheduleStoreIntegrationTests
         var site = Guid.NewGuid();
         var otherSite = Guid.NewGuid();
         var actor = Guid.NewGuid();
+        var importSite = Guid.NewGuid();
         await using (var seed = connection.CreateCommand())
         {
             seed.CommandText = """
@@ -31,7 +33,8 @@ public sealed class PlanningScheduleStoreIntegrationTests
                 VALUES (@company, N'TEST', N'Test company', 1);
                 INSERT dbo.OrganizationSite (SiteId, CompanyId, Code, DisplayName, IsActive)
                 VALUES (@site, @company, N'A', N'Site A', 1),
-                       (@other, @company, N'B', N'Site B', 1);
+                       (@other, @company, N'B', N'Site B', 1),
+                       (@import, @company, N'C', N'Import site', 1);
                 INSERT dbo.LocalUser (UserId, Username, PasswordSalt, PasswordHash, Iterations, RoleName, IsActive)
                 VALUES (@actor, N'planning-test', CONVERT(binary(32), 0x01),
                         CONVERT(binary(32), 0x02), 100000, N'Administrator', 1);
@@ -39,6 +42,7 @@ public sealed class PlanningScheduleStoreIntegrationTests
             seed.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = company;
             seed.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = site;
             seed.Parameters.Add("@other", SqlDbType.UniqueIdentifier).Value = otherSite;
+            seed.Parameters.Add("@import", SqlDbType.UniqueIdentifier).Value = importSite;
             seed.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actor;
             await seed.ExecuteNonQueryAsync();
         }
@@ -85,5 +89,52 @@ public sealed class PlanningScheduleStoreIntegrationTests
             [new PlanningShiftDefinition("Day", new(6, 0), new(14, 0), []) { ProductionLineId = Guid.NewGuid() }],
             actor, CancellationToken.None));
         Assert.Equal(2, (await reopened.ListAsync(site, 0, 100, CancellationToken.None)).Count);
+
+        var document = BootstrapDocument(importSite);
+        var digest = PlanningScheduleBootstrapPreview.Read(document).SourceSha256;
+        await Assert.ThrowsAsync<ArgumentException>(() => reopened.ImportInitialAsync(site,
+            document, digest, actor, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => reopened.ImportInitialAsync(importSite,
+            document, "wrong", actor, CancellationToken.None));
+        await Assert.ThrowsAsync<SqlException>(() => reopened.ImportInitialAsync(importSite,
+            document, digest, Guid.NewGuid(), CancellationToken.None));
+        Assert.Empty(await reopened.ListAsync(importSite, 0, 100, CancellationToken.None));
+
+        var results = await Task.WhenAll(
+            store.ImportInitialAsync(importSite, document, digest, actor, CancellationToken.None),
+            reopened.ImportInitialAsync(importSite, document, digest, actor, CancellationToken.None));
+        Assert.Equal(results[0].RevisionId, results[1].RevisionId);
+        Assert.Equal(results[0].CreatedAtUtc, results[1].CreatedAtUtc);
+        Assert.Equal(results[0].RevisionId,
+            Assert.Single(await reopened.ListAsync(importSite, 0, 100, CancellationToken.None)).RevisionId);
+
+        var edited = await store.CreateAsync(importSite, date.AddDays(1),
+            [new("Edited", new(6, 0), new(14, 0), [])], actor, CancellationToken.None);
+        var retry = await reopened.ImportInitialAsync(importSite, document, digest, actor, CancellationToken.None);
+        Assert.Equal(results[0].RevisionId, retry.RevisionId);
+        var changed = BootstrapDocument(importSite, "Changed");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reopened.ImportInitialAsync(importSite,
+            changed, PlanningScheduleBootstrapPreview.Read(changed).SourceSha256, actor, CancellationToken.None));
+        var existingSiteDocument = BootstrapDocument(site);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reopened.ImportInitialAsync(site,
+            existingSiteDocument, PlanningScheduleBootstrapPreview.Read(existingSiteDocument).SourceSha256,
+            actor, CancellationToken.None));
+        var saved = await reopened.ListAsync(importSite, 0, 100, CancellationToken.None);
+        Assert.Equal(2, saved.Count);
+        Assert.Equal(edited.RevisionId, saved[0].RevisionId);
     }
+
+    private static byte[] BootstrapDocument(Guid site, string name = "Night") =>
+        Encoding.UTF8.GetBytes($$"""
+            {
+              "siteId": "{{site}}", "effectiveFrom": "2027-01-01",
+              "shifts": [{
+                "name": "{{name}}", "start": "22:00:00", "end": "06:00:00",
+                "shiftId": "22222222-2222-2222-2222-222222222222",
+                "assignmentId": "33333333-3333-3333-3333-333333333333",
+                "timeZoneId": "UTC", "effectiveFrom": "2027-01-01",
+                "breaks": [{"start": "01:00:00", "end": "01:30:00", "startDayOffset": 1}]
+              }]
+            }
+            """);
 }
