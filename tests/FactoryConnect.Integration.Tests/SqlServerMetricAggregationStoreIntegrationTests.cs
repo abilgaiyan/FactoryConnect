@@ -474,27 +474,34 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
                 previous = next;
             }
             foreach (var request in new[] { shift, day })
+            foreach (var scoped in new[] { false, true })
             {
                 var cut = previous!;
+                var expected = await store.ReadAtRevisionAsync(request, cut, CancellationToken.None);
                 for (var warmup = 0; warmup < 2; warmup++)
-                    await store.ReadAtRevisionAsync(request, cut, CancellationToken.None);
+                    _ = scoped
+                        ? await store.ReadPeriodScopedSnapshotForQualificationAsync(request, cut, CancellationToken.None)
+                        : await store.ReadAtRevisionAsync(request, cut, CancellationToken.None);
                 var elapsed = new double[5];
                 var allocated = new long[5];
                 for (var i = 0; i < elapsed.Length; i++)
                 {
                     var before = GC.GetTotalAllocatedBytes(true);
                     var started = System.Diagnostics.Stopwatch.GetTimestamp();
-                    var snapshot = await store.ReadAtRevisionAsync(request, cut, CancellationToken.None);
+                    var snapshot = scoped
+                        ? await store.ReadPeriodScopedSnapshotForQualificationAsync(request, cut, CancellationToken.None)
+                        : await store.ReadAtRevisionAsync(request, cut, CancellationToken.None);
                     elapsed[i] = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                     allocated[i] = GC.GetTotalAllocatedBytes(true) - before;
                     Assert.Equal(cut, snapshot.Revision);
                     var aggregate = Assert.Single(snapshot.Components).Aggregate;
+                    Assert.Equal(Assert.Single(expected.Components).Aggregate, aggregate);
                     Assert.Equal(17m, aggregate.Value);
                     Assert.Equal(1L, aggregate.InputCount);
                 }
                 Array.Sort(elapsed);
                 Array.Sort(allocated);
-                _output.WriteLine($"P075 period={request.EvaluationKey.PeriodId.GetType().Name} facts={1 + historyDays * 10} medianMs={elapsed[2]:F3} processAllocatedBytes={allocated[2]}");
+                _output.WriteLine($"P075 period={request.EvaluationKey.PeriodId.GetType().Name} facts={1 + historyDays * 10} mode={(scoped ? "qualification-only" : "full-cut")} medianMs={elapsed[2]:F3} processAllocatedBytes={allocated[2]}");
             }
         }
     }
