@@ -62,6 +62,7 @@ public sealed class SqlRepositorySchemaAuthorityTests
         "OrganizationProductionLine",
         "OrganizationSite",
         "PartMaster",
+        "PlanningScheduleRevision",
         "ProductionAdmissionRecoveryAudit",
         "ProductionContextCheckpoint",
         "ProductionContextProcessor",
@@ -94,7 +95,7 @@ public sealed class SqlRepositorySchemaAuthorityTests
     {
         var ownedTables = SqlRepositorySchemaAuthority.OwnedObjects.OwnedTables;
 
-        Assert.Equal(79, ownedTables.Length);
+        Assert.Equal(80, ownedTables.Length);
         Assert.All(ownedTables, static table => Assert.Equal("dbo", table.SchemaName));
         Assert.Equal(ExpectedOwnedTableNames, ownedTables.Select(static table => table.ObjectName));
     }
