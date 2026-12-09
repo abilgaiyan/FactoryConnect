@@ -1,7 +1,19 @@
 namespace FactoryConnect.Persistence.SqlServer;
 
-public sealed record PlanningBreakWindow(TimeOnly Start, TimeOnly End);
-public sealed record PlanningShiftDefinition(string Name, TimeOnly Start, TimeOnly End, IReadOnlyList<PlanningBreakWindow> Breaks);
+public sealed record PlanningBreakWindow(TimeOnly Start, TimeOnly End)
+{
+    public int? StartDayOffset { get; init; }
+}
+public sealed record PlanningShiftDefinition(string Name, TimeOnly Start, TimeOnly End, IReadOnlyList<PlanningBreakWindow> Breaks)
+{
+    public Guid? ShiftId { get; init; }
+    public Guid? AssignmentId { get; init; }
+    public Guid? ProductionLineId { get; init; }
+    public Guid? MachineId { get; init; }
+    public string? TimeZoneId { get; init; }
+    public DateOnly? EffectiveFrom { get; init; }
+    public DateOnly? EffectiveTo { get; init; }
+}
 
 public static class PlanningScheduleValidation
 {
@@ -16,6 +28,8 @@ public static class PlanningScheduleValidation
         {
             if (shift is null || string.IsNullOrWhiteSpace(shift.Name) || shift.Name.Length > 100 || !names.Add(shift.Name.Trim()))
                 throw new ArgumentException("Shift names must be nonempty and unique.", nameof(shifts));
+            if (shift.EffectiveFrom is { } from && shift.EffectiveTo is { } to && to < from)
+                throw new ArgumentException("Effective date range is reversed.", nameof(shifts));
             var start = Minute(shift.Start);
             var duration = Duration(start, Minute(shift.End));
             if (duration == 0)
@@ -34,6 +48,9 @@ public static class PlanningScheduleValidation
                 ArgumentNullException.ThrowIfNull(window);
                 var offset = Duration(start, Minute(window.Start));
                 var length = Duration(Minute(window.Start), Minute(window.End));
+                if (window.StartDayOffset is { } dayOffset &&
+                    (dayOffset is < 0 or > 1 || dayOffset * 1440 + Minute(window.Start) - start != offset))
+                    throw new ArgumentException("Break day offset does not match the shift.", nameof(shifts));
                 if (length == 0 || offset + length > duration)
                     throw new ArgumentException("Break must have positive duration and lie within its shift.", nameof(shifts));
                 for (var i = offset; i < offset + length; i++)
