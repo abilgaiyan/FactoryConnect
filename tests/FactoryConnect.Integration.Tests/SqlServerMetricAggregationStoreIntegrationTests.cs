@@ -340,9 +340,11 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
         var other = await inputStore.AppendAsync(CreateAppend(otherMachine, "scope-other", 99m, 1), CancellationToken.None);
         var last = await inputStore.AppendAsync(CreateAppend(machine, "scope-last", 20m, 2), CancellationToken.None);
         var processor = new MetricAggregationProcessorId($"scope-isolation-{Guid.NewGuid():N}");
-        var early = new MetricAggregationCheckpoint(processor, first.StreamId, other.Position);
+        var early = new MetricAggregationCheckpoint(processor, first.StreamId, first.Position);
         var late = new MetricAggregationCheckpoint(processor, first.StreamId, last.Position);
-        await store.CommitAsync(new MetricAggregationCommit(processor, null, early, [first, other]), CancellationToken.None);
+        var otherCut = new MetricAggregationCheckpoint(processor, other.StreamId, other.Position);
+        await store.CommitAsync(new MetricAggregationCommit(processor, null, early, [first]), CancellationToken.None);
+        await store.CommitAsync(new MetricAggregationCommit(processor, null, otherCut, [other]), CancellationToken.None);
         await store.CommitAsync(new MetricAggregationCommit(processor, early, late, [last]), CancellationToken.None);
 
         foreach (var selected in new[] { machine, otherMachine })
@@ -354,7 +356,7 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
                 processor, shift.Operands);
             foreach (var request in new[] { shift, day })
             {
-                foreach (var cut in new[] { early, late })
+                foreach (var cut in selected == machine ? new[] { early, late } : new[] { otherCut })
                 {
                     var full = await store.ReadAtRevisionAsync(request, cut, CancellationToken.None);
                     var scoped = await store.ReadPeriodScopedSnapshotForQualificationAsync(request, cut, CancellationToken.None);
