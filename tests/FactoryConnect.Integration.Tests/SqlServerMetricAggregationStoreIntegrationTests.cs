@@ -374,6 +374,60 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
     }
 
     [Fact]
+    public async Task PeriodScopedSnapshotDoesNotQualifyExcludedHistoryIntegrity()
+    {
+        var machine = new MachineId(Guid.NewGuid());
+        var inputStore = new SqlServerMetricInputStore(_fixture.ConnectionString);
+        var store = new SqlServerMetricAggregationStore(_fixture.ConnectionString);
+        var excluded = await inputStore.AppendAsync(CreateAppend(machine, $"excluded-{Guid.NewGuid():N}", 10m, 0), CancellationToken.None);
+        var seed = CreateAppend(machine, $"target-{Guid.NewGuid():N}", 17m, 0);
+        var occurrence = new ShiftOccurrenceId(seed.ShiftOccurrenceId.SiteId,
+            seed.ShiftOccurrenceId.ShiftScheduleAssignmentId, seed.ShiftOccurrenceId.ShiftId,
+            seed.ShiftOccurrenceId.StartsAtUtc.AddDays(1), seed.ShiftOccurrenceId.EndsAtUtc.AddDays(1));
+        var day = new ProductionDayId(seed.ProductionDayId.SiteId, seed.ProductionDayId.BusinessDate.AddDays(1));
+        var target = await inputStore.AppendAsync(new DurableMetricInputAppend(seed.StreamId,
+            seed.Fact with { StartsAtUtc = seed.Fact.StartsAtUtc.AddDays(1), EndsAtUtc = seed.Fact.EndsAtUtc.AddDays(1) },
+            occurrence, day), CancellationToken.None);
+        var processor = new MetricAggregationProcessorId($"excluded-integrity-{Guid.NewGuid():N}");
+        var revision = new MetricAggregationCheckpoint(processor, target.StreamId, target.Position);
+        await store.CommitAsync(new MetricAggregationCommit(processor, null, revision, [excluded, target]), CancellationToken.None);
+        var shift = CreateSnapshotRequest(machine, target, processor, "excluded-shift");
+        var dayRequest = new OperationalMetricComponentSnapshotRequest(
+            new OperationalMetricEvaluationKey(machine, new OperationalMetricPeriodId.ProductionDay(day),
+                new OperationalMetricDefinitionId("excluded-day", "1"), OperationalMetricEvaluationContextKey.Unpartitioned),
+            processor, shift.Operands);
+        foreach (var request in new[] { shift, dayRequest })
+        {
+            var full = await store.ReadAtRevisionAsync(request, revision, CancellationToken.None);
+            Assert.Equal(17m, Assert.Single(full.Components).Aggregate.Value);
+        }
+
+        // Deliberately damage only the isolated test machine's excluded contribution.
+        await using var connection = new SqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE dbo.MetricInputFact SET MetricValue = N'invalid-decimal' WHERE MachineId = @Machine AND FactId = @FactId;";
+        command.Parameters.AddWithValue("@Machine", machine.Value);
+        command.Parameters.AddWithValue("@FactId", excluded.Fact.Id.Value);
+        Assert.Equal(1, await command.ExecuteNonQueryAsync());
+        try
+        {
+            foreach (var request in new[] { shift, dayRequest })
+            {
+                await Assert.ThrowsAsync<System.IO.InvalidDataException>(async () =>
+                    await store.ReadAtRevisionAsync(request, revision, CancellationToken.None));
+                var scoped = await store.ReadPeriodScopedSnapshotForQualificationAsync(request, revision, CancellationToken.None);
+                Assert.Equal(17m, Assert.Single(scoped.Components).Aggregate.Value);
+            }
+        }
+        finally
+        {
+            command.CommandText = "UPDATE dbo.MetricInputFact SET MetricValue = N'10' WHERE MachineId = @Machine AND FactId = @FactId;";
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
     public async Task RevisionedSnapshotPreservesDistinctOperandsSharingComponent()
     {
         var machine = new MachineId(Guid.NewGuid());
