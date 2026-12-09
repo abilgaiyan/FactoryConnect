@@ -6,6 +6,7 @@ import UserAdministration from "./UserAdministration.tsx";
 import OrganizationMasters from "./OrganizationMasters.tsx";
 import AdditionalAdministrationAudit from "./AdditionalAdministrationAudit.tsx";
 import AdministrationAudit from "./AdministrationAudit.tsx";
+import { MasterContent } from "./MastersPage.tsx";
 import RolePermissions from "./RolePermissions.tsx";
 
 interface Role {
@@ -19,22 +20,23 @@ interface RolePage {
   hasMore: boolean;
 }
 
-const sections = [
-  ["companies", "Companies"], ["sites", "Sites"], ["departments", "Departments"],
-  ["production-lines", "Production lines"], ["machines", "Machines"],
-  ["users", "Users & machine access"], ["roles", "Roles & permissions"], ["audit", "Audit history"],
+const groups = [
+  { title: "Organization", items: [["companies", "Companies"], ["sites", "Sites"], ["departments", "Departments"], ["production-lines", "Production lines"], ["machines", "Machines"]] },
+  { title: "Production & planning", items: [["parts", "Parts"], ["operations", "Operations"], ["schedule", "Shifts & breaks"], ["downtime", "Downtime reasons"]] },
+  { title: "Users & security", items: [["users", "Users & machine access"], ["roles", "Roles & permissions"], ["audit", "Audit history"]] },
+  { title: "System configuration", items: [["general", "General configuration"]] },
 ] as const;
 
-export default function AdministrationPage({ sources }: { sources: readonly DashboardRuntimeSource[] }) {
-  const [section, setSection] = useState<string>("companies");
+export default function AdministrationPage({ sources, initialSection = "companies" }: { sources: readonly DashboardRuntimeSource[]; initialSection?: string }) {
+  const [section, setSection] = useState<string>(initialSection);
   return <section className="supervisor-preview administration-workspace" aria-label="Administration workspace">
     <h1>Administration</h1>
     <div className="administration-layout">
       <nav aria-label="Administration sections" className="administration-navigation">
-        {sections.map(([id, label]) => <button key={id} type="button" aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>{label}</button>)}
+        {groups.map(group => <div key={group.title} className="administration-nav-group"><h3>{group.title}</h3>{group.items.map(([id, label]) => <button key={id} type="button" aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>{label}</button>)}</div>)}
       </nav>
       <div className="administration-content">
-        {section === "users" ? <UserAdministration /> : section === "roles" ? <Roles /> : section === "audit" ? <><h2>Audit history</h2><AdministrationAudit /><AdditionalAdministrationAudit /></> : <OrganizationMasters key={section} level={section} sources={sources} />}
+        {section === "users" ? <UserAdministration /> : section === "roles" ? <Roles /> : section === "audit" ? <><h2>Audit history</h2><AdministrationAudit /><AdditionalAdministrationAudit /></> : ["parts", "operations", "schedule", "downtime", "general"].includes(section) ? <MasterContent key={section} section={section} /> : <OrganizationMasters key={section} level={section} sources={sources} />}
       </div>
     </div>
   </section>;

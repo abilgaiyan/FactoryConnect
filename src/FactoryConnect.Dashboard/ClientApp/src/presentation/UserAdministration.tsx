@@ -1,3 +1,4 @@
+import { useSessionIdentity } from "./SessionGate.tsx";
 import { type FormEvent, useEffect, useState } from "react";
 
 import UserMachineAssignments from "./UserMachineAssignments.tsx";
@@ -14,6 +15,8 @@ const base = "/api/auth/v1/users";
 const pageSize = 25;
 
 export default function UserAdministration() {
+  const identity = useSessionIdentity();
+  const [confirmation, setConfirmation] = useState("");
   const [view, setView] = useState<"list" | "create" | "detail">("list");
   const [tab, setTab] = useState<"account" | "roles" | "machines" | "password">("account");
   const [users, setUsers] = useState<User[] | null>(null);
@@ -54,13 +57,15 @@ export default function UserAdministration() {
     setUsername(user?.username ?? "");
     setRole(user?.role ?? "Supervisor");
     setActive(user?.isActive ?? true);
-    setPassword("");
+    setPassword(""); setConfirmation("");
     setError("");
     setNotice("");
   }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving || (mode !== "create" && !selected)) return;
+    if (mode === "access" && selected?.username === identity?.username) return;
+    if (mode === "password" && password !== confirmation) { setError("Passwords do not match."); return; }
     setSaving(true);
     setError("");
     setNotice("");
@@ -74,6 +79,7 @@ export default function UserAdministration() {
         body: JSON.stringify(body),
       });
       if (!response.ok) throw new Error(response.status === 409 ? "Account conflict. Refresh and check the account details." : `Unable to save user (HTTP ${response.status}).`);
+      if (mode === "password" && selected?.username === identity?.username) { identity?.endSession(); return; }
       select(null, "create");
       setView("list");
       setNotice(mode === "password" ? "Password reset. Existing sessions are invalidated; sign in again if needed." : "User saved.");
@@ -81,7 +87,7 @@ export default function UserAdministration() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to save user.");
     } finally {
-      setPassword("");
+      setPassword(""); setConfirmation("");
       setSaving(false);
     }
   }
@@ -96,10 +102,12 @@ export default function UserAdministration() {
       <form onSubmit={save} aria-label="User account editor">
       <h3>{mode === "create" ? "Create user" : mode === "access" ? `Edit access: ${username}` : `Reset password: ${username}`}</h3>
       {mode === "create" && <label>Username <input required minLength={3} maxLength={64} pattern="[A-Za-z0-9._-]+" value={username} disabled={saving} onChange={event => setUsername(event.currentTarget.value)} /></label>}
-      {mode !== "password" && <label>Account role <select value={role} disabled={saving} onChange={event => setRole(event.currentTarget.value)}>{roles.map(value => <option key={value}>{value}</option>)}</select></label>}
-      {mode === "access" && <label><input type="checkbox" checked={active} disabled={saving} onChange={event => setActive(event.currentTarget.checked)} /> Active</label>}
+      {mode !== "password" && <label>Account role <select value={role} disabled={saving || (mode === "access" && selected?.username === identity?.username)} onChange={event => setRole(event.currentTarget.value)}>{roles.map(value => <option key={value}>{value}</option>)}</select></label>}
+      {mode === "access" && <label><input type="checkbox" checked={active} disabled={saving || selected?.username === identity?.username} onChange={event => setActive(event.currentTarget.checked)} /> Active</label>}
       {mode !== "access" && <label>Password <input type="password" autoComplete="new-password" required minLength={14} maxLength={256} value={password} disabled={saving} onChange={event => setPassword(event.currentTarget.value)} /></label>}
-      <button type="submit" disabled={saving}>{saving ? "Saving…" : mode === "create" ? "Create user" : mode === "access" ? "Save access" : "Reset password"}</button>
+      {mode === "password" && <label>Confirm password <input type="password" autoComplete="new-password" required minLength={14} maxLength={256} value={confirmation} disabled={saving} onChange={event => setConfirmation(event.currentTarget.value)} /></label>}
+      {mode === "access" && selected?.username === identity?.username && <p>Current account access is protected.</p>}
+      <button type="submit" disabled={saving || (mode === "access" && selected?.username === identity?.username)}>{saving ? "Saving…" : mode === "create" ? "Create user" : mode === "access" ? "Save access" : "Reset password"}</button>
       <button type="button" disabled={saving} onClick={() => { select(null, "create"); setView("list"); }}>Cancel</button>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}

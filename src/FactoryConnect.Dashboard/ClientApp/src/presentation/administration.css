@@ -12,3 +12,6 @@
 .administration-content td button { margin:.2rem; }
 .administration-parent { border-bottom:1px solid #d9e2ec; padding-block:.6rem; }
 @media(max-width:800px) { .administration-layout { grid-template-columns:1fr; } .administration-navigation { flex-direction:row; flex-wrap:wrap; } }
+
+.administration-nav-group { display:flex; flex-direction:column; gap:.4rem; }
+.administration-nav-group h3 { font-size:.85rem; margin:.65rem 0 .15rem; }
