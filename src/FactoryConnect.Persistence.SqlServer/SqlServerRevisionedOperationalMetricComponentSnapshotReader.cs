@@ -84,7 +84,11 @@ internal sealed partial class SqlServerMetricAggregationStore
         // before reference-time resolution opens its own SQL connections.
         await connection.CloseAsync();
         return await AvailabilityScopeConflictEvidenceBuilder.BuildFromValidatedCutAsync(
-            request, requiredRevision, inputs, accumulator.Complete(), BuildComponentsAsync);
+            request, requiredRevision, inputs, accumulator.Complete(
+                includeShift: key => request.EvaluationKey.PeriodId is OperationalMetricPeriodId.Shift shift &&
+                    key.ShiftOccurrenceId == shift.ShiftOccurrenceId,
+                includeDay: key => request.EvaluationKey.PeriodId is OperationalMetricPeriodId.ProductionDay day &&
+                    key.ProductionDayId == day.ProductionDayId), BuildComponentsAsync);
 
         async Task<IReadOnlyList<OperationalMetricComponent>> BuildComponentsAsync(MetricAggregateContributionSet contributionSet)
         {
