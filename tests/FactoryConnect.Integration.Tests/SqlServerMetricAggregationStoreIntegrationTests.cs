@@ -342,18 +342,21 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
         var processor = new MetricAggregationProcessorId($"scope-isolation-{Guid.NewGuid():N}");
         var early = new MetricAggregationCheckpoint(processor, first.StreamId, first.Position);
         var late = new MetricAggregationCheckpoint(processor, first.StreamId, last.Position);
-        var otherCut = new MetricAggregationCheckpoint(processor, other.StreamId, other.Position);
+        var otherProcessor = new MetricAggregationProcessorId($"scope-other-{Guid.NewGuid():N}");
+        var otherCut = new MetricAggregationCheckpoint(otherProcessor, other.StreamId, other.Position);
         await store.CommitAsync(new MetricAggregationCommit(processor, null, early, [first]), CancellationToken.None);
-        await store.CommitAsync(new MetricAggregationCommit(processor, null, otherCut, [other]), CancellationToken.None);
+        await store.CommitAsync(new MetricAggregationCommit(otherProcessor, null, otherCut, [other]), CancellationToken.None);
         await store.CommitAsync(new MetricAggregationCommit(processor, early, late, [last]), CancellationToken.None);
 
         foreach (var selected in new[] { machine, otherMachine })
         {
-            var shift = CreateSnapshotRequest(selected, first, processor, "scope-shift");
+            var selectedProcessor = selected == machine ? processor : otherProcessor;
+            var selectedInput = selected == machine ? first : other;
+            var shift = CreateSnapshotRequest(selected, selectedInput, selectedProcessor, "scope-shift");
             var day = new OperationalMetricComponentSnapshotRequest(
-                new OperationalMetricEvaluationKey(selected, new OperationalMetricPeriodId.ProductionDay(first.ProductionDayId),
+                new OperationalMetricEvaluationKey(selected, new OperationalMetricPeriodId.ProductionDay(selectedInput.ProductionDayId),
                     new OperationalMetricDefinitionId("scope-day", "1"), OperationalMetricEvaluationContextKey.Unpartitioned),
-                processor, shift.Operands);
+                selectedProcessor, shift.Operands);
             foreach (var request in new[] { shift, day })
             {
                 foreach (var cut in selected == machine ? new[] { early, late } : new[] { otherCut })
