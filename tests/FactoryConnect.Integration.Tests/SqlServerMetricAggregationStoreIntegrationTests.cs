@@ -10,8 +10,13 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
     IClassFixture<SqlServerTestDatabaseFixture>
 {
     private readonly SqlServerTestDatabaseFixture _fixture;
+    private readonly Xunit.Abstractions.ITestOutputHelper _output;
 
-    public SqlServerMetricAggregationStoreIntegrationTests(SqlServerTestDatabaseFixture fixture) => _fixture = fixture;
+    public SqlServerMetricAggregationStoreIntegrationTests(SqlServerTestDatabaseFixture fixture, Xunit.Abstractions.ITestOutputHelper output)
+    {
+        _fixture = fixture;
+        _output = output;
+    }
 
     [Fact]
     public async Task AggregationPublicationTransactionCreatesFkBackedEmptyReferenceTimeCut()
@@ -424,6 +429,73 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
         {
             command.CommandText = "UPDATE dbo.MetricInputFact SET MetricValue = N'10' WHERE MachineId = @Machine AND FactId = @FactId;";
             await command.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
+    public async Task HistoricalReaderReportsSyntheticPeriodReadMeasurements()
+    {
+        var machine = new MachineId(Guid.NewGuid());
+        var inputStore = new SqlServerMetricInputStore(_fixture.ConnectionString);
+        var store = new SqlServerMetricAggregationStore(_fixture.ConnectionString);
+        var processor = new MetricAggregationProcessorId($"measure-period-{Guid.NewGuid():N}");
+        MetricAggregationCheckpoint? previous = null;
+        var seed = CreateAppend(machine, $"measure-{Guid.NewGuid():N}", 17m, 0);
+        var target = await inputStore.AppendAsync(seed, CancellationToken.None);
+        previous = new MetricAggregationCheckpoint(processor, target.StreamId, target.Position);
+        await store.CommitAsync(new MetricAggregationCommit(processor, null, previous, [target]), CancellationToken.None);
+        var shift = CreateSnapshotRequest(machine, target, processor, "measure-shift");
+        var day = new OperationalMetricComponentSnapshotRequest(
+            new OperationalMetricEvaluationKey(machine, new OperationalMetricPeriodId.ProductionDay(target.ProductionDayId),
+                new OperationalMetricDefinitionId("measure-day", "1"), OperationalMetricEvaluationContextKey.Unpartitioned),
+            processor, shift.Operands);
+        foreach (var historyDays in new[] { 0, 10, 50 })
+        {
+            var priorDays = historyDays == 50 ? 10 : 0;
+            var batch = new List<PositionedMetricInputFact>();
+            for (var offset = priorDays + 1; offset <= historyDays; offset++)
+            {
+                var occurrence = new ShiftOccurrenceId(seed.ShiftOccurrenceId.SiteId,
+                    seed.ShiftOccurrenceId.ShiftScheduleAssignmentId, seed.ShiftOccurrenceId.ShiftId,
+                    seed.ShiftOccurrenceId.StartsAtUtc.AddDays(offset), seed.ShiftOccurrenceId.EndsAtUtc.AddDays(offset));
+                var productionDay = new ProductionDayId(seed.ProductionDayId.SiteId, seed.ProductionDayId.BusinessDate.AddDays(offset));
+                for (var minute = 0; minute < 10; minute++)
+                {
+                    var start = seed.Fact.StartsAtUtc.AddDays(offset).AddMinutes(minute);
+                    batch.Add(await inputStore.AppendAsync(new DurableMetricInputAppend(seed.StreamId,
+                        seed.Fact with { Id = new MetricInputFactId($"measure-{Guid.NewGuid():N}"), StartsAtUtc = start, EndsAtUtc = start.AddMinutes(1) },
+                        occurrence, productionDay), CancellationToken.None));
+                }
+            }
+            if (batch.Count > 0)
+            {
+                var next = new MetricAggregationCheckpoint(processor, target.StreamId, batch[^1].Position);
+                await store.CommitAsync(new MetricAggregationCommit(processor, previous, next, batch), CancellationToken.None);
+                previous = next;
+            }
+            foreach (var request in new[] { shift, day })
+            {
+                var cut = previous!;
+                for (var warmup = 0; warmup < 2; warmup++)
+                    await store.ReadAtRevisionAsync(request, cut, CancellationToken.None);
+                var elapsed = new double[5];
+                var allocated = new long[5];
+                for (var i = 0; i < elapsed.Length; i++)
+                {
+                    var before = GC.GetTotalAllocatedBytes(true);
+                    var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var snapshot = await store.ReadAtRevisionAsync(request, cut, CancellationToken.None);
+                    elapsed[i] = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                    allocated[i] = GC.GetTotalAllocatedBytes(true) - before;
+                    Assert.Equal(cut, snapshot.Revision);
+                    var aggregate = Assert.Single(snapshot.Components).Aggregate;
+                    Assert.Equal(17m, aggregate.Value);
+                    Assert.Equal(1L, aggregate.InputCount);
+                }
+                Array.Sort(elapsed);
+                Array.Sort(allocated);
+                _output.WriteLine($"P075 period={request.EvaluationKey.PeriodId.GetType().Name} facts={1 + historyDays * 10} medianMs={elapsed[2]:F3} processAllocatedBytes={allocated[2]}");
+            }
         }
     }
 
