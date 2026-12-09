@@ -253,7 +253,8 @@ internal sealed partial class SqlServerMetricAggregationStore
         MachineId? quantityMachine = null,
         MetricInputPosition? previousQuantityPosition = null,
         ShiftOccurrenceId? exactShift = null,
-        Func<PositionedMetricInputFact, bool>? retainInput = null)
+        Func<PositionedMetricInputFact, bool>? retainInput = null,
+        ProductionDayId? exactDay = null)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -291,7 +292,14 @@ internal sealed partial class SqlServerMetricAggregationStore
                 "AND f.OccurrenceSiteId = @ShiftSite AND f.OccurrenceShiftScheduleAssignmentId = @ShiftAssignment " +
                 "AND f.OccurrenceShiftId = @ShiftId AND f.OccurrenceStartsAtUtc = @ShiftStart " +
                 "AND f.OccurrenceEndsAtUtc = @ShiftEnd ") +
+            (exactDay is null ? "" :
+                "AND f.ProductionDaySiteId = @DaySite AND f.ProductionBusinessDate = @DayDate ") +
             "ORDER BY c.Position ASC;";
+        if (exactDay is { } day)
+        {
+            command.Parameters.Add("@DaySite", SqlDbType.NVarChar, -1).Value = day.SiteId.Value;
+            command.Parameters.Add("@DayDate", SqlDbType.Date).Value = day.BusinessDate.ToDateTime(TimeOnly.MinValue);
+        }
         if (exactShift is { } shift)
         {
             command.Parameters.Add("@ShiftSite", SqlDbType.NVarChar, -1).Value = shift.SiteId.Value;
