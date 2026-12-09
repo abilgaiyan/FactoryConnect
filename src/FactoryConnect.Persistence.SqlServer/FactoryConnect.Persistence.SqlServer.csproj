@@ -4,6 +4,7 @@
     <AssemblyName>FactoryConnect.Persistence.SqlServer</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Sql\062_PlanningScheduleRevision.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.062_PlanningScheduleRevision.sql" />
     <EmbeddedResource Include="Sql\056_AdministrationAuthorizationCatalog.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.056_AdministrationAuthorizationCatalog.sql" />
     <EmbeddedResource Include="Sql\057_AdministrationAudit.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.057_AdministrationAudit.sql" />
     <EmbeddedResource Include="Sql\058_AdministrationMachineAccess.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.058_AdministrationMachineAccess.sql" />
