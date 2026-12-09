@@ -114,8 +114,11 @@ internal static class SqlContainmentHistoricalResultValidator
                         new OperationalMetricAggregateSourceIdentity(cut.ProcessorId, request.EvaluationKey.MachineId,
                             request.EvaluationKey.PeriodId, aggregateKey), operand.RequiredDimension, aggregate));
             }
-            return new OperationalMetricComponentSnapshot(request.EvaluationKey, cut, components,
-                AvailabilityScopeConflictEvidenceBuilder.Build(request, cut, inputs, components));
+            // The transaction scope has already validated and aggregated the exact full cut.
+            // Reuse that authority rather than re-aggregating it for each availability witness.
+            return await AvailabilityScopeConflictEvidenceBuilder.BuildFromValidatedCutAsync(
+                request, cut, inputs, aggregates,
+                _ => Task.FromResult<IReadOnlyList<OperationalMetricComponent>>(components));
         }
     }
 }
