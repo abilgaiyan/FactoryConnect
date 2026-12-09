@@ -66,7 +66,7 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         return result;
     }
 
-    private static IReadOnlyList<PlanningShiftDefinition> Deserialize(string payload)
+    private static PlanningShiftDefinition[] Deserialize(string payload)
     {
         var shifts = JsonSerializer.Deserialize<PlanningShiftDefinition[]>(payload)
             ?? throw new InvalidOperationException("Schedule payload is missing.");
