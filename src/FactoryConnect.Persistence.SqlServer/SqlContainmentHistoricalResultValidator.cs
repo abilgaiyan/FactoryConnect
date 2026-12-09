@@ -116,8 +116,18 @@ internal static class SqlContainmentHistoricalResultValidator
             }
             // The transaction scope has already validated and aggregated the exact full cut.
             // Reuse that authority rather than re-aggregating it for each availability witness.
+            // Full-cut validation has already completed in the transaction scope.
+            // Conflict witnesses only inspect the requested period's contributions.
+            var periodInputs = request.IncludeAvailabilityScopeConflictEvidence
+                ? inputs.Where(input => request.EvaluationKey.PeriodId switch
+                {
+                    OperationalMetricPeriodId.Shift shift => input.ShiftOccurrenceId == shift.ShiftOccurrenceId,
+                    OperationalMetricPeriodId.ProductionDay day => input.ProductionDayId == day.ProductionDayId,
+                    _ => throw new InvalidDataException("Unsupported containment period.")
+                }).ToArray()
+                : Array.Empty<PositionedMetricInputFact>();
             return await AvailabilityScopeConflictEvidenceBuilder.BuildFromValidatedCutAsync(
-                request, cut, inputs, aggregates,
+                request, cut, periodInputs, aggregates,
                 _ => Task.FromResult<IReadOnlyList<OperationalMetricComponent>>(components));
         }
     }
