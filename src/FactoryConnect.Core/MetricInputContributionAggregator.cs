@@ -91,9 +91,13 @@ public static class MetricInputContributionAggregator
             Add(dayGroups, dayKey, fact);
         }
 
-        public MetricAggregateContributionSet Complete()
+        public MetricAggregateContributionSet Complete(
+            Func<ShiftMetricAggregateKey, bool>? includeShift = null,
+            Func<ProductionDayMetricAggregateKey, bool>? includeDay = null)
         {
             var shiftContributions = shiftGroups
+                .Select(static pair => new ShiftMetricAggregateContribution(pair.Key, pair.Value.ToValue()))
+                .Where(contribution => includeShift is null || includeShift(contribution.Key))
                 .OrderBy(static pair => pair.Key.MachineId.Value)
                 .ThenBy(static pair => pair.Key.ShiftOccurrenceId.SiteId.Value, StringComparer.Ordinal)
                 .ThenBy(static pair => pair.Key.ShiftOccurrenceId.StartsAtUtc)
@@ -101,19 +105,15 @@ public static class MetricInputContributionAggregator
                 .ThenBy(static pair => pair.Key.ShiftOccurrenceId.ShiftScheduleAssignmentId.Value, StringComparer.Ordinal)
                 .ThenBy(static pair => pair.Key.ShiftOccurrenceId.ShiftId.Value, StringComparer.Ordinal)
                 .ThenBy(static pair => pair.Key.MetricInputKey, StringComparer.Ordinal)
-                .Select(static pair => new ShiftMetricAggregateContribution(
-                    pair.Key,
-                    pair.Value.ToValue()))
                 .ToArray();
     
             var productionDayContributions = dayGroups
+                .Select(static pair => new ProductionDayMetricAggregateContribution(pair.Key, pair.Value.ToValue()))
+                .Where(contribution => includeDay is null || includeDay(contribution.Key))
                 .OrderBy(static pair => pair.Key.MachineId.Value)
                 .ThenBy(static pair => pair.Key.ProductionDayId.SiteId.Value, StringComparer.Ordinal)
                 .ThenBy(static pair => pair.Key.ProductionDayId.BusinessDate)
                 .ThenBy(static pair => pair.Key.MetricInputKey, StringComparer.Ordinal)
-                .Select(static pair => new ProductionDayMetricAggregateContribution(
-                    pair.Key,
-                    pair.Value.ToValue()))
                 .ToArray();
     
             return new MetricAggregateContributionSet(
