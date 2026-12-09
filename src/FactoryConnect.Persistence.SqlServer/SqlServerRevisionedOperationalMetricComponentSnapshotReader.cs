@@ -61,6 +61,9 @@ internal sealed partial class SqlServerMetricAggregationStore
                 accumulator.Append(input);
                 return BelongsToPeriod(input, request.EvaluationKey.PeriodId);
             });
+        // The immutable cut is fully materialized; return the connection to the pool
+        // before reference-time resolution opens its own SQL connections.
+        await connection.CloseAsync();
         return await AvailabilityScopeConflictEvidenceBuilder.BuildFromValidatedCutAsync(
             request, requiredRevision, inputs, accumulator.Complete(), BuildComponentsAsync);
 
