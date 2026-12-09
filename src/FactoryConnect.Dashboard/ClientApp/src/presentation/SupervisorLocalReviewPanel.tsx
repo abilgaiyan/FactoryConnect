@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { SupervisorLocalRevisionPanel } from "./SupervisorLocalRevisionPanel";
 
 type Scope = { machineId: string; startsAtUtc: string; endsAtUtc: string };
@@ -51,11 +51,18 @@ export function SupervisorLocalReviewPanel({ scope, entries, onSelectionChange }
     return () => controller.abort();
   }, [base, scope.startsAtUtc, scope.endsAtUtc]);
 
-  const byEntry = new Map(reviews.map(review => [review.entryId, review]));
-  const pendingCount = entries.filter(entry => (byEntry.get(entry.entryId)?.decision ?? "Pending") === "Pending").length;
-  const approvedCount = entries.filter(entry => byEntry.get(entry.entryId)?.decision === "Approved").length;
-  const rejectedCount = entries.filter(entry => byEntry.get(entry.entryId)?.decision === "Rejected").length;
-  const visibleEntries = entries.filter(entry => decisionFilter === "All" || (byEntry.get(entry.entryId)?.decision ?? "Pending") === decisionFilter);
+  const byEntry = useMemo(() => new Map(reviews.map(review => [review.entryId, review])), [reviews]);
+  const { pendingCount, approvedCount, rejectedCount } = useMemo(() => {
+    let pendingCount = 0, approvedCount = 0, rejectedCount = 0;
+    for (const entry of entries) {
+      const decision = byEntry.get(entry.entryId)?.decision ?? "Pending";
+      if (decision === "Pending") pendingCount++;
+      else if (decision === "Approved") approvedCount++;
+      else if (decision === "Rejected") rejectedCount++;
+    }
+    return { pendingCount, approvedCount, rejectedCount };
+  }, [entries, byEntry]);
+  const visibleEntries = useMemo(() => entries.filter(entry => decisionFilter === "All" || (byEntry.get(entry.entryId)?.decision ?? "Pending") === decisionFilter), [entries, byEntry, decisionFilter]);
 
   const lastPage = Math.max(0, Math.ceil(visibleEntries.length / 25) - 1);
   const currentPage = Math.min(page, lastPage);
