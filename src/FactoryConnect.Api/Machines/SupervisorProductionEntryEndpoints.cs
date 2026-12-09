@@ -804,7 +804,7 @@ public static class SupervisorProductionEntryEndpoints
 
     private static async Task<IResult> ReadRevisionReviewsAsync(Guid machineId,
         DateTimeOffset shiftStartsAtUtc, DateTimeOffset shiftEndsAtUtc,
-        HttpContext context, IConfiguration configuration, CancellationToken cancellationToken)
+        HttpContext context, IConfiguration configuration, CancellationToken cancellationToken, Guid? entryId = null)
     {
         if (!SupervisorOperationalAccess.Allows(context, configuration))
             return Results.Problem(statusCode: 403, title: "Local commissioning access required");
@@ -814,7 +814,7 @@ public static class SupervisorProductionEntryEndpoints
         try
         {
             return Results.Ok(await new SqlServerSupervisorProductionEntryRevisionReviewStore(connectionString)
-                .ListAsync(machineId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken));
+                .ListAsync(machineId, shiftStartsAtUtc, shiftEndsAtUtc, cancellationToken, entryId));
         }
         catch (ArgumentException)
         {
