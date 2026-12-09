@@ -22,6 +22,7 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await LockSiteAsync(connection, transaction, siteId, cancellationToken);
         foreach (var shift in Deserialize(payload))
         {
             await using var scope = connection.CreateCommand();
@@ -93,6 +94,22 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
                 Deserialize(reader.GetString(3)), reader.GetGuid(4),
                 DateTime.SpecifyKind(reader.GetDateTime(5), DateTimeKind.Utc)));
         return result;
+    }
+
+    // All schedule writers must acquire the same site lock before checking or inserting revisions.
+    // Transaction ownership releases the lock on commit or rollback.
+    private static async Task LockSiteAsync(SqlConnection connection, SqlTransaction transaction,
+        Guid siteId, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT COUNT_BIG(*) FROM dbo.OrganizationSite WITH (UPDLOCK, HOLDLOCK)
+            WHERE SiteId = @site AND IsActive = 1;
+            """;
+        command.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = siteId;
+        if ((long)(await command.ExecuteScalarAsync(cancellationToken) ?? 0L) != 1)
+            throw new ArgumentException("An active site is required.", nameof(siteId));
     }
 
     private static PlanningShiftDefinition[] Deserialize(string payload)
