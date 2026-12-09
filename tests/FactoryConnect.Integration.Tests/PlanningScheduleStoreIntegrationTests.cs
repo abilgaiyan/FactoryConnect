@@ -74,10 +74,16 @@ public sealed class PlanningScheduleStoreIntegrationTests
 
         await Assert.ThrowsAsync<ArgumentException>(() => reopened.CreateAsync(site, date,
             [new("Invalid", new(6, 0), new(6, 0), [])], actor, CancellationToken.None));
-        await Assert.ThrowsAsync<SqlException>(() => reopened.CreateAsync(Guid.NewGuid(), date,
+        await Assert.ThrowsAsync<ArgumentException>(() => reopened.CreateAsync(Guid.NewGuid(), date,
             [new("Day", new(6, 0), new(14, 0), [])], actor, CancellationToken.None));
         await Assert.ThrowsAsync<SqlException>(() => reopened.CreateAsync(site, date,
             [new("Day", new(6, 0), new(14, 0), [])], Guid.NewGuid(), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => reopened.CreateAsync(site, date,
+            [new PlanningShiftDefinition("Day", new(6, 0), new(14, 0), []) { MachineId = Guid.NewGuid() }],
+            actor, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => reopened.CreateAsync(site, date,
+            [new PlanningShiftDefinition("Day", new(6, 0), new(14, 0), []) { ProductionLineId = Guid.NewGuid() }],
+            actor, CancellationToken.None));
         Assert.Equal(2, (await reopened.ListAsync(site, 0, 100, CancellationToken.None)).Count);
     }
 }
