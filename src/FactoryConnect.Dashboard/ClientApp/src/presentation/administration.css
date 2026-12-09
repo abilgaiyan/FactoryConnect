@@ -15,3 +15,8 @@
 
 .administration-nav-group { display:flex; flex-direction:column; gap:.4rem; }
 .administration-nav-group h3 { font-size:.85rem; margin:.65rem 0 .15rem; }
+
+.administration-toolbar { display:flex; flex-wrap:wrap; gap:.75rem; align-items:end; margin-block:1rem; }
+.administration-toolbar label { display:flex; flex-direction:column; gap:.25rem; }
+.administration-content table { width:100%; border-collapse:collapse; }
+.administration-content th,.administration-content td { padding:.55rem; text-align:left; border-bottom:1px solid #d9e2ec; }

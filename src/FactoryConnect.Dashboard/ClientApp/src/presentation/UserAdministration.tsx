@@ -1,3 +1,4 @@
+import { useCatalogPage, CatalogFilters, CatalogPagination } from "./CatalogPagination.tsx";
 import { useSessionIdentity } from "./SessionGate.tsx";
 import { type FormEvent, useEffect, useState } from "react";
 
@@ -12,7 +13,6 @@ interface User {
 }
 const roles = ["Administrator", "Supervisor", "Manager"];
 const base = "/api/auth/v1/users";
-const pageSize = 25;
 
 export default function UserAdministration() {
   const identity = useSessionIdentity();
@@ -20,7 +20,7 @@ export default function UserAdministration() {
   const [view, setView] = useState<"list" | "create" | "detail">("list");
   const [tab, setTab] = useState<"account" | "roles" | "machines" | "password">("account");
   const [users, setUsers] = useState<User[] | null>(null);
-  const [page, setPage] = useState(1);
+  const catalog = useCatalogPage(users ?? [], (user, query) => [user.username, user.role].some(value => value.toLowerCase().includes(query)), user => user.isActive);
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<User | null>(null);
   const [mode, setMode] = useState<"create" | "access" | "password">("create");
@@ -43,7 +43,6 @@ export default function UserAdministration() {
         const result = await response.json() as User[];
         if (!controller.signal.aborted) {
           setUsers(result);
-          setPage(current => Math.min(current, Math.max(1, Math.ceil(result.length / pageSize))));
         }
       } catch (cause) {
         if (!controller.signal.aborted) setLoadingError(cause instanceof Error ? cause.message : "Unable to load users.");
@@ -122,13 +121,14 @@ export default function UserAdministration() {
     {loadingError && <p role="alert">{loadingError}</p>}
     {!users && !loadingError && <p role="status">Loading users…</p>}
     {users && <>
+      <CatalogFilters catalog={catalog} placeholder="Username or role" />
       <table><thead><tr><th scope="col">Username</th><th scope="col">Account role</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
-        <tbody>{users.slice((page - 1) * pageSize, page * pageSize).map(user => <tr key={user.userId}>
+        <tbody>{catalog.rows.map(user => <tr key={user.userId}>
           <td>{user.username}</td><td>{user.role}</td><td>{user.isActive ? "Active" : "Inactive"}</td>
           <td><button type="button" onClick={() => { select(user, "access"); setTab("account"); setView("detail"); }}>View / edit</button></td>
         </tr>)}</tbody></table>
-      {users.length === 0 && <p>No users found.</p>}
-      <nav aria-label="User pagination"><button type="button" disabled={page === 1} onClick={() => setPage(value => value - 1)}>Previous</button><span>Page {page}</span><button type="button" disabled={page * pageSize >= users.length} onClick={() => setPage(value => value + 1)}>Next</button></nav>
+      {catalog.total === 0 && <p>No matching users found.</p>}
+      <CatalogPagination catalog={catalog} />
     </>}
 
   </section>;

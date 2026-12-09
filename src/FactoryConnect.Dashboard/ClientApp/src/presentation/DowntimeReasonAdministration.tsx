@@ -1,3 +1,4 @@
+import { useCatalogPage, CatalogFilters, CatalogPagination } from "./CatalogPagination.tsx";
 import { useEffect, useState } from 'react';
 
 type Reason = { reasonCode: string; displayName: string; description: string | null; isActive: boolean };
@@ -13,7 +14,7 @@ export function DowntimeReasonAdministration() {
   const [loaded, setLoaded] = useState(false);
   const [detail, setDetail] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [page, setPage] = useState(1);
+  const catalog = useCatalogPage(reasons, (reason, query) => [reason.reasonCode, reason.displayName, reason.description ?? ""].some(value => value.toLowerCase().includes(query)), reason => reason.isActive);
 
   async function load(signal?: AbortSignal) {
     const response = await fetch('/api/supervisor/v1/downtime-reasons/all', signal ? { signal } : {});
@@ -58,13 +59,15 @@ export function DowntimeReasonAdministration() {
     {!detail ? <>
     <button type="button" disabled={busy || !loaded} onClick={() => { clear(); setEditing(false); setStatus(''); setDetail(true); }}>Add reason</button>
     <button type="button" disabled={busy} onClick={() => void load().then(() => setStatus('Reason list refreshed.'), error => setStatus(String(error)))}>Refresh reasons</button>
+    {loaded && <CatalogFilters catalog={catalog} placeholder="Reason code or name" />}
     {loaded && <table><thead><tr><th>Code</th><th>Reason</th><th>Status</th><th>Action</th></tr></thead>
-      <tbody>{reasons.slice((Math.min(page, Math.max(1, Math.ceil(reasons.length / 25))) - 1) * 25, Math.min(page, Math.max(1, Math.ceil(reasons.length / 25))) * 25).map(reason => <tr key={reason.reasonCode}>
+      <tbody>{catalog.rows.map(reason => <tr key={reason.reasonCode}>
         <td>{reason.reasonCode}</td><td>{reason.displayName}</td>
         <td>{reason.isActive ? 'Active' : 'Inactive'}</td>
         <td><button type="button" disabled={busy} onClick={() => edit(reason)}>Edit</button></td>
       </tr>)}</tbody></table>}
-    {loaded && <nav aria-label="Reason pagination"><button type="button" disabled={page === 1} onClick={() => setPage(value => Math.max(1, Math.min(value, Math.max(1, Math.ceil(reasons.length / 25))) - 1))}>Previous</button><span>Page {Math.min(page, Math.max(1, Math.ceil(reasons.length / 25)))} of {Math.max(1, Math.ceil(reasons.length / 25))}</span><button type="button" disabled={page * 25 >= reasons.length} onClick={() => setPage(value => value + 1)}>Next</button></nav>}
+    {loaded && catalog.total === 0 && <p>No matching reasons found.</p>}
+    {loaded && <CatalogPagination catalog={catalog} />}
     </> : <><button type="button" disabled={busy} onClick={() => { clear(); setDetail(false); }}>Back to list</button>
     <fieldset disabled={busy}>
       <legend>{editing ? 'Edit reason' : 'Add reason'}</legend>
