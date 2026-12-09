@@ -6,7 +6,7 @@ import { createServer } from 'vite';
 import { mountInDom } from './dom-test-harness.mjs';
 
 const vite = await createServer({ root: fileURLToPath(new URL('../', import.meta.url)), server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent' });
-const { SupervisorAcceptedProductionReadout } = await vite.ssrLoadModule('/src/presentation/SupervisorAcceptedProductionReadout.tsx');
+const { SupervisorAcceptedProductionReadout, validPublication } = await vite.ssrLoadModule('/src/presentation/SupervisorAcceptedProductionReadout.tsx');
 after(() => vite.close());
 const machine = { machineId: '677b030b-1ede-4a67-82ae-6a494791357f' };
 const shift = { shift: { shiftScheduleAssignmentId: 'assignment', shiftId: 'S1', startsAtUtc: '2026-11-17T02:00:00Z', endsAtUtc: '2026-11-17T10:30:00Z' } };
@@ -46,4 +46,10 @@ test('accepted actual readout rejects mismatched publication and shows matching 
   assert.match(h.document.body.textContent, /125 pieces/);
   assert.match(h.document.body.textContent, /qualified-source-1/);
   assert.match(h.document.body.textContent, /Target achievement and OEE remain separate/);
+});
+
+ test('accepted publication requires a canonical GUID and exact shift identity', () => {
+  assert.equal(validPublication(publication, machine, shift), true);
+  assert.equal(validPublication({...publication, publicationId: '11111111---------------------------'}, machine, shift), false);
+  assert.equal(validPublication({...publication, shiftId: 'S2'}, machine, shift), false);
 });
