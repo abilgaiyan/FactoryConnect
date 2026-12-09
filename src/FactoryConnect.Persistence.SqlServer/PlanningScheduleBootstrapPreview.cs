@@ -13,16 +13,17 @@ public sealed record PlanningScheduleBootstrapPreviewResult(string SourceSha256,
 // Mapping of commissioned assignments and break ownership must precede this boundary.
 public static class PlanningScheduleBootstrapPreview
 {
+    private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web)
+    {
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+    };
+
     public static PlanningScheduleBootstrapPreviewResult Read(byte[] document)
     {
         ArgumentNullException.ThrowIfNull(document);
         if (document.Length is 0 or > 1_048_576)
             throw new ArgumentException("Bootstrap document must be between one byte and one MiB.", nameof(document));
-        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
-        {
-            UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
-        };
-        var schedule = JsonSerializer.Deserialize<PlanningScheduleBootstrapInput>(document, options)
+        var schedule = JsonSerializer.Deserialize<PlanningScheduleBootstrapInput>(document, SerializerOptions)
             ?? throw new ArgumentException("Bootstrap schedule is required.", nameof(document));
         if (schedule.SiteId == Guid.Empty || schedule.EffectiveFrom == default || schedule.Shifts is null)
             throw new ArgumentException("Site, effective date and shifts are required.", nameof(document));
