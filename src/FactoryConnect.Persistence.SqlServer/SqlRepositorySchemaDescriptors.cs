@@ -203,10 +203,13 @@ internal static class SqlRepositorySchemaDescriptors
             Column("Code", "nvarchar", 64, collation: "Latin1_General_100_CI_AS"),
             Column("DisplayName", "nvarchar", 200, collation: "Latin1_General_100_BIN2"),
             Column("IsActive", "bit"),
-            ColumnMax("AcquisitionMasterPayload", "nvarchar", isNullable: true, collation: BinaryCollation)],
+            ColumnMax("AcquisitionMasterPayload", "nvarchar", isNullable: true, collation: BinaryCollation),
+            Column("AcquisitionCommissionedByUserId", "uniqueidentifier", isNullable: true),
+            new("AcquisitionCommissionedAtUtc", "datetime2", null, null, 7, true, null, null)],
         primaryKey: PrimaryKey("PK_OrganizationMachine", "MachineId"),
         uniques: [Unique("UQ_OrganizationMachine_Code", "ProductionLineId", "Code")],
-        foreignKeys: [ForeignKey("FK_OrganizationMachine_ProductionLineId", ["ProductionLineId"], "OrganizationProductionLine", ["ProductionLineId"])],
+        foreignKeys: [ForeignKey("FK_OrganizationMachine_ProductionLineId", ["ProductionLineId"], "OrganizationProductionLine", ["ProductionLineId"]),
+            ForeignKey("FK_OrganizationMachine_AcquisitionActor", ["AcquisitionCommissionedByUserId"], "LocalUser", ["UserId"])],
         checks: [Check("CK_OrganizationMachine_Values", "([MachineId]<>'00000000-0000-0000-0000-000000000000' AND len(ltrim(rtrim([Code])))>(0) AND len(ltrim(rtrim([DisplayName])))>(0))")]);
 
     private static SqlTableDescriptor OrganizationAudit() => Table("OrganizationAudit",
