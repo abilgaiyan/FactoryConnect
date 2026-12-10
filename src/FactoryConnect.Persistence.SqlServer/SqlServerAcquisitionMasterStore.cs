@@ -29,13 +29,19 @@ public sealed class SqlServerAcquisitionMasterStore(string connectionString)
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
         await using var read = new SqlCommand("""
-            SELECT AcquisitionMasterPayload FROM dbo.OrganizationMachine WITH (UPDLOCK,HOLDLOCK)
-            WHERE MachineId=@machine AND IsActive=1;
+            SELECT m.AcquisitionMasterPayload
+            FROM dbo.OrganizationMachine m WITH (UPDLOCK,HOLDLOCK)
+            JOIN dbo.OrganizationProductionLine l WITH (HOLDLOCK) ON l.ProductionLineId=m.ProductionLineId
+            JOIN dbo.OrganizationDepartment d WITH (HOLDLOCK) ON d.DepartmentId=l.DepartmentId
+            JOIN dbo.OrganizationSite s WITH (HOLDLOCK) ON s.SiteId=d.SiteId
+            JOIN dbo.OrganizationCompany c WITH (HOLDLOCK) ON c.CompanyId=s.CompanyId
+            WHERE m.MachineId=@machine AND m.IsActive=1 AND l.IsActive=1
+                AND d.IsActive=1 AND s.IsActive=1 AND c.IsActive=1;
             """, connection, transaction);
         read.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = master.MachineId;
         var existing = await read.ExecuteScalarAsync(cancellationToken);
         if (existing is null)
-            throw new InvalidOperationException("An active organization machine is required.");
+            throw new InvalidOperationException("An active machine and active organization hierarchy are required.");
         if (existing is string previous)
         {
             if (AcquisitionMasterPayload.Deserialize(previous, master.MachineId) != master)
