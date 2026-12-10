@@ -113,6 +113,59 @@ public sealed class PlanningScheduleStoreIntegrationTests
         var ordered = await reopened.ListAsync(site, 0, 100, CancellationToken.None);
         Assert.Equal(new long[] { 5, 4, 3, 2, 1 }, ordered.Select(x => x.RevisionNumber).ToArray());
 
+        var department = Guid.NewGuid();
+        var line = Guid.NewGuid();
+        await using (var seed = connection.CreateCommand())
+        {
+            seed.CommandText = """
+                INSERT dbo.OrganizationDepartment (DepartmentId, SiteId, Code, DisplayName, IsActive)
+                VALUES (@department, @site, N'D', N'Department', 1);
+                INSERT dbo.OrganizationProductionLine (ProductionLineId, DepartmentId, Code, DisplayName, IsActive)
+                VALUES (@line, @department, N'L', N'Line', 1);
+                """;
+            seed.Parameters.Add("@department", SqlDbType.UniqueIdentifier).Value = department;
+            seed.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = site;
+            seed.Parameters.Add("@line", SqlDbType.UniqueIdentifier).Value = line;
+            await seed.ExecuteNonQueryAsync();
+        }
+        var runtimeDate = date.AddDays(20);
+        var runtime = new PlanningRuntimeSnapshotPayload(1, site, company, "site-a", "company-a",
+            [new(line, "line-a")], new PlanningRuntimeSnapshot(
+                [new("shift-assignment", "company-a", "site-a", "line-a", "UTC", "night", "Night",
+                    new(22, 0), new(6, 0), 0, [DayOfWeek.Monday], runtimeDate, null)],
+                [new("planned-assignment", "company-a", "site-a", "line-a", "UTC",
+                    [DayOfWeek.Monday], runtimeDate, null,
+                    [new(new(22, 0), new(6, 0), 0)], [new(new(23, 0), new(23, 15), 0)])]));
+        PlanningShiftDefinition[] runtimeShifts = [new("Night", new(22, 0), new(6, 0),
+            [new(new(23, 0), new(23, 15))]) { ProductionLineId = line }];
+        Assert.Null(await reopened.ResolveRuntimeAsync(site, date.AddDays(-1), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.CreateWithRuntimeSnapshotAsync(site,
+            runtimeDate, runtimeShifts, actor, runtime with { OrganizationCompanyId = Guid.NewGuid() }, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.CreateWithRuntimeSnapshotAsync(site,
+            runtimeDate, runtimeShifts, actor, runtime with { Lines = [new(Guid.NewGuid(), "line-a")] }, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.CreateWithRuntimeSnapshotAsync(otherSite,
+            runtimeDate, runtimeShifts, actor, runtime, CancellationToken.None));
+        await Assert.ThrowsAsync<SqlException>(() => store.CreateWithRuntimeSnapshotAsync(site,
+            runtimeDate, runtimeShifts, Guid.NewGuid(), runtime, CancellationToken.None));
+        Assert.Equal(5, (await reopened.ListAsync(site, 0, 100, CancellationToken.None)).Count);
+        var runtimeRevision = await store.CreateWithRuntimeSnapshotAsync(site, runtimeDate,
+            runtimeShifts, actor, runtime, CancellationToken.None);
+        Assert.Equal(6L, runtimeRevision.RevisionNumber);
+        var resolved = await reopened.ResolveRuntimeAsync(site, runtimeDate, CancellationToken.None);
+        Assert.NotNull(resolved);
+        Assert.Equal(runtimeRevision.RevisionId, resolved.RevisionId);
+        Assert.NotNull(resolved.Snapshot);
+        Assert.Equal(runtime.Serialize(), resolved.Snapshot.Serialize());
+        Assert.Null((await reopened.ResolveRuntimeAsync(site, runtimeDate.AddDays(-1), CancellationToken.None))!.Snapshot);
+        var withoutSnapshot = await store.CreateAsync(site, runtimeDate.AddDays(1), runtimeShifts,
+            actor, CancellationToken.None);
+        var missing = await reopened.ResolveRuntimeAsync(site, runtimeDate.AddDays(1), CancellationToken.None);
+        Assert.NotNull(missing);
+        Assert.Equal(withoutSnapshot.RevisionId, missing.RevisionId);
+        Assert.Null(missing.Snapshot);
+        Assert.Equal(runtimeRevision.RevisionId,
+            (await reopened.ResolveRuntimeAsync(site, runtimeDate, CancellationToken.None))!.RevisionId);
+
         var document = BootstrapDocument(importSite);
         var digest = PlanningScheduleBootstrapPreview.Read(document).SourceSha256;
         await Assert.ThrowsAsync<ArgumentException>(() => reopened.ImportInitialAsync(site,
