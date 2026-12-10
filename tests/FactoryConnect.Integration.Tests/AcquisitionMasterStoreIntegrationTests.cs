@@ -1,0 +1,51 @@
+using System.Data;
+using FactoryConnect.Persistence.SqlServer;
+using Microsoft.Data.SqlClient;
+
+namespace FactoryConnect.Integration.Tests;
+
+[Trait("Category", "SqlServerIntegration")]
+public sealed class AcquisitionMasterStoreIntegrationTests
+{
+    [Fact]
+    public async Task InitialImportIsIdempotentAndRejectsConflictingCommissioning()
+    {
+        await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
+        await using var connection = new SqlConnection(database.ConnectionString);
+        var ct = CancellationToken.None;
+        await connection.OpenAsync(ct);
+        await SqlServerMigrationEngine.CreateDefault().ApplyAsync(connection, TimeSpan.FromMinutes(2), ct);
+        var machine = Guid.NewGuid();
+        var inactive = Guid.NewGuid();
+        await using var seed = new SqlCommand("""
+            DECLARE @c uniqueidentifier=NEWID(), @s uniqueidentifier=NEWID(),
+                    @d uniqueidentifier=NEWID(), @l uniqueidentifier=NEWID();
+            INSERT dbo.OrganizationCompany (CompanyId,Code,DisplayName,IsActive) VALUES (@c,N'C',N'Company',1);
+            INSERT dbo.OrganizationSite (SiteId,CompanyId,Code,DisplayName,IsActive) VALUES (@s,@c,N'S',N'Site',1);
+            INSERT dbo.OrganizationDepartment (DepartmentId,SiteId,Code,DisplayName,IsActive) VALUES (@d,@s,N'D',N'Department',1);
+            INSERT dbo.OrganizationProductionLine (ProductionLineId,DepartmentId,Code,DisplayName,IsActive) VALUES (@l,@d,N'L',N'Line',1);
+            INSERT dbo.OrganizationMachine (MachineId,ProductionLineId,Code,DisplayName,IsActive)
+            VALUES (@machine,@l,N'M1',N'Machine 1',1),(@inactive,@l,N'M2',N'Machine 2',0);
+            """, connection);
+        seed.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machine;
+        seed.Parameters.Add("@inactive", SqlDbType.UniqueIdentifier).Value = inactive;
+        await seed.ExecuteNonQueryAsync(ct);
+
+        var store = new SqlServerAcquisitionMasterStore(database.ConnectionString);
+        var master = new AcquisitionMasterPayload(1, machine, "http://localhost:5001", "GG-003", ulong.MaxValue);
+        Assert.Null(await store.ReadAsync(machine, ct));
+        var results = await Task.WhenAll(store.ImportInitialAsync(master, ct), store.ImportInitialAsync(master, ct));
+        Assert.Single(results.Where(result => result));
+        Assert.Equal(master, await store.ReadAsync(machine, ct));
+        Assert.False(await store.ImportInitialAsync(master, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { DeviceKey = "other" }, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { BaseUri = "http://localhost:5002" }, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { FromSequence = 1 }, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { MachineId = inactive }, ct));
+        var missing = Guid.NewGuid();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { MachineId = missing }, ct));
+        Assert.Null(await store.ReadAsync(inactive, ct));
+        Assert.Null(await store.ReadAsync(missing, ct));
+        Assert.Equal(master, await store.ReadAsync(machine, ct));
+    }
+}
