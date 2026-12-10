@@ -1,0 +1,58 @@
+using System.Data;
+using Microsoft.Data.SqlClient;
+
+namespace FactoryConnect.Persistence.SqlServer;
+
+public sealed class SqlServerAcquisitionMasterStore(string connectionString)
+{
+    public async Task<AcquisitionMasterPayload?> ReadAsync(Guid machineId, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("""
+            SELECT AcquisitionMasterPayload FROM dbo.OrganizationMachine
+            WHERE MachineId=@machine;
+            """, connection);
+        command.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machineId;
+        var value = await command.ExecuteScalarAsync(cancellationToken);
+        return value is string payload ? AcquisitionMasterPayload.Deserialize(payload, machineId) : null;
+    }
+
+    // Initial commissioning only. Changing an existing endpoint or device requires
+    // a separate qualified workflow. No acquisition cursor table is written here.
+    public async Task<bool> ImportInitialAsync(AcquisitionMasterPayload master, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(master);
+        var payload = master.Serialize();
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+        await using var read = new SqlCommand("""
+            SELECT AcquisitionMasterPayload FROM dbo.OrganizationMachine WITH (UPDLOCK,HOLDLOCK)
+            WHERE MachineId=@machine AND IsActive=1;
+            """, connection, transaction);
+        read.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = master.MachineId;
+        var existing = await read.ExecuteScalarAsync(cancellationToken);
+        if (existing is null)
+            throw new InvalidOperationException("An active organization machine is required.");
+        if (existing is string previous)
+        {
+            if (AcquisitionMasterPayload.Deserialize(previous, master.MachineId) != master)
+                throw new InvalidOperationException("Existing acquisition commissioning cannot be overwritten by import.");
+            await transaction.CommitAsync(cancellationToken);
+            return false;
+        }
+
+        await using var update = new SqlCommand("""
+            UPDATE dbo.OrganizationMachine SET AcquisitionMasterPayload=@payload
+            WHERE MachineId=@machine AND AcquisitionMasterPayload IS NULL AND IsActive=1;
+            """, connection, transaction);
+        update.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = master.MachineId;
+        update.Parameters.Add("@payload", SqlDbType.NVarChar, -1).Value = payload;
+        if (await update.ExecuteNonQueryAsync(cancellationToken) != 1)
+            throw new InvalidOperationException("Acquisition commissioning was not persisted.");
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+}
