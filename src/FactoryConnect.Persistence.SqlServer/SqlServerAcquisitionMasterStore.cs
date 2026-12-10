@@ -20,7 +20,7 @@ public sealed class SqlServerAcquisitionMasterStore(string connectionString)
 
     // Initial commissioning only. Changing an existing endpoint or device requires
     // a separate qualified workflow. No acquisition cursor table is written here.
-    public async Task<bool> ImportInitialAsync(AcquisitionMasterPayload master, CancellationToken cancellationToken)
+    public async Task<bool> ImportInitialAsync(AcquisitionMasterPayload master, Guid actorId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(master);
         var payload = master.Serialize();
@@ -28,6 +28,13 @@ public sealed class SqlServerAcquisitionMasterStore(string connectionString)
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
+        await using var actor = new SqlCommand("""
+            SELECT COUNT_BIG(*) FROM dbo.LocalUser WITH (HOLDLOCK)
+            WHERE UserId=@actor AND IsActive=1;
+            """, connection, transaction);
+        actor.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actorId;
+        if (await actor.ExecuteScalarAsync(cancellationToken) is not long count || count != 1)
+            throw new InvalidOperationException("An active commissioning actor is required.");
         await using var read = new SqlCommand("""
             SELECT m.AcquisitionMasterPayload
             FROM dbo.OrganizationMachine m WITH (UPDLOCK,HOLDLOCK)
@@ -51,10 +58,12 @@ public sealed class SqlServerAcquisitionMasterStore(string connectionString)
         }
 
         await using var update = new SqlCommand("""
-            UPDATE dbo.OrganizationMachine SET AcquisitionMasterPayload=@payload
+            UPDATE dbo.OrganizationMachine SET AcquisitionMasterPayload=@payload,
+                AcquisitionCommissionedByUserId=@actor, AcquisitionCommissionedAtUtc=SYSUTCDATETIME()
             WHERE MachineId=@machine AND AcquisitionMasterPayload IS NULL AND IsActive=1;
             """, connection, transaction);
         update.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = master.MachineId;
+        update.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actorId;
         update.Parameters.Add("@payload", SqlDbType.NVarChar, -1).Value = payload;
         if (await update.ExecuteNonQueryAsync(cancellationToken) != 1)
             throw new InvalidOperationException("Acquisition commissioning was not persisted.");
