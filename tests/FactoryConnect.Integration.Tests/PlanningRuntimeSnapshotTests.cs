@@ -49,6 +49,42 @@ public sealed class PlanningRuntimeSnapshotTests
         Assert.False(planned.IsEffectiveOn(End));
     }
 
+    private static RuntimePlannedAssignment Planned() => new(
+        "planned-night", "company-a", "site-a", "line-a", "UTC",
+        [DayOfWeek.Monday, DayOfWeek.Tuesday], Start, End,
+        [new(new(22, 0), new(6, 0), 1)],
+        [new(new(23, 0), new(23, 15), 1)]);
+
+    [Fact]
+    public void CompleteSnapshotAcceptsValidAssignments()
+    {
+        new PlanningRuntimeSnapshot([Shift()], [Planned()]).Validate();
+    }
+
+    [Fact]
+    public void SnapshotRejectsMissingCollectionsAndDuplicatePlannedIdentity()
+    {
+        Assert.Throws<ArgumentException>(() => new PlanningRuntimeSnapshot([], [Planned()]).Validate());
+        Assert.Throws<ArgumentException>(() => new PlanningRuntimeSnapshot([Shift()], []).Validate());
+        Assert.Throws<InvalidOperationException>(() =>
+            new PlanningRuntimeSnapshot([Shift()], [Planned(), Planned()]).Validate());
+    }
+
+    [Fact]
+    public void SnapshotRejectsOverlappingPlannedAssignments()
+    {
+        var overlap = Planned() with { AssignmentId = "overlap", EffectiveFrom = Start.AddDays(1) };
+        Assert.Throws<InvalidOperationException>(() =>
+            new PlanningRuntimeSnapshot([Shift()], [Planned(), overlap]).Validate());
+    }
+
+    [Fact]
+    public void SnapshotAcceptsAdjacentPlannedAssignmentBoundaries()
+    {
+        var successor = Planned() with { AssignmentId = "successor", EffectiveFrom = End, EffectiveTo = End.AddMonths(1) };
+        new PlanningRuntimeSnapshot([Shift()], [Planned(), successor]).Validate();
+    }
+
     [Fact]
     public void InvalidCalendarAndOffsetsAreRejected()
     {
