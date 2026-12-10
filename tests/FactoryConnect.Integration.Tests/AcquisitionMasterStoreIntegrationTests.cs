@@ -18,10 +18,13 @@ public sealed class AcquisitionMasterStoreIntegrationTests
         var actor = Guid.NewGuid();
         var retryActor = Guid.NewGuid();
         var inactiveActor = Guid.NewGuid();
+        var site = Guid.NewGuid();
+        var foreignSite = Guid.NewGuid();
+        var foreignMachine = Guid.NewGuid();
         var machine = Guid.NewGuid();
         var inactive = Guid.NewGuid();
         await using var seed = new SqlCommand("""
-            DECLARE @c uniqueidentifier=NEWID(), @s uniqueidentifier=NEWID(),
+            DECLARE @c uniqueidentifier=NEWID(), @s uniqueidentifier=@site,
                     @d uniqueidentifier=NEWID(), @l uniqueidentifier=NEWID();
             INSERT dbo.LocalUser (UserId,Username,PasswordSalt,PasswordHash,Iterations,RoleName,IsActive)
             VALUES (@actor,N'commissioner',CONVERT(binary(32),0),CONVERT(binary(32),0),100000,N'Administrator',1),
@@ -33,7 +36,15 @@ public sealed class AcquisitionMasterStoreIntegrationTests
             INSERT dbo.OrganizationProductionLine (ProductionLineId,DepartmentId,Code,DisplayName,IsActive) VALUES (@l,@d,N'L',N'Line',1);
             INSERT dbo.OrganizationMachine (MachineId,ProductionLineId,Code,DisplayName,IsActive)
             VALUES (@machine,@l,N'M1',N'Machine 1',1),(@inactive,@l,N'M2',N'Machine 2',0);
+            DECLARE @fd uniqueidentifier=NEWID(), @fl uniqueidentifier=NEWID();
+            INSERT dbo.OrganizationSite (SiteId,CompanyId,Code,DisplayName,IsActive) VALUES (@foreignSite,@c,N'FS',N'Foreign site',1);
+            INSERT dbo.OrganizationDepartment (DepartmentId,SiteId,Code,DisplayName,IsActive) VALUES (@fd,@foreignSite,N'D',N'Department',1);
+            INSERT dbo.OrganizationProductionLine (ProductionLineId,DepartmentId,Code,DisplayName,IsActive) VALUES (@fl,@fd,N'L',N'Line',1);
+            INSERT dbo.OrganizationMachine (MachineId,ProductionLineId,Code,DisplayName,IsActive) VALUES (@foreignMachine,@fl,N'M3',N'Machine 3',1);
             """, connection);
+        seed.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = site;
+        seed.Parameters.Add("@foreignSite", SqlDbType.UniqueIdentifier).Value = foreignSite;
+        seed.Parameters.Add("@foreignMachine", SqlDbType.UniqueIdentifier).Value = foreignMachine;
         seed.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actor;
         seed.Parameters.Add("@retryActor", SqlDbType.UniqueIdentifier).Value = retryActor;
         seed.Parameters.Add("@inactiveActor", SqlDbType.UniqueIdentifier).Value = inactiveActor;
@@ -59,6 +70,9 @@ public sealed class AcquisitionMasterStoreIntegrationTests
             Assert.True(reader.IsDBNull(0));
             Assert.True(reader.IsDBNull(1));
         }
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ListRuntimeAsync(site, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ListRuntimeAsync(Guid.NewGuid(), ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.ListRuntimeAsync(Guid.Empty, ct));
         // Each statement is a fixed test fixture, never a caller-supplied SQL identifier.
         foreach (var (disable, enable) in new (string, string)[]
         {
@@ -78,6 +92,19 @@ public sealed class AcquisitionMasterStoreIntegrationTests
         var results = await Task.WhenAll(store.ImportInitialAsync(master, actor, ct), store.ImportInitialAsync(master, actor, ct));
         Assert.Single(results, result => result);
         Assert.Equal(master, await store.ReadAsync(machine, ct));
+        var foreignMaster = master with { MachineId = foreignMachine, DeviceKey = "foreign" };
+        Assert.True(await store.ImportInitialAsync(foreignMaster, actor, ct));
+        Assert.Equal(master, Assert.Single(await store.ListRuntimeAsync(site, ct)));
+        Assert.Equal(foreignMaster, Assert.Single(await store.ListRuntimeAsync(foreignSite, ct)));
+        await using (var toggle = new SqlCommand("UPDATE dbo.OrganizationMachine SET IsActive=1 WHERE MachineId=@id;", connection))
+        {
+            toggle.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = inactive;
+            await toggle.ExecuteNonQueryAsync(ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => store.ListRuntimeAsync(site, ct));
+            toggle.CommandText = "UPDATE dbo.OrganizationMachine SET IsActive=0 WHERE MachineId=@id;";
+            await toggle.ExecuteNonQueryAsync(ct);
+        }
+        Assert.Equal(master, Assert.Single(await store.ListRuntimeAsync(site, ct)));
         DateTime originalTimestamp;
         await using (var reader = await receipt.ExecuteReaderAsync(ct))
         {
