@@ -1,3 +1,4 @@
+import AcquisitionMasterEditor from "./AcquisitionMasterEditor.tsx";
 import type { DashboardRuntimeSource } from "../application/runtime-configuration.ts";
 import { type FormEvent, useEffect, useState } from "react";
 
@@ -73,6 +74,7 @@ function Master({ level, title, parent, sources }: { level: string; title: strin
     {view === "detail" && editing ? <>
       <dl><dt>Code</dt><dd>{editing.code}</dd><dt>Name</dt><dd>{editing.displayName}</dd><dt>Status</dt><dd>{editing.isActive ? "Active" : "Inactive"}</dd></dl>
       <button type="button" onClick={() => setView("edit")}>Edit</button>
+      {level === "machines" && <AcquisitionMasterEditor key={editing.id} machineId={editing.id} active={editing.isActive} />}
     </> : <form onSubmit={save}>
       {level === "machines" && !editing && <>
         <label>Configured machine<select required value={machineId} disabled={saving} onChange={event => {
