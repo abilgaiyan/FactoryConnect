@@ -1,5 +1,7 @@
 using System.Data;
 using System.Text;
+using FactoryConnect.Edge;
+using Microsoft.Extensions.Configuration;
 using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Data.SqlClient;
 
@@ -157,6 +159,18 @@ public sealed class PlanningScheduleStoreIntegrationTests
         Assert.NotNull(resolved.Snapshot);
         Assert.Equal(runtime.Serialize(), resolved.Snapshot.Serialize());
         Assert.Null((await reopened.ResolveRuntimeAsync(site, runtimeDate.AddDays(-1), CancellationToken.None))!.Snapshot);
+        var startupSettings = new Dictionary<string, string?>
+        {
+            ["Edge:SqlPlanningEnabled"] = "true",
+            ["Edge:SqlPlanningBusinessDate"] = runtimeDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+            ["PersistenceProviders:SqlServer:ConnectionString"] = database.ConnectionString,
+            ["ProductionProcessing:OrganizationSiteId"] = site.ToString()
+        };
+        var startupConfiguration = new ConfigurationBuilder().AddInMemoryCollection(startupSettings).Build();
+        var loaded = await EdgePlanningSnapshotLoader.LoadAsync(startupConfiguration, CancellationToken.None);
+        Assert.NotNull(loaded);
+        Assert.Equal(runtime.Serialize(), Assert.Single(loaded).Serialize());
+
         var withoutSnapshot = await store.CreateAsync(site, runtimeDate.AddDays(1), runtimeShifts,
             actor, CancellationToken.None);
         var missing = await reopened.ResolveRuntimeAsync(site, runtimeDate.AddDays(1), CancellationToken.None);
@@ -165,6 +179,12 @@ public sealed class PlanningScheduleStoreIntegrationTests
         Assert.Null(missing.Snapshot);
         Assert.Equal(runtimeRevision.RevisionId,
             (await reopened.ResolveRuntimeAsync(site, runtimeDate, CancellationToken.None))!.RevisionId);
+
+        startupSettings["Edge:SqlPlanningBusinessDate"] = runtimeDate.AddDays(1)
+            .ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var missingConfiguration = new ConfigurationBuilder().AddInMemoryCollection(startupSettings).Build();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            EdgePlanningSnapshotLoader.LoadAsync(missingConfiguration, CancellationToken.None));
 
         var document = BootstrapDocument(importSite);
         var digest = PlanningScheduleBootstrapPreview.Read(document).SourceSha256;
