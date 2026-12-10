@@ -90,6 +90,29 @@ public sealed class PlanningScheduleStoreIntegrationTests
             actor, CancellationToken.None));
         Assert.Equal(2, (await reopened.ListAsync(site, 0, 100, CancellationToken.None)).Count);
 
+        Assert.Equal(1L, original.RevisionNumber);
+        Assert.Equal(2L, successor.RevisionNumber);
+        Assert.Equal(1L, foreign.RevisionNumber);
+        Assert.Null(await reopened.ResolveAsync(site, date.AddDays(-1), CancellationToken.None));
+        Assert.Null(await reopened.ResolveAsync(Guid.NewGuid(), date, CancellationToken.None));
+        Assert.Equal(original.RevisionId, (await reopened.ResolveAsync(site, date, CancellationToken.None))!.RevisionId);
+        Assert.Equal(successor.RevisionId, (await reopened.ResolveAsync(site, date.AddDays(1), CancellationToken.None))!.RevisionId);
+
+        var concurrent = await Task.WhenAll(
+            store.CreateAsync(site, date.AddDays(1), [new("Day A", new(7, 0), new(15, 0), [])], actor, CancellationToken.None),
+            reopened.CreateAsync(site, date.AddDays(1), [new("Day B", new(8, 0), new(16, 0), [])], actor, CancellationToken.None));
+        Assert.Equal(new long[] { 3, 4 }, concurrent.Select(x => x.RevisionNumber).OrderBy(x => x).ToArray());
+        var winner = concurrent.Single(x => x.RevisionNumber == 4);
+        var future = await store.CreateAsync(site, date.AddDays(10),
+            [new("Future", new(9, 0), new(17, 0), [])], actor, CancellationToken.None);
+        Assert.Equal(5L, future.RevisionNumber);
+        Assert.Equal(winner.RevisionId, (await reopened.ResolveAsync(site, date.AddDays(9), CancellationToken.None))!.RevisionId);
+        Assert.Equal(future.RevisionId, (await reopened.ResolveAsync(site, date.AddDays(10), CancellationToken.None))!.RevisionId);
+        Assert.Equal(original.RevisionId, (await reopened.ResolveAsync(site, date, CancellationToken.None))!.RevisionId);
+        Assert.Equal(foreign.RevisionId, (await reopened.ResolveAsync(otherSite, date.AddDays(10), CancellationToken.None))!.RevisionId);
+        var ordered = await reopened.ListAsync(site, 0, 100, CancellationToken.None);
+        Assert.Equal(new long[] { 5, 4, 3, 2, 1 }, ordered.Select(x => x.RevisionNumber).ToArray());
+
         var document = BootstrapDocument(importSite);
         var digest = PlanningScheduleBootstrapPreview.Read(document).SourceSha256;
         await Assert.ThrowsAsync<ArgumentException>(() => reopened.ImportInitialAsync(site,
@@ -105,6 +128,8 @@ public sealed class PlanningScheduleStoreIntegrationTests
             reopened.ImportInitialAsync(importSite, document, digest, actor, CancellationToken.None));
         Assert.Equal(results[0].RevisionId, results[1].RevisionId);
         Assert.Equal(results[0].CreatedAtUtc, results[1].CreatedAtUtc);
+        Assert.Equal(1L, results[0].RevisionNumber);
+        Assert.Equal(results[0].RevisionNumber, results[1].RevisionNumber);
         Assert.Equal(results[0].RevisionId,
             Assert.Single(await reopened.ListAsync(importSite, 0, 100, CancellationToken.None)).RevisionId);
 
@@ -112,6 +137,8 @@ public sealed class PlanningScheduleStoreIntegrationTests
             [new("Edited", new(6, 0), new(14, 0), [])], actor, CancellationToken.None);
         var retry = await reopened.ImportInitialAsync(importSite, document, digest, actor, CancellationToken.None);
         Assert.Equal(results[0].RevisionId, retry.RevisionId);
+        Assert.Equal(1L, retry.RevisionNumber);
+        Assert.Equal(2L, edited.RevisionNumber);
         var changed = BootstrapDocument(importSite, "Changed");
         await Assert.ThrowsAsync<InvalidOperationException>(() => reopened.ImportInitialAsync(importSite,
             changed, PlanningScheduleBootstrapPreview.Read(changed).SourceSha256, actor, CancellationToken.None));
