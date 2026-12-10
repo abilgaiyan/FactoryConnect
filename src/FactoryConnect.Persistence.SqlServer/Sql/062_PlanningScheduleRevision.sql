@@ -16,3 +16,6 @@ CREATE INDEX IX_PlanningScheduleRevision_SiteDate ON dbo.PlanningScheduleRevisio
 CREATE UNIQUE INDEX UX_PlanningScheduleRevision_BootstrapSite
     ON dbo.PlanningScheduleRevision (SiteId)
     WHERE BootstrapSourceSha256 IS NOT NULL;
+
+-- Commissioning data belongs to the existing machine identity, not the durable cursor.
+ALTER TABLE dbo.OrganizationMachine ADD AcquisitionMasterPayload nvarchar(max) COLLATE Latin1_General_100_BIN2 NULL;
