@@ -1,4 +1,7 @@
 using System.Data;
+using System.Globalization;
+using FactoryConnect.Edge;
+using Microsoft.Extensions.Configuration;
 using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Data.SqlClient;
 
@@ -105,6 +108,53 @@ public sealed class AcquisitionMasterStoreIntegrationTests
             await toggle.ExecuteNonQueryAsync(ct);
         }
         Assert.Equal(master, Assert.Single(await store.ListRuntimeAsync(site, ct)));
+        // Commission a second machine in the same site and compare SQL-only
+        // inventory with the previous explicit machine configuration.
+        await using (var activate = new SqlCommand("UPDATE dbo.OrganizationMachine SET IsActive=1 WHERE MachineId=@id;", connection))
+        {
+            activate.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = inactive;
+            await activate.ExecuteNonQueryAsync(ct);
+        }
+        var secondMaster = master with { MachineId = inactive, DeviceKey = "second", FromSequence = 42 };
+        Assert.True(await store.ImportInitialAsync(secondMaster, actor, ct));
+        var sqlConfiguration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Edge:SqlAcquisitionInventoryEnabled"] = "true",
+            ["Edge:AcquisitionOnly"] = "true",
+            ["Edge:OrganizationSiteId"] = site.ToString(),
+            ["PersistenceProviders:SqlServer:ConnectionString"] = database.ConnectionString,
+            ["MTConnect:PollingInterval"] = "00:00:01"
+        }).Build();
+        var inventory = await EdgeAcquisitionInventoryLoader.LoadAsync(sqlConfiguration, ct);
+        Assert.NotNull(inventory);
+        Assert.Equal(2, inventory.Machines.Count);
+        var legacyValues = new Dictionary<string, string?>();
+        var expectedMasters = new[] { master, secondMaster }.OrderBy(item => item.MachineId).ToArray();
+        // SQL uniqueidentifier ordering differs from Guid ordering; compare by identity.
+        for (var i = 0; i < expectedMasters.Length; i++)
+        {
+            var prefix = $"MTConnect:Machines:{i}:";
+            var item = expectedMasters[i];
+            legacyValues[prefix + "MachineId"] = item.MachineId.ToString();
+            legacyValues[prefix + "BaseUri"] = item.BaseUri;
+            legacyValues[prefix + "DeviceKey"] = item.DeviceKey;
+            legacyValues[prefix + "FromSequence"] = item.FromSequence.ToString(CultureInfo.InvariantCulture);
+            legacyValues[prefix + "PollingInterval"] = "00:00:01";
+        }
+        var legacy = MtConnectMachineInventory.FromConfiguration(
+            new ConfigurationBuilder().AddInMemoryCollection(legacyValues).Build());
+        foreach (var expected in legacy.Machines)
+        {
+            var actual = Assert.Single(inventory.Machines, item => item.MachineId == expected.MachineId);
+            Assert.Equal(expected, actual);
+        }
+        Assert.True(legacy.ActivityStreams.ToHashSet().SetEquals(inventory.ActivityStreams));
+        Assert.True(legacy.MachineIds.ToHashSet().SetEquals(inventory.MachineIds));
+        await using (var deactivate = new SqlCommand("UPDATE dbo.OrganizationMachine SET IsActive=0 WHERE MachineId=@id;", connection))
+        {
+            deactivate.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = inactive;
+            await deactivate.ExecuteNonQueryAsync(ct);
+        }
         DateTime originalTimestamp;
         await using (var reader = await receipt.ExecuteReaderAsync(ct))
         {
@@ -120,7 +170,7 @@ public sealed class AcquisitionMasterStoreIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { MachineId = inactive }, actor, ct));
         var missing = Guid.NewGuid();
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { MachineId = missing }, actor, ct));
-        Assert.Null(await store.ReadAsync(inactive, ct));
+        Assert.Equal(secondMaster, await store.ReadAsync(inactive, ct));
         Assert.Null(await store.ReadAsync(missing, ct));
         await using (var reader = await receipt.ExecuteReaderAsync(ct))
         {
