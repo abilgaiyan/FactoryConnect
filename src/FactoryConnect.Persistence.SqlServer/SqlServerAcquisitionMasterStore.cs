@@ -18,6 +18,39 @@ public sealed class SqlServerAcquisitionMasterStore(string connectionString)
         return value is string payload ? AcquisitionMasterPayload.Deserialize(payload, machineId) : null;
     }
 
+    // A site-scoped runtime snapshot; never silently omit an active uncommissioned machine.
+    public async Task<IReadOnlyList<AcquisitionMasterPayload>> ListRuntimeAsync(Guid siteId, CancellationToken cancellationToken)
+    {
+        if (siteId == Guid.Empty) throw new ArgumentException("A site identity is required.", nameof(siteId));
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("""
+            SELECT m.MachineId, m.AcquisitionMasterPayload,
+                m.AcquisitionCommissionedByUserId, m.AcquisitionCommissionedAtUtc
+            FROM dbo.OrganizationMachine m
+            JOIN dbo.OrganizationProductionLine l ON l.ProductionLineId=m.ProductionLineId
+            JOIN dbo.OrganizationDepartment d ON d.DepartmentId=l.DepartmentId
+            JOIN dbo.OrganizationSite s ON s.SiteId=d.SiteId
+            JOIN dbo.OrganizationCompany c ON c.CompanyId=s.CompanyId
+            WHERE s.SiteId=@site AND m.IsActive=1 AND l.IsActive=1
+                AND d.IsActive=1 AND s.IsActive=1 AND c.IsActive=1
+            ORDER BY m.MachineId;
+            """, connection);
+        command.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = siteId;
+        var masters = new List<AcquisitionMasterPayload>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var machineId = reader.GetGuid(0);
+            if (reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3))
+                throw new InvalidOperationException($"Active machine {machineId} has no complete commissioning receipt.");
+            masters.Add(AcquisitionMasterPayload.Deserialize(reader.GetString(1), machineId));
+        }
+        if (masters.Count == 0)
+            throw new InvalidOperationException("No active commissioned machines exist for the selected site.");
+        return masters.AsReadOnly();
+    }
+
     // Initial commissioning only. Changing an existing endpoint or device requires
     // a separate qualified workflow. No acquisition cursor table is written here.
     public async Task<bool> ImportInitialAsync(AcquisitionMasterPayload master, Guid actorId, CancellationToken cancellationToken)
