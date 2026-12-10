@@ -19,3 +19,9 @@ CREATE UNIQUE INDEX UX_PlanningScheduleRevision_BootstrapSite
 
 -- Commissioning data belongs to the existing machine identity, not the durable cursor.
 ALTER TABLE dbo.OrganizationMachine ADD AcquisitionMasterPayload nvarchar(max) COLLATE Latin1_General_100_BIN2 NULL;
+
+-- Initial commissioning receipt: actor and time are retained with the machine.
+ALTER TABLE dbo.OrganizationMachine ADD
+    AcquisitionCommissionedByUserId uniqueidentifier NULL
+        CONSTRAINT FK_OrganizationMachine_AcquisitionActor REFERENCES dbo.LocalUser(UserId),
+    AcquisitionCommissionedAtUtc datetime2(7) NULL;
