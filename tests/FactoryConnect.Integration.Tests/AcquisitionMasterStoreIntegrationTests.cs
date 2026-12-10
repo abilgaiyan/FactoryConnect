@@ -35,7 +35,7 @@ public sealed class AcquisitionMasterStoreIntegrationTests
         var master = new AcquisitionMasterPayload(1, machine, "http://localhost:5001", "GG-003", ulong.MaxValue);
         Assert.Null(await store.ReadAsync(machine, ct));
         var results = await Task.WhenAll(store.ImportInitialAsync(master, ct), store.ImportInitialAsync(master, ct));
-        Assert.Single(results.Where(result => result));
+        Assert.Single(results, result => result);
         Assert.Equal(master, await store.ReadAsync(machine, ct));
         Assert.False(await store.ImportInitialAsync(master, ct));
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { DeviceKey = "other" }, ct));
