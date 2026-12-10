@@ -17,7 +17,7 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
     public async Task<PlanningScheduleRevision> CreateAsync(Guid siteId, DateOnly effectiveFrom,
         IReadOnlyList<PlanningShiftDefinition> shifts, Guid actorId, CancellationToken cancellationToken)
     {
-        return await SaveAsync(siteId, effectiveFrom, shifts, actorId, null, cancellationToken);
+        return await SaveAsync(siteId, effectiveFrom, shifts, actorId, null, null, cancellationToken);
     }
 
     // Explicit bootstrap only. Never replaces an existing schedule, including a prior import.
@@ -29,11 +29,21 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
             !string.Equals(preview.SourceSha256, confirmedDigest, StringComparison.Ordinal))
             throw new ArgumentException("Bootstrap site or confirmed digest does not match.");
         return await SaveAsync(siteId, preview.Schedule.EffectiveFrom, preview.Schedule.Shifts,
-            actorId, Convert.FromHexString(preview.SourceSha256), cancellationToken);
+            actorId, Convert.FromHexString(preview.SourceSha256), null, cancellationToken);
+    }
+
+    public Task<PlanningScheduleRevision> CreateWithRuntimeSnapshotAsync(Guid siteId, DateOnly effectiveFrom,
+        IReadOnlyList<PlanningShiftDefinition> shifts, Guid actorId, PlanningRuntimeSnapshotPayload snapshot,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.OrganizationSiteId != siteId)
+            throw new ArgumentException("Runtime snapshot site must match the schedule site.");
+        return SaveAsync(siteId, effectiveFrom, shifts, actorId, null, snapshot.Serialize(), cancellationToken);
     }
 
     private async Task<PlanningScheduleRevision> SaveAsync(Guid siteId, DateOnly effectiveFrom,
-        IReadOnlyList<PlanningShiftDefinition> shifts, Guid actorId, byte[]? bootstrapDigest,
+        IReadOnlyList<PlanningShiftDefinition> shifts, Guid actorId, byte[]? bootstrapDigest, string? runtimePayload,
         CancellationToken cancellationToken)
     {
         if (siteId == Guid.Empty || actorId == Guid.Empty || effectiveFrom == default)
@@ -45,6 +55,36 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         await LockSiteAsync(connection, transaction, siteId, cancellationToken);
+        if (runtimePayload is not null)
+        {
+            var snapshot = PlanningRuntimeSnapshotPayload.Deserialize(runtimePayload);
+            await using var hierarchy = connection.CreateCommand();
+            hierarchy.Transaction = transaction;
+            hierarchy.CommandText = """
+                SELECT COUNT_BIG(*) FROM dbo.OrganizationSite s
+                JOIN dbo.OrganizationCompany c ON c.CompanyId = s.CompanyId
+                WHERE s.SiteId = @site AND c.CompanyId = @company AND c.IsActive = 1;
+                """;
+            hierarchy.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = siteId;
+            hierarchy.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = snapshot.OrganizationCompanyId;
+            if ((long)(await hierarchy.ExecuteScalarAsync(cancellationToken) ?? 0L) != 1)
+                throw new ArgumentException("Runtime snapshot company does not own the site.");
+            foreach (var line in snapshot.Lines)
+            {
+                await using var scope = connection.CreateCommand();
+                scope.Transaction = transaction;
+                scope.CommandText = """
+                    SELECT COUNT_BIG(*) FROM dbo.OrganizationProductionLine l
+                    JOIN dbo.OrganizationDepartment d ON d.DepartmentId = l.DepartmentId
+                    WHERE l.ProductionLineId = @line AND d.SiteId = @site
+                      AND l.IsActive = 1 AND d.IsActive = 1;
+                    """;
+                scope.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = siteId;
+                scope.Parameters.Add("@line", SqlDbType.UniqueIdentifier).Value = line.OrganizationLineId;
+                if ((long)(await scope.ExecuteScalarAsync(cancellationToken) ?? 0L) != 1)
+                    throw new ArgumentException("Runtime snapshot line does not belong to the active site hierarchy.");
+            }
+        }
         if (bootstrapDigest is not null)
         {
             await using (var receipt = connection.CreateCommand())
@@ -108,10 +148,10 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         command.Transaction = transaction;
         command.CommandText = """
             INSERT dbo.PlanningScheduleRevision
-                (RevisionId, SiteId, EffectiveFrom, SchedulePayload, CreatedByUserId, CreatedAtUtc, BootstrapSourceSha256, RevisionNumber)
+                (RevisionId, SiteId, EffectiveFrom, SchedulePayload, CreatedByUserId, CreatedAtUtc, BootstrapSourceSha256, RevisionNumber, RuntimeSnapshotPayload)
             OUTPUT INSERTED.CreatedAtUtc, INSERTED.RevisionNumber
             SELECT @revision, @site, @effective, @payload, @actor, SYSUTCDATETIME(), @digest,
-                COALESCE(MAX(RevisionNumber), CONVERT(bigint, 0)) + 1
+                COALESCE(MAX(RevisionNumber), CONVERT(bigint, 0)) + 1, @runtime
             FROM dbo.PlanningScheduleRevision WHERE SiteId = @site;
             """;
         command.Parameters.Add("@revision", SqlDbType.UniqueIdentifier).Value = revisionId;
@@ -120,6 +160,7 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         command.Parameters.Add("@payload", SqlDbType.NVarChar, -1).Value = payload;
         command.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actorId;
         command.Parameters.Add("@digest", SqlDbType.Binary, 32).Value = (object?)bootstrapDigest ?? DBNull.Value;
+        command.Parameters.Add("@runtime", SqlDbType.NVarChar, -1).Value = (object?)runtimePayload ?? DBNull.Value;
         DateTime created;
         long revisionNumber;
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
