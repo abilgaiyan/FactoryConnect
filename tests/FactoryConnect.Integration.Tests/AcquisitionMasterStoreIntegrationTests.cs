@@ -16,13 +16,17 @@ public sealed class AcquisitionMasterStoreIntegrationTests
         await connection.OpenAsync(ct);
         await SqlServerMigrationEngine.CreateDefault().ApplyAsync(connection, TimeSpan.FromMinutes(2), ct);
         var actor = Guid.NewGuid();
+        var retryActor = Guid.NewGuid();
+        var inactiveActor = Guid.NewGuid();
         var machine = Guid.NewGuid();
         var inactive = Guid.NewGuid();
         await using var seed = new SqlCommand("""
             DECLARE @c uniqueidentifier=NEWID(), @s uniqueidentifier=NEWID(),
                     @d uniqueidentifier=NEWID(), @l uniqueidentifier=NEWID();
             INSERT dbo.LocalUser (UserId,Username,PasswordSalt,PasswordHash,Iterations,RoleName,IsActive)
-            VALUES (@actor,N'commissioner',CONVERT(binary(32),0),CONVERT(binary(32),0),100000,N'Administrator',1);
+            VALUES (@actor,N'commissioner',CONVERT(binary(32),0),CONVERT(binary(32),0),100000,N'Administrator',1),
+                   (@retryActor,N'retry',CONVERT(binary(32),0),CONVERT(binary(32),0),100000,N'Administrator',1),
+                   (@inactiveActor,N'inactive',CONVERT(binary(32),0),CONVERT(binary(32),0),100000,N'Administrator',0);
             INSERT dbo.OrganizationCompany (CompanyId,Code,DisplayName,IsActive) VALUES (@c,N'C',N'Company',1);
             INSERT dbo.OrganizationSite (SiteId,CompanyId,Code,DisplayName,IsActive) VALUES (@s,@c,N'S',N'Site',1);
             INSERT dbo.OrganizationDepartment (DepartmentId,SiteId,Code,DisplayName,IsActive) VALUES (@d,@s,N'D',N'Department',1);
@@ -31,6 +35,8 @@ public sealed class AcquisitionMasterStoreIntegrationTests
             VALUES (@machine,@l,N'M1',N'Machine 1',1),(@inactive,@l,N'M2',N'Machine 2',0);
             """, connection);
         seed.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actor;
+        seed.Parameters.Add("@retryActor", SqlDbType.UniqueIdentifier).Value = retryActor;
+        seed.Parameters.Add("@inactiveActor", SqlDbType.UniqueIdentifier).Value = inactiveActor;
         seed.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machine;
         seed.Parameters.Add("@inactive", SqlDbType.UniqueIdentifier).Value = inactive;
         await seed.ExecuteNonQueryAsync(ct);
@@ -40,6 +46,19 @@ public sealed class AcquisitionMasterStoreIntegrationTests
         Assert.Null(await store.ReadAsync(machine, ct));
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master, Guid.NewGuid(), ct));
         Assert.Null(await store.ReadAsync(machine, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master, inactiveActor, ct));
+        Assert.Null(await store.ReadAsync(machine, ct));
+        await using var receipt = new SqlCommand("""
+            SELECT AcquisitionCommissionedByUserId, AcquisitionCommissionedAtUtc
+            FROM dbo.OrganizationMachine WHERE MachineId=@machine;
+            """, connection);
+        receipt.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machine;
+        await using (var reader = await receipt.ExecuteReaderAsync(ct))
+        {
+            Assert.True(await reader.ReadAsync(ct));
+            Assert.True(reader.IsDBNull(0));
+            Assert.True(reader.IsDBNull(1));
+        }
         // Each statement is a fixed test fixture, never a caller-supplied SQL identifier.
         foreach (var (disable, enable) in new (string, string)[]
         {
@@ -59,7 +78,15 @@ public sealed class AcquisitionMasterStoreIntegrationTests
         var results = await Task.WhenAll(store.ImportInitialAsync(master, actor, ct), store.ImportInitialAsync(master, actor, ct));
         Assert.Single(results, result => result);
         Assert.Equal(master, await store.ReadAsync(machine, ct));
-        Assert.False(await store.ImportInitialAsync(master, actor, ct));
+        DateTime originalTimestamp;
+        await using (var reader = await receipt.ExecuteReaderAsync(ct))
+        {
+            Assert.True(await reader.ReadAsync(ct));
+            Assert.Equal(actor, reader.GetGuid(0));
+            originalTimestamp = reader.GetDateTime(1);
+        }
+        Assert.False(await store.ImportInitialAsync(master, retryActor, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master, inactiveActor, ct));
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { DeviceKey = "other" }, actor, ct));
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { BaseUri = "http://localhost:5002" }, actor, ct));
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { FromSequence = 1 }, actor, ct));
@@ -68,6 +95,12 @@ public sealed class AcquisitionMasterStoreIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { MachineId = missing }, actor, ct));
         Assert.Null(await store.ReadAsync(inactive, ct));
         Assert.Null(await store.ReadAsync(missing, ct));
+        await using (var reader = await receipt.ExecuteReaderAsync(ct))
+        {
+            Assert.True(await reader.ReadAsync(ct));
+            Assert.Equal(actor, reader.GetGuid(0));
+            Assert.Equal(originalTimestamp, reader.GetDateTime(1));
+        }
         Assert.Equal(master, await store.ReadAsync(machine, ct));
     }
 }
