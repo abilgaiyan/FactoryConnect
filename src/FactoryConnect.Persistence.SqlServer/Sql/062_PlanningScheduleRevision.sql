@@ -5,6 +5,7 @@ CREATE TABLE dbo.PlanningScheduleRevision
     EffectiveFrom date NOT NULL,
     RevisionNumber bigint NOT NULL,
     SchedulePayload nvarchar(max) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    RuntimeSnapshotPayload nvarchar(max) COLLATE Latin1_General_100_BIN2 NULL,
     CreatedByUserId uniqueidentifier NOT NULL CONSTRAINT FK_PlanningScheduleRevision_User REFERENCES dbo.LocalUser(UserId),
     BootstrapSourceSha256 binary(32) NULL,
     CreatedAtUtc datetime2(7) NOT NULL,
