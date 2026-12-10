@@ -10,6 +10,9 @@ public sealed record PlanningScheduleRevision(Guid RevisionId, Guid SiteId, Date
     public long RevisionNumber { get; init; }
 }
 
+public sealed record PlanningRuntimeRevision(Guid RevisionId, Guid SiteId, DateOnly EffectiveFrom,
+    long RevisionNumber, PlanningRuntimeSnapshotPayload? Snapshot);
+
 // Storage only: callers must authorize site access and actor identity before invoking this store.
 // Saved revisions are not runtime activation instructions.
 public sealed class SqlServerPlanningScheduleStore(string connectionString)
@@ -227,6 +230,34 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
             DateOnly.FromDateTime(reader.GetDateTime(1)), Deserialize(reader.GetString(2)),
             reader.GetGuid(3), DateTime.SpecifyKind(reader.GetDateTime(4), DateTimeKind.Utc))
             { RevisionNumber = reader.GetInt64(5) };
+    }
+
+    // Select the winning revision before inspecting its payload. A missing payload is
+    // explicit and must not cause fallback to an older revision or legacy configuration.
+    public async Task<PlanningRuntimeRevision?> ResolveRuntimeAsync(Guid siteId, DateOnly businessDate,
+        CancellationToken cancellationToken)
+    {
+        if (siteId == Guid.Empty || businessDate == default)
+            throw new ArgumentException("Site and business date are required.");
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT TOP (1) RevisionId, EffectiveFrom, RevisionNumber, RuntimeSnapshotPayload
+            FROM dbo.PlanningScheduleRevision
+            WHERE SiteId = @site AND EffectiveFrom <= @date
+            ORDER BY EffectiveFrom DESC, RevisionNumber DESC;
+            """;
+        command.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = siteId;
+        command.Parameters.Add("@date", SqlDbType.Date).Value = businessDate.ToDateTime(TimeOnly.MinValue);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+            return null;
+        var snapshot = reader.IsDBNull(3) ? null : PlanningRuntimeSnapshotPayload.Deserialize(reader.GetString(3));
+        if (snapshot is not null && snapshot.OrganizationSiteId != siteId)
+            throw new InvalidOperationException("Stored runtime snapshot site does not match its revision.");
+        return new(reader.GetGuid(0), siteId, DateOnly.FromDateTime(reader.GetDateTime(1)),
+            reader.GetInt64(2), snapshot);
     }
 
     // All schedule writers must acquire the same site lock before checking or inserting revisions.
