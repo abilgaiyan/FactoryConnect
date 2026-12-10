@@ -24,7 +24,8 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
     public static IServiceCollection AddFactoryConnectProductionMetricInputs(
         this IServiceCollection services,
         IConfiguration configuration,
-        IReadOnlyList<ObservationStreamId> activityStreamIds)
+        IReadOnlyList<ObservationStreamId> activityStreamIds,
+        IReadOnlyList<PlanningRuntimeSnapshotPayload>? runtimeSnapshots = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -69,10 +70,12 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
             descriptor.ServiceType == typeof(IMachineShiftOccurrenceRosterStore));
 
         RejectLegacyShiftConfiguration(section);
-        var shifts = ReadShiftScheduleAssignments(section);
+        var shifts = runtimeSnapshots is null
+            ? ReadShiftScheduleAssignments(section)
+            : runtimeSnapshots.SelectMany(snapshot => snapshot.Snapshot.Shifts.Select(shift => shift.ToDomain())).ToArray();
         var configurations = ReadMachineConfigurations(
             section,
-            activityStreamIds);
+            activityStreamIds, runtimeSnapshots);
         var scopes = configurations.Select(static item => item.Scope).ToArray();
         var schedulingScopes = scopes
             .Select(static scope => new MachineShiftScheduleScope(
@@ -305,7 +308,8 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
 
     private static MachineProductionConfiguration[] ReadMachineConfigurations(
         IConfigurationSection section,
-        IReadOnlyList<ObservationStreamId> activityStreamIds)
+        IReadOnlyList<ObservationStreamId> activityStreamIds,
+        IReadOnlyList<PlanningRuntimeSnapshotPayload>? runtimeSnapshots)
     {
         var machineSections = section.GetSection("Machines").GetChildren().ToArray();
         if (machineSections.Length == 0)
@@ -316,7 +320,7 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
                     "ProductionProcessing:Machines is required when multiple machines are configured.");
             }
 
-            return [ReadMachineConfiguration(section, activityStreamIds[0])];
+            return [ReadMachineConfiguration(section, activityStreamIds[0], runtimeSnapshots)];
         }
 
         Dictionary<MachineId, IConfigurationSection> byMachine = [];
@@ -363,7 +367,7 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
             }
 
             configurations.Add(
-                ReadMachineConfiguration(machineSection, activityStreamId));
+                ReadMachineConfiguration(machineSection, activityStreamId, runtimeSnapshots));
         }
 
         return configurations.ToArray();
@@ -371,7 +375,8 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
 
     private static MachineProductionConfiguration ReadMachineConfiguration(
         IConfigurationSection section,
-        ObservationStreamId activityStreamId)
+        ObservationStreamId activityStreamId,
+        IReadOnlyList<PlanningRuntimeSnapshotPayload>? runtimeSnapshots)
     {
         var companyId = new CompanyId(Required(section, "CompanyId"));
         var siteId = new SiteId(Required(section, "SiteId"));
@@ -404,7 +409,23 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
                 machineId))
             .ToArray();
 
-        var plannedAssignments = ReadPlannedAssignments(section, companyId, siteId, lineId);
+        PlannedProductionScheduleAssignment[] plannedAssignments;
+        if (runtimeSnapshots is null)
+        {
+            plannedAssignments = ReadPlannedAssignments(section, companyId, siteId, lineId);
+        }
+        else
+        {
+            var snapshot = runtimeSnapshots.SingleOrDefault(item =>
+                item.DomainCompanyId == companyId.Value && item.DomainSiteId == siteId.Value)
+                ?? throw new InvalidOperationException("No SQL planning snapshot covers the machine site.");
+            snapshot.Validate();
+            plannedAssignments = snapshot.Snapshot.Planned
+                .Where(item => item.ProductionLineId == lineId.Value)
+                .Select(item => item.ToDomain()).ToArray();
+            if (plannedAssignments.Length == 0)
+                throw new InvalidOperationException("No SQL planned production assignment covers the machine line.");
+        }
 
         var quantityStreamId = new ObservationStreamId(
             machineId,
