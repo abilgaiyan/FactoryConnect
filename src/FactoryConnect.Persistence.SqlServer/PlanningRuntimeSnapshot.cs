@@ -1,4 +1,5 @@
 using FactoryConnect.Abstractions;
+using FactoryConnect.Core;
 
 namespace FactoryConnect.Persistence.SqlServer;
 
@@ -64,9 +65,54 @@ public sealed record RuntimePlannedAssignment(string AssignmentId, string Compan
 }
 
 // Independent assignment collections preserve original planned-window and break ownership.
-// Persistence, organization identity mapping and cross-assignment validation follow separately.
+// Persistence and organization identity mapping follow separately.
 public sealed record PlanningRuntimeSnapshot(RuntimeShiftAssignment[] Shifts, RuntimePlannedAssignment[] Planned)
 {
+    public void Validate()
+    {
+        ArgumentNullException.ThrowIfNull(Shifts);
+        ArgumentNullException.ThrowIfNull(Planned);
+        if (Shifts.Length == 0 || Planned.Length == 0)
+            throw new ArgumentException("Shift and planned production assignments are required.");
+
+        var shifts = Shifts.Select(item => item.ToDomain()).ToArray();
+        var planned = Planned.Select(item => item.ToDomain()).ToArray();
+        _ = new InMemoryShiftScheduleReader(shifts);
+        var reader = new InMemoryPlannedProductionScheduleReader(planned);
+
+        foreach (var scope in planned.GroupBy(item => (item.SiteId, item.ProductionLineId)))
+        {
+            var ordered = scope.OrderBy(item => item.EffectiveFrom).ToArray();
+            for (var index = 1; index < ordered.Length; index++)
+            {
+                var previous = ordered[index - 1];
+                var current = ordered[index];
+                if (previous.CompanyId != current.CompanyId ||
+                    previous.EffectiveTo is not { } end || end > current.EffectiveFrom)
+                    throw new InvalidOperationException("Conflicting planned production assignments share a site/line scope.");
+            }
+        }
+
+        var resolver = new PlannedProductionIntervalResolver(reader);
+        foreach (var assignment in planned)
+        {
+            _ = PlannedProductionBreakPlacement.Resolve(assignment.PlannedWindows, assignment.BreakWindows);
+            if (assignment.ProductionLineId is not { } line)
+                throw new ArgumentException("A planned production line is required for runtime compatibility.");
+            ValidateBoundary(assignment.EffectiveFrom);
+            if (assignment.EffectiveTo is { } end)
+                ValidateBoundary(end);
+
+            void ValidateBoundary(DateOnly boundary)
+            {
+                var from = DateOnly.FromDayNumber(Math.Max(DateOnly.MinValue.DayNumber, boundary.DayNumber - 7));
+                var to = DateOnly.FromDayNumber(Math.Min(DateOnly.MaxValue.DayNumber, boundary.DayNumber + 8));
+                _ = resolver.ResolveAsync(assignment.SiteId, line, from, to, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }
+        }
+    }
+
     internal static HashSet<DayOfWeek> ValidateDays(DayOfWeek[] days)
     {
         ArgumentNullException.ThrowIfNull(days);
