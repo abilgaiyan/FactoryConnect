@@ -15,11 +15,14 @@ public sealed class AcquisitionMasterStoreIntegrationTests
         var ct = CancellationToken.None;
         await connection.OpenAsync(ct);
         await SqlServerMigrationEngine.CreateDefault().ApplyAsync(connection, TimeSpan.FromMinutes(2), ct);
+        var actor = Guid.NewGuid();
         var machine = Guid.NewGuid();
         var inactive = Guid.NewGuid();
         await using var seed = new SqlCommand("""
             DECLARE @c uniqueidentifier=NEWID(), @s uniqueidentifier=NEWID(),
                     @d uniqueidentifier=NEWID(), @l uniqueidentifier=NEWID();
+            INSERT dbo.LocalUser (UserId,Username,PasswordSalt,PasswordHash,Iterations,RoleName,IsActive)
+            VALUES (@actor,N'commissioner',CONVERT(binary(32),0),CONVERT(binary(32),0),100000,N'Administrator',1);
             INSERT dbo.OrganizationCompany (CompanyId,Code,DisplayName,IsActive) VALUES (@c,N'C',N'Company',1);
             INSERT dbo.OrganizationSite (SiteId,CompanyId,Code,DisplayName,IsActive) VALUES (@s,@c,N'S',N'Site',1);
             INSERT dbo.OrganizationDepartment (DepartmentId,SiteId,Code,DisplayName,IsActive) VALUES (@d,@s,N'D',N'Department',1);
@@ -27,12 +30,15 @@ public sealed class AcquisitionMasterStoreIntegrationTests
             INSERT dbo.OrganizationMachine (MachineId,ProductionLineId,Code,DisplayName,IsActive)
             VALUES (@machine,@l,N'M1',N'Machine 1',1),(@inactive,@l,N'M2',N'Machine 2',0);
             """, connection);
+        seed.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actor;
         seed.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machine;
         seed.Parameters.Add("@inactive", SqlDbType.UniqueIdentifier).Value = inactive;
         await seed.ExecuteNonQueryAsync(ct);
 
         var store = new SqlServerAcquisitionMasterStore(database.ConnectionString);
         var master = new AcquisitionMasterPayload(1, machine, "http://localhost:5001", "GG-003", ulong.MaxValue);
+        Assert.Null(await store.ReadAsync(machine, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master, Guid.NewGuid(), ct));
         Assert.Null(await store.ReadAsync(machine, ct));
         // Each statement is a fixed test fixture, never a caller-supplied SQL identifier.
         foreach (var (disable, enable) in new (string, string)[]
@@ -45,21 +51,21 @@ public sealed class AcquisitionMasterStoreIntegrationTests
         {
             await using var deactivate = new SqlCommand(disable, connection);
             await deactivate.ExecuteNonQueryAsync(ct);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master, ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master, actor, ct));
             Assert.Null(await store.ReadAsync(machine, ct));
             await using var reactivate = new SqlCommand(enable, connection);
             await reactivate.ExecuteNonQueryAsync(ct);
         }
-        var results = await Task.WhenAll(store.ImportInitialAsync(master, ct), store.ImportInitialAsync(master, ct));
+        var results = await Task.WhenAll(store.ImportInitialAsync(master, actor, ct), store.ImportInitialAsync(master, actor, ct));
         Assert.Single(results, result => result);
         Assert.Equal(master, await store.ReadAsync(machine, ct));
-        Assert.False(await store.ImportInitialAsync(master, ct));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { DeviceKey = "other" }, ct));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { BaseUri = "http://localhost:5002" }, ct));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { FromSequence = 1 }, ct));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { MachineId = inactive }, ct));
+        Assert.False(await store.ImportInitialAsync(master, actor, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { DeviceKey = "other" }, actor, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { BaseUri = "http://localhost:5002" }, actor, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { FromSequence = 1 }, actor, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { MachineId = inactive }, actor, ct));
         var missing = Guid.NewGuid();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { MachineId = missing }, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master with { MachineId = missing }, actor, ct));
         Assert.Null(await store.ReadAsync(inactive, ct));
         Assert.Null(await store.ReadAsync(missing, ct));
         Assert.Equal(master, await store.ReadAsync(machine, ct));
