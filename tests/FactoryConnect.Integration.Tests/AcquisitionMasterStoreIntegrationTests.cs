@@ -34,6 +34,22 @@ public sealed class AcquisitionMasterStoreIntegrationTests
         var store = new SqlServerAcquisitionMasterStore(database.ConnectionString);
         var master = new AcquisitionMasterPayload(1, machine, "http://localhost:5001", "GG-003", ulong.MaxValue);
         Assert.Null(await store.ReadAsync(machine, ct));
+        // Each statement is a fixed test fixture, never a caller-supplied SQL identifier.
+        foreach (var (disable, enable) in new (string, string)[]
+        {
+            ("UPDATE dbo.OrganizationCompany SET IsActive=0;", "UPDATE dbo.OrganizationCompany SET IsActive=1;"),
+            ("UPDATE dbo.OrganizationSite SET IsActive=0;", "UPDATE dbo.OrganizationSite SET IsActive=1;"),
+            ("UPDATE dbo.OrganizationDepartment SET IsActive=0;", "UPDATE dbo.OrganizationDepartment SET IsActive=1;"),
+            ("UPDATE dbo.OrganizationProductionLine SET IsActive=0;", "UPDATE dbo.OrganizationProductionLine SET IsActive=1;")
+        })
+        {
+            await using var deactivate = new SqlCommand(disable, connection);
+            await deactivate.ExecuteNonQueryAsync(ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(master, ct));
+            Assert.Null(await store.ReadAsync(machine, ct));
+            await using var reactivate = new SqlCommand(enable, connection);
+            await reactivate.ExecuteNonQueryAsync(ct);
+        }
         var results = await Task.WhenAll(store.ImportInitialAsync(master, ct), store.ImportInitialAsync(master, ct));
         Assert.Single(results, result => result);
         Assert.Equal(master, await store.ReadAsync(machine, ct));
