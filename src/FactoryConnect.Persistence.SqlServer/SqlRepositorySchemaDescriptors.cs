@@ -95,6 +95,7 @@ internal static class SqlRepositorySchemaDescriptors
             Column("EffectiveFrom", "date"),
             Column("RevisionNumber", "bigint"),
             ColumnMax("SchedulePayload", "nvarchar", collation: BinaryCollation),
+            ColumnMax("RuntimeSnapshotPayload", "nvarchar", isNullable: true, collation: BinaryCollation),
             Column("CreatedByUserId", "uniqueidentifier"),
             Column("BootstrapSourceSha256", "binary", 32, isNullable: true),
             new("CreatedAtUtc", "datetime2", null, null, 7, false, null, null)],
