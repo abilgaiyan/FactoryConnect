@@ -10,12 +10,15 @@ public static class EdgeApplicationServiceCollectionExtensions
     public static IServiceCollection AddFactoryConnectEdgeApplication(
         this IServiceCollection services,
         IConfiguration configuration,
-        IReadOnlyList<PlanningRuntimeSnapshotPayload>? planningSnapshots = null)
+        IReadOnlyList<PlanningRuntimeSnapshotPayload>? planningSnapshots = null,
+        MtConnectMachineInventory? sqlInventory = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
-        var inventory = MtConnectMachineInventory.FromConfiguration(configuration);
+        if (configuration.GetValue<bool>("Edge:SqlAcquisitionInventoryEnabled") && sqlInventory is null)
+            throw new InvalidOperationException("SQL acquisition inventory was selected but not loaded.");
+        var inventory = sqlInventory ?? MtConnectMachineInventory.FromConfiguration(configuration);
 
         services.AddFactoryConnectEdgePersistence(
             configuration,
