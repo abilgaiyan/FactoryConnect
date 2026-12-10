@@ -4,7 +4,8 @@ var builder = Host.CreateApplicationBuilder(args);
 if (builder.Configuration.GetValue<bool>("AcquisitionDiagnostics:Enabled"))
     builder.Services.AddHostedService<AcquisitionTimingLogListener>();
 
-builder.Services.AddFactoryConnectEdgeApplication(builder.Configuration);
+var planningSnapshots = await EdgePlanningSnapshotLoader.LoadAsync(builder.Configuration, CancellationToken.None);
+builder.Services.AddFactoryConnectEdgeApplication(builder.Configuration, planningSnapshots);
 builder.Services.AddSingleton<IEdgeStartupCancellationRegistrationFactory,
     EdgeStartupCancellationRegistrationFactory>();
 
