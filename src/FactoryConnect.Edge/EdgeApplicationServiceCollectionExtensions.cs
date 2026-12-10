@@ -1,4 +1,5 @@
 using FactoryConnect.Persistence;
+using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -8,7 +9,8 @@ public static class EdgeApplicationServiceCollectionExtensions
 {
     public static IServiceCollection AddFactoryConnectEdgeApplication(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        IReadOnlyList<PlanningRuntimeSnapshotPayload>? planningSnapshots = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -41,7 +43,8 @@ public static class EdgeApplicationServiceCollectionExtensions
             inventory);
         services.AddFactoryConnectProductionMetricInputs(
             configuration,
-            inventory.ActivityStreams);
+            inventory.ActivityStreams,
+            planningSnapshots);
         services.AddFactoryConnectMetricAggregation(
             configuration,
             inventory.MachineIds);
