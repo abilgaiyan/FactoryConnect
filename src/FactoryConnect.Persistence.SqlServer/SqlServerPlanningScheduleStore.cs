@@ -5,7 +5,10 @@ using Microsoft.Data.SqlClient;
 namespace FactoryConnect.Persistence.SqlServer;
 
 public sealed record PlanningScheduleRevision(Guid RevisionId, Guid SiteId, DateOnly EffectiveFrom,
-    IReadOnlyList<PlanningShiftDefinition> Shifts, Guid CreatedByUserId, DateTime CreatedAtUtc);
+    IReadOnlyList<PlanningShiftDefinition> Shifts, Guid CreatedByUserId, DateTime CreatedAtUtc)
+{
+    public long RevisionNumber { get; init; }
+}
 
 // Storage only: callers must authorize site access and actor identity before invoking this store.
 // Saved revisions are not runtime activation instructions.
@@ -48,7 +51,7 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
             {
                 receipt.Transaction = transaction;
                 receipt.CommandText = """
-                    SELECT RevisionId, EffectiveFrom, SchedulePayload, CreatedByUserId, CreatedAtUtc
+                    SELECT RevisionId, EffectiveFrom, SchedulePayload, CreatedByUserId, CreatedAtUtc, RevisionNumber
                     FROM dbo.PlanningScheduleRevision
                     WHERE SiteId = @site AND BootstrapSourceSha256 = @digest;
                     """;
@@ -59,7 +62,8 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
                 {
                     var prior = new PlanningScheduleRevision(reader.GetGuid(0), siteId,
                         DateOnly.FromDateTime(reader.GetDateTime(1)), Deserialize(reader.GetString(2)),
-                        reader.GetGuid(3), DateTime.SpecifyKind(reader.GetDateTime(4), DateTimeKind.Utc));
+                        reader.GetGuid(3), DateTime.SpecifyKind(reader.GetDateTime(4), DateTimeKind.Utc))
+                    { RevisionNumber = reader.GetInt64(5) };
                     await reader.DisposeAsync();
                     await transaction.CommitAsync(cancellationToken);
                     return prior;
@@ -104,9 +108,11 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         command.Transaction = transaction;
         command.CommandText = """
             INSERT dbo.PlanningScheduleRevision
-                (RevisionId, SiteId, EffectiveFrom, SchedulePayload, CreatedByUserId, CreatedAtUtc, BootstrapSourceSha256)
-            OUTPUT INSERTED.CreatedAtUtc
-            VALUES (@revision, @site, @effective, @payload, @actor, SYSUTCDATETIME(), @digest);
+                (RevisionId, SiteId, EffectiveFrom, SchedulePayload, CreatedByUserId, CreatedAtUtc, BootstrapSourceSha256, RevisionNumber)
+            OUTPUT INSERTED.CreatedAtUtc, INSERTED.RevisionNumber
+            SELECT @revision, @site, @effective, @payload, @actor, SYSUTCDATETIME(), @digest,
+                COALESCE(MAX(RevisionNumber), CONVERT(bigint, 0)) + 1
+            FROM dbo.PlanningScheduleRevision WHERE SiteId = @site;
             """;
         command.Parameters.Add("@revision", SqlDbType.UniqueIdentifier).Value = revisionId;
         command.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = siteId;
@@ -114,11 +120,18 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         command.Parameters.Add("@payload", SqlDbType.NVarChar, -1).Value = payload;
         command.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actorId;
         command.Parameters.Add("@digest", SqlDbType.Binary, 32).Value = (object?)bootstrapDigest ?? DBNull.Value;
-        var created = (DateTime)(await command.ExecuteScalarAsync(cancellationToken)
-            ?? throw new InvalidOperationException("Schedule revision was not saved."));
+        DateTime created;
+        long revisionNumber;
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            if (!await reader.ReadAsync(cancellationToken))
+                throw new InvalidOperationException("Schedule revision was not saved.");
+            created = reader.GetDateTime(0);
+            revisionNumber = reader.GetInt64(1);
+        }
         await transaction.CommitAsync(cancellationToken);
         return new(revisionId, siteId, effectiveFrom, Deserialize(payload), actorId,
-            DateTime.SpecifyKind(created, DateTimeKind.Utc));
+            DateTime.SpecifyKind(created, DateTimeKind.Utc)) { RevisionNumber = revisionNumber };
     }
 
     public async Task<IReadOnlyList<PlanningScheduleRevision>> ListAsync(Guid siteId, int offset,
@@ -130,10 +143,10 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT RevisionId, SiteId, EffectiveFrom, SchedulePayload, CreatedByUserId, CreatedAtUtc
+            SELECT RevisionId, SiteId, EffectiveFrom, SchedulePayload, CreatedByUserId, CreatedAtUtc, RevisionNumber
             FROM dbo.PlanningScheduleRevision
             WHERE SiteId = @site
-            ORDER BY EffectiveFrom DESC, RevisionId DESC
+            ORDER BY EffectiveFrom DESC, RevisionNumber DESC
             OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY;
             """;
         command.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = siteId;
@@ -144,8 +157,35 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         while (await reader.ReadAsync(cancellationToken))
             result.Add(new(reader.GetGuid(0), reader.GetGuid(1), DateOnly.FromDateTime(reader.GetDateTime(2)),
                 Deserialize(reader.GetString(3)), reader.GetGuid(4),
-                DateTime.SpecifyKind(reader.GetDateTime(5), DateTimeKind.Utc)));
+                DateTime.SpecifyKind(reader.GetDateTime(5), DateTimeKind.Utc)) { RevisionNumber = reader.GetInt64(6) });
         return result;
+    }
+
+    // Resolves the saved site snapshot only; runtime activation and historical roster protection
+    // are separate responsibilities. A later effective date wins, then the site revision number.
+    public async Task<PlanningScheduleRevision?> ResolveAsync(Guid siteId, DateOnly businessDate,
+        CancellationToken cancellationToken)
+    {
+        if (siteId == Guid.Empty || businessDate == default)
+            throw new ArgumentException("Site and business date are required.");
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT TOP (1) RevisionId, EffectiveFrom, SchedulePayload, CreatedByUserId, CreatedAtUtc, RevisionNumber
+            FROM dbo.PlanningScheduleRevision
+            WHERE SiteId = @site AND EffectiveFrom <= @date
+            ORDER BY EffectiveFrom DESC, RevisionNumber DESC;
+            """;
+        command.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = siteId;
+        command.Parameters.Add("@date", SqlDbType.Date).Value = businessDate.ToDateTime(TimeOnly.MinValue);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+            return null;
+        return new PlanningScheduleRevision(reader.GetGuid(0), siteId,
+            DateOnly.FromDateTime(reader.GetDateTime(1)), Deserialize(reader.GetString(2)),
+            reader.GetGuid(3), DateTime.SpecifyKind(reader.GetDateTime(4), DateTimeKind.Utc))
+            { RevisionNumber = reader.GetInt64(5) };
     }
 
     // All schedule writers must acquire the same site lock before checking or inserting revisions.
