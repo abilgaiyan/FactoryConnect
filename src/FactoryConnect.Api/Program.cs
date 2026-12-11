@@ -90,6 +90,7 @@ app.MapPlanningScheduleEndpoints();
 app.MapAcquisitionMasterEndpoints();
 app.MapMachineSignalMasterEndpoints();
 app.MapProductionQuantityMasterEndpoints();
+app.MapCncCounterBindingEndpoints();
 
 app.MapGet("/health", () => Results.Ok(new
 {
