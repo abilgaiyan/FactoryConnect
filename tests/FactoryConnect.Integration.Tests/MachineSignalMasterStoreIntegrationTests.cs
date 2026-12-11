@@ -3,6 +3,7 @@ using FactoryConnect.Abstractions;
 using FactoryConnect.Edge;
 using FactoryConnect.Core;
 using FactoryConnect.Core.Machines;
+using FactoryConnect.Persistence;
 using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
@@ -83,9 +84,12 @@ public sealed class MachineSignalMasterStoreIntegrationTests
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
             var services = new ServiceCollection();
             services.AddLogging();
-            services.AddFactoryConnectEdgePersistence(configuration);
+            services.AddFactoryConnectEdgePersistence(configuration,
+                PersistenceProviderCapabilities.All | PersistenceProviderCapabilities.CurrentStateAuthorityReading);
             services.AddFactoryConnectObservationProcessing(configuration, [stream], masters);
-            return services.BuildServiceProvider();
+            var provider = services.BuildServiceProvider();
+            Assert.NotNull(provider.GetRequiredService<PersistenceProviderServices>().MachineStateActivityAuthorityStore);
+            return provider;
         }
     }
 
