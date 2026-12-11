@@ -31,6 +31,8 @@ function useEntities(level: string, page: number, revision: number, parentId?: s
   return { data, error };
 }
 
+const validMachineId = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) && value !== "00000000-0000-0000-0000-000000000000";
+
 function Master({ level, title, parent, sources }: { level: string; title: string; parent?: Entity; sources: readonly DashboardRuntimeSource[] }) {
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
@@ -50,11 +52,11 @@ function Master({ level, title, parent, sources }: { level: string; title: strin
   const configuredMachines = [...new Map(sources.filter(source => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(source.machineId)).map(source => [source.machineId.toLowerCase(), source])).values()];
   function select(entity: Entity | null) {
     setEditing(entity); setMachineId(entity?.id ?? ""); setCode(entity?.code ?? ""); setName(entity?.displayName ?? "");
-    setActive(entity?.isActive ?? true); setMessage(""); setFailure("");
+    setActive(entity?.isActive ?? level !== "machines"); setMessage(""); setFailure("");
   }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !code.trim() || !name.trim() || (level === "machines" && !editing && !configuredMachines.some(source => source.machineId === machineId))) return;
+    if (saving || !code.trim() || !name.trim() || (level === "machines" && !editing && !validMachineId(machineId.trim()))) return;
     setSaving(true); setFailure(""); setMessage("");
     try {
       const response = await fetch(`${base}/${level}${editing ? "/" + encodeURIComponent(editing.id) : ""}`, {
@@ -77,17 +79,19 @@ function Master({ level, title, parent, sources }: { level: string; title: strin
       {level === "machines" && <AcquisitionMasterEditor key={editing.id} machineId={editing.id} active={editing.isActive} />}
     </> : <form onSubmit={save}>
       {level === "machines" && !editing && <>
-        <label>Configured machine<select required value={machineId} disabled={saving} onChange={event => {
+        <label>Existing configured machine (optional)<select value={machineId} disabled={saving} onChange={event => {
           const source = configuredMachines.find(item => item.machineId === event.currentTarget.value);
           setMachineId(source?.machineId ?? ""); setName(source?.displayName ?? ""); setCode("");
-        }}><option value="">Select machine</option>{configuredMachines.map(source => <option key={source.machineId} value={source.machineId}>{source.displayName} — {source.siteId} / {source.productionLineId}</option>)}</select></label>
-        {configuredMachines.length === 0 && <p role="status">No visible configured machines are available. Review dashboard configuration and machine access before registration.</p>}
+        }}><option value="">Select existing machine</option>{configuredMachines.map(source => <option key={source.machineId} value={source.machineId}>{source.displayName} — {source.siteId} / {source.productionLineId}</option>)}</select></label>
+        <label>Machine identity <input required value={machineId} disabled={saving} onChange={event => setMachineId(event.currentTarget.value)} /></label>
+        <button type="button" disabled={saving} onClick={() => setMachineId(crypto.randomUUID())}>Generate new machine identity</button>
+        <p>For an existing machine, retain its original identity. For a new machine, generate an identity. Keep new machines inactive until commissioning is ready.</p>
       </>}
 
       <label>Code <input required maxLength={64} value={code} disabled={saving} onChange={event => setCode(event.currentTarget.value)} /></label>
       <label>Name <input required maxLength={200} value={name} disabled={saving} onChange={event => setName(event.currentTarget.value)} /></label>
       <label><input type="checkbox" checked={active} disabled={saving} onChange={event => setActive(event.currentTarget.checked)} /> Active</label>
-      <button type="submit" disabled={saving || !code.trim() || !name.trim() || (level === "machines" && !machineId)}>{saving ? "Saving…" : "Save"}</button>
+      <button type="submit" disabled={saving || !code.trim() || !name.trim() || (level === "machines" && !validMachineId(machineId.trim()))}>{saving ? "Saving…" : "Save"}</button>
       <button type="button" disabled={saving} onClick={() => { select(null); setView("list"); }}>Cancel</button>
       {failure && <p role="alert">{failure}</p>}{message && <p role="status">{message}</p>}
     </form>}
