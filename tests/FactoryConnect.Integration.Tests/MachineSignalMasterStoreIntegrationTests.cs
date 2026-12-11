@@ -3,6 +3,8 @@ using FactoryConnect.Abstractions;
 using FactoryConnect.Edge;
 using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace FactoryConnect.Integration.Tests;
 
@@ -18,10 +20,11 @@ public sealed class MachineSignalMasterStoreIntegrationTests
         await connection.OpenAsync(ct);
         await SqlServerMigrationEngine.CreateDefault().ApplyAsync(connection, TimeSpan.FromMinutes(2), ct);
         var machine = Guid.NewGuid();
+        var site = Guid.NewGuid();
         var actor = Guid.NewGuid();
         var retry = Guid.NewGuid();
         await using var seed = new SqlCommand("""
-            DECLARE @c uniqueidentifier=NEWID(), @s uniqueidentifier=NEWID(),
+            DECLARE @c uniqueidentifier=NEWID(), @s uniqueidentifier=@site,
                     @d uniqueidentifier=NEWID(), @l uniqueidentifier=NEWID();
             INSERT dbo.LocalUser (UserId,Username,PasswordSalt,PasswordHash,Iterations,RoleName,IsActive)
             VALUES (@actor,N'commissioner',CONVERT(binary(32),0),CONVERT(binary(32),0),100000,N'Administrator',1),
@@ -33,6 +36,7 @@ public sealed class MachineSignalMasterStoreIntegrationTests
             INSERT dbo.OrganizationMachine (MachineId,ProductionLineId,Code,DisplayName,IsActive)
             VALUES (@machine,@l,N'M1',N'Machine 1',1);
             """, connection);
+        seed.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = site;
         seed.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machine;
         seed.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actor;
         seed.Parameters.Add("@retry", SqlDbType.UniqueIdentifier).Value = retry;
@@ -64,6 +68,19 @@ public sealed class MachineSignalMasterStoreIntegrationTests
             Assert.True(reader.IsDBNull(0));
             Assert.True(reader.IsDBNull(1));
         }
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Edge:SqlAcquisitionInventoryEnabled"] = "true",
+            ["Edge:SqlSignalMastersEnabled"] = "true",
+            ["Edge:OrganizationSiteId"] = site.ToString(),
+            ["PersistenceProviders:SqlServer:ConnectionString"] = database.ConnectionString,
+            ["MTConnect:PollingInterval"] = "00:00:01",
+            ["ObservationProcessing:BatchSize"] = "100",
+            ["ObservationProcessing:PollingInterval"] = "00:00:01"
+        }).Build();
+        var inventory = await EdgeAcquisitionInventoryLoader.LoadAsync(configuration, ct);
+        Assert.NotNull(inventory);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => EdgeSignalMasterLoader.LoadAsync(configuration, inventory, ct));
         var results = await Task.WhenAll(store.ImportInitialAsync(master, actor, ct), store.ImportInitialAsync(master, actor, ct));
         Assert.Single(results, result => result);
         DateTime originalTime;
@@ -84,6 +101,29 @@ public sealed class MachineSignalMasterStoreIntegrationTests
         Assert.NotNull(restored);
         Assert.Equal(master.Serialize(), restored.Serialize());
         Assert.Equal(acquisition, await acquisitionStore.ReadAsync(machine, ct));
+        var loaded = await EdgeSignalMasterLoader.LoadAsync(configuration, inventory, ct);
+        Assert.NotNull(loaded);
+        Assert.Equal(master.Serialize(), Assert.Single(loaded).Serialize());
+        var services = new ServiceCollection();
+        services.AddFactoryConnectObservationProcessing(configuration, inventory.ActivityStreams, loaded);
+        Assert.NotEmpty(services);
+        Assert.Throws<InvalidOperationException>(() => new ServiceCollection()
+            .AddFactoryConnectObservationProcessing(configuration, inventory.ActivityStreams, []));
+        Assert.Throws<InvalidOperationException>(() => new ServiceCollection()
+            .AddFactoryConnectObservationProcessing(configuration, inventory.ActivityStreams, [master, master]));
+        Assert.Throws<InvalidOperationException>(() => new ServiceCollection()
+            .AddFactoryConnectObservationProcessing(configuration, inventory.ActivityStreams, [master with { StreamKey = "foreign" }]));
+        await using (var corrupt = new SqlCommand("UPDATE dbo.OrganizationMachine SET SignalCommissionedAtUtc=NULL WHERE MachineId=@machine;", connection))
+        {
+            corrupt.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machine;
+            await corrupt.ExecuteNonQueryAsync(ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => EdgeSignalMasterLoader.LoadAsync(configuration, inventory, ct));
+            corrupt.CommandText = "UPDATE dbo.OrganizationMachine SET SignalCommissionedAtUtc=@original WHERE MachineId=@machine;";
+            var timestamp = corrupt.Parameters.Add("@original", SqlDbType.DateTime2);
+            timestamp.Scale = 7;
+            timestamp.Value = originalTime;
+            await corrupt.ExecuteNonQueryAsync(ct);
+        }
         await using (var reader = await receipt.ExecuteReaderAsync(ct))
         {
             Assert.True(await reader.ReadAsync(ct));
