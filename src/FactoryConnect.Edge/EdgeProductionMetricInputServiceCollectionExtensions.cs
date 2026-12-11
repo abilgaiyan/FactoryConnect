@@ -25,7 +25,8 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
         this IServiceCollection services,
         IConfiguration configuration,
         IReadOnlyList<ObservationStreamId> activityStreamIds,
-        IReadOnlyList<PlanningRuntimeSnapshotPayload>? runtimeSnapshots = null)
+        IReadOnlyList<PlanningRuntimeSnapshotPayload>? runtimeSnapshots = null,
+        IReadOnlyList<ProductionQuantityMasterPayload>? quantityMasters = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -76,6 +77,23 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
         var configurations = ReadMachineConfigurations(
             section,
             activityStreamIds, runtimeSnapshots);
+        if (quantityMasters is not null)
+        {
+            var byMachine = quantityMasters.ToDictionary(master => master.MachineId);
+            if (byMachine.Count != configurations.Length ||
+                configurations.Any(item => !byMachine.ContainsKey(item.Scope.MachineId.Value)))
+                throw new InvalidOperationException("SQL quantity masters must exactly cover the production machine inventory.");
+            foreach (var master in quantityMasters)
+            {
+                master.Validate();
+                if (master.Source != ProductionQuantitySource.Supervisor)
+                    throw new InvalidOperationException("SQL CNC quantity authority requires a qualified CNC evidence reader.");
+            }
+            configurations = configurations.Select(item => item with
+            {
+                QuantityStreamId = new ObservationStreamId(item.Scope.MachineId, byMachine[item.Scope.MachineId.Value].StreamKey)
+            }).ToArray();
+        }
         var scopes = configurations.Select(static item => item.Scope).ToArray();
         var schedulingScopes = scopes
             .Select(static scope => new MachineShiftScheduleScope(
@@ -123,7 +141,7 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
             throw new InvalidOperationException("Demo canonical inputs require part_count quantity streams.");
         }
 
-        var supervisorQuantities = bool.TryParse(
+        var supervisorQuantities = quantityMasters is not null || bool.TryParse(
             configuration["SupervisorAuthoritativeProduction:EnableQuantityProcessing"], out var supervisorEnabled) && supervisorEnabled;
         var supervisorConnection = configuration["SupervisorAuthoritativeProduction:ReadConnectionString"];
         if (supervisorQuantities && (demoCanonicalInputs || string.IsNullOrWhiteSpace(supervisorConnection) ||
