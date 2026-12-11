@@ -12,6 +12,65 @@ public sealed class SqlServerCncCounterBindingStore(string connectionString)
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
+    public Task<CncQuantityCounterBinding?> ReadAsync(Guid machineId, CancellationToken cancellationToken) =>
+        ReadCoreAsync(machineId, false, cancellationToken);
+
+    public async Task<CncQuantityCounterBinding> ReadRuntimeAsync(Guid machineId, CancellationToken cancellationToken) =>
+        await ReadCoreAsync(machineId, true, cancellationToken)
+            ?? throw new InvalidOperationException("A commissioned CNC counter binding is required.");
+
+    private async Task<CncQuantityCounterBinding?> ReadCoreAsync(Guid machineId, bool runtime,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+        await using var command = new SqlCommand("""
+            SELECT m.AcquisitionMasterPayload, m.AcquisitionCommissionedByUserId, m.AcquisitionCommissionedAtUtc,
+                m.SignalMasterPayload, m.SignalCommissionedByUserId, m.SignalCommissionedAtUtc,
+                m.QuantityMasterPayload, m.QuantityCommissionedByUserId, m.QuantityCommissionedAtUtc,
+                m.CncCounterBindingPayload, m.CncCounterCommissionedByUserId, m.CncCounterCommissionedAtUtc
+            FROM dbo.OrganizationMachine m
+            JOIN dbo.OrganizationProductionLine l ON l.ProductionLineId=m.ProductionLineId
+            JOIN dbo.OrganizationDepartment d ON d.DepartmentId=l.DepartmentId
+            JOIN dbo.OrganizationSite s ON s.SiteId=d.SiteId
+            JOIN dbo.OrganizationCompany c ON c.CompanyId=s.CompanyId
+            WHERE m.MachineId=@machine AND (@runtime=0 OR
+                (m.IsActive=1 AND l.IsActive=1 AND d.IsActive=1 AND s.IsActive=1 AND c.IsActive=1));
+            """, connection, transaction);
+        command.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machineId;
+        command.Parameters.Add("@runtime", SqlDbType.Bit).Value = runtime;
+        CncQuantityCounterBinding? binding = null;
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                if (reader.IsDBNull(9))
+                {
+                    if (!reader.IsDBNull(10) || !reader.IsDBNull(11))
+                        throw new InvalidOperationException("Unexpected CNC counter commissioning receipt.");
+                }
+                else
+                {
+                    for (var index = 0; index < 12; index++)
+                        if (reader.IsDBNull(index))
+                            throw new InvalidOperationException("Incomplete CNC counter or prerequisite commissioning receipt.");
+                    binding = JsonSerializer.Deserialize<CncQuantityCounterBinding>(reader.GetString(9), Options)
+                        ?? throw new InvalidOperationException("Missing CNC counter binding.");
+                    if (binding.MachineId != machineId)
+                        throw new InvalidOperationException("CNC counter binding differs from its SQL machine owner.");
+                    binding.ValidateAgainst(
+                        ProductionQuantityMasterPayload.Deserialize(reader.GetString(6), machineId),
+                        AcquisitionMasterPayload.Deserialize(reader.GetString(0), machineId),
+                        MachineSignalMasterPayload.Deserialize(reader.GetString(3), machineId, binding.AcquisitionStreamKey));
+                }
+            }
+        }
+        await transaction.CommitAsync(cancellationToken);
+        return binding;
+    }
+
     public async Task<bool> ImportInitialAsync(CncQuantityCounterBinding binding, Guid actorId,
         CancellationToken cancellationToken)
     {
