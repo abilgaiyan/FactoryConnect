@@ -7,7 +7,8 @@ if (builder.Configuration.GetValue<bool>("AcquisitionDiagnostics:Enabled"))
 var planningSnapshots = await EdgePlanningSnapshotLoader.LoadAsync(builder.Configuration, CancellationToken.None);
 var sqlInventory = await EdgeAcquisitionInventoryLoader.LoadAsync(builder.Configuration, CancellationToken.None);
 var signalMasters = await EdgeSignalMasterLoader.LoadAsync(builder.Configuration, sqlInventory, CancellationToken.None);
-builder.Services.AddFactoryConnectEdgeApplication(builder.Configuration, planningSnapshots, sqlInventory, signalMasters);
+var quantityMasters = await EdgeQuantityMasterLoader.LoadAsync(builder.Configuration, sqlInventory, CancellationToken.None);
+builder.Services.AddFactoryConnectEdgeApplication(builder.Configuration, planningSnapshots, sqlInventory, signalMasters, quantityMasters);
 builder.Services.AddSingleton<IEdgeStartupCancellationRegistrationFactory,
     EdgeStartupCancellationRegistrationFactory>();
 
