@@ -17,6 +17,32 @@ public sealed class SqlServerMachineSignalMasterStore(string connectionString)
         return value is string payload ? MachineSignalMasterPayload.Deserialize(payload, machineId, streamKey) : null;
     }
 
+    public async Task<MachineSignalMasterPayload> ReadRuntimeAsync(Guid machineId, string streamKey, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("""
+            SELECT m.SignalMasterPayload, m.AcquisitionMasterPayload
+            FROM dbo.OrganizationMachine m
+            JOIN dbo.OrganizationProductionLine l ON l.ProductionLineId=m.ProductionLineId
+            JOIN dbo.OrganizationDepartment d ON d.DepartmentId=l.DepartmentId
+            JOIN dbo.OrganizationSite s ON s.SiteId=d.SiteId
+            JOIN dbo.OrganizationCompany c ON c.CompanyId=s.CompanyId
+            WHERE m.MachineId=@machine AND m.IsActive=1 AND l.IsActive=1 AND d.IsActive=1
+                AND s.IsActive=1 AND c.IsActive=1
+                AND m.SignalCommissionedByUserId IS NOT NULL AND m.SignalCommissionedAtUtc IS NOT NULL
+                AND m.AcquisitionCommissionedByUserId IS NOT NULL AND m.AcquisitionCommissionedAtUtc IS NOT NULL;
+            """, connection);
+        command.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machineId;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken) || reader.IsDBNull(0) || reader.IsDBNull(1))
+            throw new InvalidOperationException($"Machine {machineId} has incomplete runtime commissioning.");
+        var acquisition = AcquisitionMasterPayload.Deserialize(reader.GetString(1), machineId);
+        if (!string.Equals(streamKey, $"mtconnect:{acquisition.DeviceKey.Trim().ToUpperInvariant()}", StringComparison.Ordinal))
+            throw new InvalidOperationException("Runtime stream differs from commissioned acquisition identity.");
+        return MachineSignalMasterPayload.Deserialize(reader.GetString(0), machineId, streamKey);
+    }
+
     // Initial commissioning only; mapping changes require a separate continuity workflow.
     public async Task<bool> ImportInitialAsync(MachineSignalMasterPayload master, Guid actorId, CancellationToken cancellationToken)
     {
