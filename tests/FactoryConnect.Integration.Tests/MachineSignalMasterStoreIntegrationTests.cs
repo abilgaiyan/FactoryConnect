@@ -1,6 +1,8 @@
 using System.Data;
 using FactoryConnect.Abstractions;
 using FactoryConnect.Edge;
+using FactoryConnect.Core;
+using FactoryConnect.Core.Machines;
 using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
@@ -11,6 +13,82 @@ namespace FactoryConnect.Integration.Tests;
 [Trait("Category", "SqlServerIntegration")]
 public sealed class MachineSignalMasterStoreIntegrationTests
 {
+    [Fact]
+    public async Task SwitchingMappingAuthorityPreservesDurableProcessingCheckpoint()
+    {
+        await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
+        await using (var connection = new SqlConnection(database.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await SqlServerMigrationEngine.CreateDefault().ApplyAsync(connection, TimeSpan.FromMinutes(2), CancellationToken.None);
+        }
+        var stream = new ObservationStreamId(MachineId.New(), "mtconnect:GG003");
+        var values = new Dictionary<string, string?>
+        {
+            ["Persistence:Provider"] = "SqlServer",
+            ["PersistenceProviders:SqlServer:ConnectionString"] = database.ConnectionString,
+            ["ObservationProcessing:BatchSize"] = "10",
+            ["ObservationProcessing:PollingInterval"] = "00:00:01"
+        };
+        var legacy = new Dictionary<string, string?>(values)
+        {
+            ["ObservationProcessing:Mappings:0:Source"] = "mtconnect",
+            ["ObservationProcessing:Mappings:0:Address"] = "exec",
+            ["ObservationProcessing:Mappings:0:SignalKey"] = CanonicalSignalKeys.Running,
+            ["ObservationProcessing:Mappings:0:Type"] = "Digital",
+            ["ObservationProcessing:ExecutionNormalization:Source"] = "mtconnect",
+            ["ObservationProcessing:ExecutionNormalization:Address"] = "exec"
+        };
+        var master = new MachineSignalMasterPayload(1, stream.MachineId.Value, stream.StreamKey,
+            [new MachineSignalMappingDefinition
+            {
+                Source = "mtconnect", Address = "exec", SignalKey = CanonicalSignalKeys.Running, Type = SignalType.Digital
+            }], new("mtconnect", "exec"), null);
+        var store = new SqlServerObservationIngestionStore(database.ConnectionString);
+        ObservationIngestionBatch Batch(ulong sequence, string value, ObservationCheckpoint? previous) =>
+            new(previous, new ObservationCheckpoint(stream, 23, sequence + 1),
+                [new SequencedMachineObservation(sequence, new MachineObservation
+                {
+                    MachineId = stream.MachineId, Source = "mtconnect", Address = "exec",
+                    Type = SignalType.Enumeration, Value = value, Quality = ObservationQuality.Good,
+                    Timestamp = DateTimeOffset.UnixEpoch.AddSeconds(sequence)
+                })], DateTimeOffset.UnixEpoch.AddSeconds(sequence));
+        var processor = new ObservationProcessorId("canonical-mapping");
+        var stateProcessor = new ObservationProcessorId("machine-state-activity");
+        await store.CommitAsync(Batch(1, "ACTIVE", null));
+        using (var provider = Build(legacy, null))
+        {
+            Assert.True(await provider.GetRequiredService<DurableObservationProcessingPipelineSet>().RunCycleAsync());
+            Assert.Equal(MachineState.Running, (await provider.GetRequiredService<IMachineStateActivityAuthorityStore>()
+                .ReadAsync(stateProcessor, stream))!.Projection.State);
+        }
+        var before = await store.ReadCheckpointAsync(processor, stream);
+        Assert.NotNull(before);
+        using (var provider = Build(values, [master]))
+        {
+            var pipeline = provider.GetRequiredService<DurableObservationProcessingPipelineSet>();
+            var authority = provider.GetRequiredService<IMachineStateActivityAuthorityStore>();
+            Assert.False(await pipeline.RunCycleAsync());
+            Assert.Equal(before.Position, (await store.ReadCheckpointAsync(processor, stream))!.Position);
+            Assert.Equal(MachineState.Running, (await authority.ReadAsync(stateProcessor, stream))!.Projection.State);
+            await store.CommitAsync(Batch(2, "STOPPED", new ObservationCheckpoint(stream, 23, 2)));
+            Assert.True(await pipeline.RunCycleAsync());
+            Assert.Equal(MachineState.Stopped, (await authority.ReadAsync(stateProcessor, stream))!.Projection.State);
+            Assert.False(await pipeline.RunCycleAsync());
+        }
+        Assert.Equal(new ObservationPosition(2), (await store.ReadCheckpointAsync(processor, stream))!.Position);
+
+        ServiceProvider Build(Dictionary<string, string?> settings, MachineSignalMasterPayload[]? masters)
+        {
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddFactoryConnectEdgePersistence(configuration);
+            services.AddFactoryConnectObservationProcessing(configuration, [stream], masters);
+            return services.BuildServiceProvider();
+        }
+    }
+
     [Fact]
     public async Task CommissioningRequiresAcquisitionAndPreservesOriginalReceipt()
     {
