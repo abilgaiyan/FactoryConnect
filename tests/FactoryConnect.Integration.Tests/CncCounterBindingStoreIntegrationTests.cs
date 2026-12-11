@@ -44,6 +44,9 @@ public sealed class CncCounterBindingStoreIntegrationTests
         var binding = new CncQuantityCounterBinding(machine, "mtconnect:DEVICE", "mtconnect", "count", "part_count");
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(binding, actor, ct));
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(binding, Guid.NewGuid(), ct));
+        Assert.Null(await store.ReadAsync(machine, ct));
+        Assert.Null(await store.ReadAsync(Guid.NewGuid(), ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadRuntimeAsync(machine, ct));
         var acquisition = new AcquisitionMasterPayload(1, machine, "http://localhost:5001", "device", 1);
         var signals = new MachineSignalMasterPayload(1, machine, "mtconnect:DEVICE",
             [new MachineSignalMappingDefinition { Source = "mtconnect", Address = "count", SignalKey = "part_count", Type = SignalType.Counter },
@@ -96,9 +99,47 @@ public sealed class CncCounterBindingStoreIntegrationTests
             Assert.Equal(actor, reader.GetGuid(1));
             Assert.Equal(originalTime, reader.GetDateTime(2));
         }
+        Assert.Equal(binding, await store.ReadAsync(machine, ct));
+        Assert.Equal(binding, await store.ReadRuntimeAsync(machine, ct));
+        Assert.Null(await store.ReadAsync(supervisorMachine, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadRuntimeAsync(supervisorMachine, ct));
+        await using var machineState = new SqlCommand("UPDATE dbo.OrganizationMachine SET IsActive=@active WHERE MachineId=@machine;", connection);
+        machineState.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machine;
+        var machineActive = machineState.Parameters.Add("@active", SqlDbType.Bit);
+        machineActive.Value = false;
+        await machineState.ExecuteNonQueryAsync(ct);
+        Assert.Equal(binding, await store.ReadAsync(machine, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadRuntimeAsync(machine, ct));
+        machineActive.Value = true;
+        await machineState.ExecuteNonQueryAsync(ct);
+        await using var siteState = new SqlCommand("UPDATE dbo.OrganizationSite SET IsActive=@active WHERE SiteId=@site;", connection);
+        siteState.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = site;
+        var siteActive = siteState.Parameters.Add("@active", SqlDbType.Bit);
+        siteActive.Value = false;
+        await siteState.ExecuteNonQueryAsync(ct);
+        Assert.Equal(binding, await store.ReadAsync(machine, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadRuntimeAsync(machine, ct));
+        siteActive.Value = true;
+        await siteState.ExecuteNonQueryAsync(ct);
+        Assert.Equal(binding, await store.ReadRuntimeAsync(machine, ct));
+
+        var supervisor = quantity with { Source = ProductionQuantitySource.Supervisor,
+            StreamKey = ProductionQuantityMasterPayload.SupervisorStreamKey };
+        await using var changeQuantity = new SqlCommand("UPDATE dbo.OrganizationMachine SET QuantityMasterPayload=@payload WHERE MachineId=@machine;", connection);
+        changeQuantity.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machine;
+        var quantityPayload = changeQuantity.Parameters.Add("@payload", SqlDbType.NVarChar, -1);
+        quantityPayload.Value = supervisor.Serialize();
+        await changeQuantity.ExecuteNonQueryAsync(ct);
+        await Assert.ThrowsAsync<ArgumentException>(() => store.ReadAsync(machine, ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.ReadRuntimeAsync(machine, ct));
+        quantityPayload.Value = quantity.Serialize();
+        await changeQuantity.ExecuteNonQueryAsync(ct);
+        Assert.Equal(binding, await store.ReadRuntimeAsync(machine, ct));
         await using var corrupt = new SqlCommand("UPDATE dbo.OrganizationMachine SET CncCounterCommissionedAtUtc=NULL WHERE MachineId=@machine;", connection);
         corrupt.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machine;
         await corrupt.ExecuteNonQueryAsync(ct);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(machine, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadRuntimeAsync(machine, ct));
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(binding, actor, ct));
     }
 }
