@@ -11,7 +11,8 @@ public static class EdgeApplicationServiceCollectionExtensions
         this IServiceCollection services,
         IConfiguration configuration,
         IReadOnlyList<PlanningRuntimeSnapshotPayload>? planningSnapshots = null,
-        MtConnectMachineInventory? sqlInventory = null)
+        MtConnectMachineInventory? sqlInventory = null,
+        IReadOnlyList<MachineSignalMasterPayload>? signalMasters = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -38,9 +39,12 @@ public static class EdgeApplicationServiceCollectionExtensions
             return services.AddFactoryConnectMtConnectAcquisition(configuration, inventory);
         }
 
+        if (configuration.GetValue<bool>("Edge:SqlSignalMastersEnabled") && signalMasters is null)
+            throw new InvalidOperationException("SQL signal masters were selected but not loaded.");
         services.AddFactoryConnectObservationProcessing(
             configuration,
-            inventory.ActivityStreams);
+            inventory.ActivityStreams,
+            signalMasters);
         services.AddFactoryConnectCurrentMachineState(
             configuration,
             inventory);
