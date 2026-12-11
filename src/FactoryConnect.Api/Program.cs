@@ -89,6 +89,7 @@ app.MapAdministrationRoles();
 app.MapPlanningScheduleEndpoints();
 app.MapAcquisitionMasterEndpoints();
 app.MapMachineSignalMasterEndpoints();
+app.MapProductionQuantityMasterEndpoints();
 
 app.MapGet("/health", () => Results.Ok(new
 {
