@@ -1,4 +1,5 @@
 using System.Data;
+using FactoryConnect.Abstractions;
 using System.Globalization;
 using FactoryConnect.Edge;
 using Microsoft.Extensions.Configuration;
@@ -125,6 +126,10 @@ public sealed class AcquisitionMasterStoreIntegrationTests
             ["PersistenceProviders:SqlServer:ConnectionString"] = database.ConnectionString,
             ["MTConnect:PollingInterval"] = "00:00:01"
         }).Build();
+        // Persist evidence under the original stream identity before loading SQL inventory.
+        var originalStream = MtConnectObservationStreamId.Create(new MachineId(machine), master.DeviceKey);
+        var originalBatch = AcquisitionEvidenceCodecTests.Batch(originalStream, instance: 42, next: 500);
+        await new SqlServerObservationIngestionStore(database.ConnectionString).CommitAsync(originalBatch, ct);
         var inventory = await EdgeAcquisitionInventoryLoader.LoadAsync(sqlConfiguration, ct);
         Assert.NotNull(inventory);
         Assert.Equal(2, inventory.Machines.Count);
@@ -150,6 +155,18 @@ public sealed class AcquisitionMasterStoreIntegrationTests
         }
         Assert.True(legacy.ActivityStreams.ToHashSet().SetEquals(inventory.ActivityStreams));
         Assert.True(legacy.MachineIds.ToHashSet().SetEquals(inventory.MachineIds));
+        // Fresh store and loader instances model reopening the durable database.
+        var restartedInventory = await EdgeAcquisitionInventoryLoader.LoadAsync(sqlConfiguration, ct);
+        Assert.NotNull(restartedInventory);
+        var reopenedStore = new SqlServerObservationIngestionStore(database.ConnectionString);
+        var resolver = new MtConnectStartupCheckpointResolver(reopenedStore);
+        var resumed = await resolver.ResolveAsync(Assert.Single(restartedInventory.Machines,
+            item => item.MachineId == new MachineId(machine)), ct);
+        Assert.Equal(originalBatch.Checkpoint, resumed.Checkpoint);
+        Assert.Equal(originalBatch.Checkpoint, await reopenedStore.ReadCheckpointAsync(originalStream, ct));
+        var fresh = await resolver.ResolveAsync(Assert.Single(restartedInventory.Machines,
+            item => item.MachineId == new MachineId(inactive)), ct);
+        Assert.Null(fresh.Checkpoint);
         await using (var deactivate = new SqlCommand("UPDATE dbo.OrganizationMachine SET IsActive=0 WHERE MachineId=@id;", connection))
         {
             deactivate.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = inactive;
