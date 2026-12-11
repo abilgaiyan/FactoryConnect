@@ -3,6 +3,7 @@ using FactoryConnect.Core;
 using FactoryConnect.Core.Machines;
 using FactoryConnect.Edge;
 using FactoryConnect.Infrastructure;
+using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -162,6 +163,52 @@ public sealed class ProductionMetricInputAggregationCompositionTests
                 maxCount: 100),
             CancellationToken.None);
         Assert.Equal(inputBatch.Facts, afterRestart.Facts);
+    }
+
+    [Fact]
+    public async Task SqlSupervisorMasterSelectsExistingReaderWithoutLegacySwitch()
+    {
+        var machineId = new MachineId(Guid.NewGuid());
+        var activity = new ObservationStreamId(machineId, "activity");
+        var configuration = CreateConfiguration();
+        configuration["ProductionProcessing:QuantityStreamKey"] = null;
+        configuration["SupervisorAuthoritativeProduction:ReadConnectionString"] =
+            "Server=localhost;Database=Unused;Integrated Security=true;TrustServerCertificate=true";
+        var master = new ProductionQuantityMasterPayload(1, machineId.Value,
+            ProductionQuantitySource.Supervisor, ProductionQuantityMasterPayload.SupervisorStreamKey);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddFactoryConnectEdgePersistence(configuration);
+        services.AddFactoryConnectObservationProcessing(configuration, activity);
+        services.AddFactoryConnectProductionMetricInputs(configuration, [activity], quantityMasters: [master]);
+        await using var provider = services.BuildServiceProvider();
+        Assert.IsType<SupervisorPublicationQuantityEvidenceReader>(
+            provider.GetRequiredService<IProductionQuantityEvidenceReader>());
+        var runtime = Assert.Single(provider.GetRequiredService<ProductionMetricInputRuntimeSet>().QuantityRuntimes);
+        Assert.StartsWith("supervisor-production-quantity:", runtime.ProcessorId.Value);
+    }
+
+    [Fact]
+    public void SqlQuantityAuthorityRejectsMissingForeignDuplicateAndUnqualifiedCncMasters()
+    {
+        var machineId = new MachineId(Guid.NewGuid());
+        var activity = new ObservationStreamId(machineId, "activity");
+        var master = new ProductionQuantityMasterPayload(1, machineId.Value,
+            ProductionQuantitySource.Supervisor, ProductionQuantityMasterPayload.SupervisorStreamKey);
+        void Register(ProductionQuantityMasterPayload[] masters)
+        {
+            var configuration = CreateConfiguration();
+            var services = new ServiceCollection();
+            services.AddFactoryConnectProductionMetricInputs(configuration, [activity], quantityMasters: masters);
+        }
+        Assert.Throws<InvalidOperationException>(() => Register([]));
+        Assert.Throws<InvalidOperationException>(() => Register([master with { MachineId = Guid.NewGuid() }]));
+        Assert.Throws<ArgumentException>(() => Register([master, master]));
+        Assert.Throws<InvalidOperationException>(() => Register([master with
+        {
+            Source = ProductionQuantitySource.CncCounter, StreamKey = "production-quantity"
+        }]));
+        Assert.Throws<InvalidOperationException>(() => Register([master]));
     }
 
     private static async Task SeedActivityAsync(
