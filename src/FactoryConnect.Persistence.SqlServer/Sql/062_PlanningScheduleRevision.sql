@@ -25,3 +25,10 @@ ALTER TABLE dbo.OrganizationMachine ADD
     AcquisitionCommissionedByUserId uniqueidentifier NULL
         CONSTRAINT FK_OrganizationMachine_AcquisitionActor REFERENCES dbo.LocalUser(UserId),
     AcquisitionCommissionedAtUtc datetime2(7) NULL;
+
+-- Signal commissioning retains the original stream identity in the versioned payload.
+ALTER TABLE dbo.OrganizationMachine ADD
+    SignalMasterPayload nvarchar(max) COLLATE Latin1_General_100_BIN2 NULL,
+    SignalCommissionedByUserId uniqueidentifier NULL
+        CONSTRAINT FK_OrganizationMachine_SignalActor REFERENCES dbo.LocalUser(UserId),
+    SignalCommissionedAtUtc datetime2(7) NULL;
