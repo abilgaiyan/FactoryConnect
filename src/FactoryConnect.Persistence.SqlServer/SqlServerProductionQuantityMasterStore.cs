@@ -20,6 +20,28 @@ public sealed class SqlServerProductionQuantityMasterStore(string connectionStri
         return ReadReceipt(reader, machineId);
     }
 
+    public async Task<ProductionQuantityMasterPayload> ReadRuntimeAsync(Guid machineId, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("""
+            SELECT m.QuantityMasterPayload, m.QuantityCommissionedByUserId, m.QuantityCommissionedAtUtc
+            FROM dbo.OrganizationMachine m
+            JOIN dbo.OrganizationProductionLine l ON l.ProductionLineId=m.ProductionLineId
+            JOIN dbo.OrganizationDepartment d ON d.DepartmentId=l.DepartmentId
+            JOIN dbo.OrganizationSite s ON s.SiteId=d.SiteId
+            JOIN dbo.OrganizationCompany c ON c.CompanyId=s.CompanyId
+            WHERE m.MachineId=@machine AND m.IsActive=1 AND l.IsActive=1
+                AND d.IsActive=1 AND s.IsActive=1 AND c.IsActive=1;
+            """, connection);
+        command.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machineId;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+            throw new InvalidOperationException($"Machine {machineId} is not in an active organization hierarchy.");
+        return ReadReceipt(reader, machineId)
+            ?? throw new InvalidOperationException($"Machine {machineId} has no commissioned quantity authority.");
+    }
+
     // Initial commissioning only. Source transitions require separate continuity qualification.
     public async Task<bool> ImportInitialAsync(ProductionQuantityMasterPayload master, Guid actorId, CancellationToken cancellationToken)
     {
