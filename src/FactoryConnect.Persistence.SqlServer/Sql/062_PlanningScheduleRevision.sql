@@ -37,3 +37,9 @@ ALTER TABLE dbo.OrganizationMachine ADD
     QuantityMasterPayload nvarchar(max) COLLATE Latin1_General_100_BIN2 NULL,
     QuantityCommissionedByUserId uniqueidentifier NULL CONSTRAINT FK_OrganizationMachine_QuantityActor REFERENCES dbo.LocalUser(UserId),
     QuantityCommissionedAtUtc datetime2(7) NULL;
+
+-- Counter binding is independent of acquisition and production checkpoints.
+ALTER TABLE dbo.OrganizationMachine ADD
+    CncCounterBindingPayload nvarchar(max) COLLATE Latin1_General_100_BIN2 NULL,
+    CncCounterCommissionedByUserId uniqueidentifier NULL CONSTRAINT FK_OrganizationMachine_CncCounterActor REFERENCES dbo.LocalUser(UserId),
+    CncCounterCommissionedAtUtc datetime2(7) NULL;
