@@ -2,6 +2,7 @@ using FactoryConnect.Abstractions;
 using FactoryConnect.Core;
 using FactoryConnect.Core.Machines;
 using FactoryConnect.Edge;
+using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -154,8 +155,10 @@ public sealed class MoxaStatusNormalizationTests
             .AddFactoryConnectObservationProcessing(configuration, [stream]));
     }
 
-    [Fact]
-    public async Task MixedFanucAndMoxaStreamsPreserveTransitionsAndRawEvidence()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MixedFanucAndMoxaStreamsPreserveTransitionsAndRawEvidence(bool useSqlMasters)
     {
         var fanuc = new ObservationStreamId(MachineId.New(), "mtconnect:fanuc");
         var moxa = new ObservationStreamId(MachineId.New(), "mtconnect:moxa");
@@ -168,11 +171,33 @@ public sealed class MoxaStatusNormalizationTests
         values["ObservationProcessing:Streams:0:Mappings:0:Type"] = "Digital";
         values["ObservationProcessing:Streams:0:Mappings:0:SignalKey"] = CanonicalSignalKeys.Running;
         AddStream(values, 1, moxa, "moxa001_status");
+        MachineSignalMasterPayload[]? masters = null;
+        if (useSqlMasters)
+        {
+            values = BaseConfiguration();
+            masters =
+            [
+                new(1, fanuc.MachineId.Value, fanuc.StreamKey,
+                    [new MachineSignalMappingDefinition
+                    {
+                        Source = "mtconnect", Address = "execution",
+                        SignalKey = CanonicalSignalKeys.Running, Type = SignalType.Digital
+                    }], new("mtconnect", "execution"), null),
+                new(1, moxa.MachineId.Value, moxa.StreamKey,
+                    [new MachineSignalMappingDefinition
+                    {
+                        Source = "mtconnect", Address = "moxa001_status",
+                        SignalKey = CanonicalSignalKeys.OperationalState, Type = SignalType.Enumeration
+                    }], null, new("mtconnect", "moxa001_status"))
+            ];
+            masters = masters.Select(master => MachineSignalMasterPayload.Deserialize(
+                master.Serialize(), master.MachineId, master.StreamKey)).ToArray();
+        }
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddFactoryConnectEdgePersistence(configuration);
-        services.AddFactoryConnectObservationProcessing(configuration, [fanuc, moxa]);
+        services.AddFactoryConnectObservationProcessing(configuration, [fanuc, moxa], masters);
         using var provider = services.BuildServiceProvider();
         var store = provider.GetRequiredService<IObservationIngestionStore>();
         var pipelines = provider.GetRequiredService<DurableObservationProcessingPipelineSet>();
