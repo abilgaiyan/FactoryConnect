@@ -32,3 +32,8 @@ ALTER TABLE dbo.OrganizationMachine ADD
     SignalCommissionedByUserId uniqueidentifier NULL
         CONSTRAINT FK_OrganizationMachine_SignalActor REFERENCES dbo.LocalUser(UserId),
     SignalCommissionedAtUtc datetime2(7) NULL;
+
+ALTER TABLE dbo.OrganizationMachine ADD
+    QuantityMasterPayload nvarchar(max) COLLATE Latin1_General_100_BIN2 NULL,
+    QuantityCommissionedByUserId uniqueidentifier NULL CONSTRAINT FK_OrganizationMachine_QuantityActor REFERENCES dbo.LocalUser(UserId),
+    QuantityCommissionedAtUtc datetime2(7) NULL;
