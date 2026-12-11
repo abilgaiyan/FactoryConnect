@@ -47,6 +47,7 @@ public sealed class ProductionQuantityMasterStoreIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(cnc, Guid.NewGuid(), ct));
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(cnc with { MachineId = Guid.NewGuid() }, actor, ct));
         Assert.Null(await store.ReadAsync(machine, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadRuntimeAsync(machine, ct));
         var results = await Task.WhenAll(store.ImportInitialAsync(cnc, actor, ct), store.ImportInitialAsync(cnc, actor, ct));
         Assert.Single(results, result => result);
         await using var receipt = new SqlCommand("""
@@ -76,6 +77,8 @@ public sealed class ProductionQuantityMasterStoreIntegrationTests
         await siteState.ExecuteNonQueryAsync(ct);
         Assert.True(await store.ImportInitialAsync(supervisor, actor, ct));
         Assert.Equal(supervisor, await store.ReadAsync(supervisorMachine, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadRuntimeAsync(supervisorMachine, ct));
+        Assert.Equal(cnc, await store.ReadRuntimeAsync(machine, ct));
         Assert.Equal(cnc, await store.ReadAsync(machine, ct));
         await using (var reader = await receipt.ExecuteReaderAsync(ct))
         {
@@ -87,6 +90,7 @@ public sealed class ProductionQuantityMasterStoreIntegrationTests
         corrupt.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machine;
         await corrupt.ExecuteNonQueryAsync(ct);
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(machine, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadRuntimeAsync(machine, ct));
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ImportInitialAsync(cnc, actor, ct));
         Assert.Equal(supervisor, await store.ReadAsync(supervisorMachine, ct));
     }
