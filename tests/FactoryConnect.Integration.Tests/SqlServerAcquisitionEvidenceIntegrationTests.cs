@@ -200,6 +200,39 @@ public sealed class SqlServerAcquisitionEvidenceIntegrationTests
         Assert.Equal(2L,await f.Count());
     }
 
+    [Fact]
+    public async Task CncDiscoveryReturnsExactBoundedChainIncludingEmptyPublication()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var first = AcquisitionEvidenceCodecTests.Batch();
+        await f.Store.CommitAsync(first);
+        var stream = first.Checkpoint.StreamId;
+        var empty = new ObservationIngestionBatch(first.Checkpoint, first.Checkpoint, [],
+            first.SuccessfulContactTime.AddSeconds(1), new(Guid.NewGuid(), first.Checkpoint.NextSequence, 1, 10, []));
+        await f.Store.CommitAsync(empty);
+        var last = AcquisitionEvidenceCodecTests.Batch(stream, expected: first.Checkpoint, requested: 10, next: 20);
+        await f.Store.CommitAsync(last);
+        var firstId = (await f.Read(first)).Record!.Identity;
+        var emptyId = (await f.Read(empty)).Record!.Identity;
+        var lastId = (await f.Read(last)).Record!.Identity;
+        var discovery = new SqlServerCncPublicationDiscovery(f.Database.ConnectionString);
+        Assert.Equal(new[] { firstId }, await discovery.FindAsync(stream, new(1), new(2), 1));
+        Assert.Equal(new[] { lastId }, await discovery.FindAsync(stream, new(3), new(4), 1));
+        Assert.Equal(new[] { firstId, emptyId, lastId }, await discovery.FindAsync(stream, new(2), new(3), 3));
+        Assert.Empty(await discovery.FindAsync(stream, new(2), new(3), 2));
+        Assert.Empty(await discovery.FindAsync(stream, new(1), new(5), 3));
+        Assert.Empty(await discovery.FindAsync(new ObservationStreamId(MachineId.New(), stream.StreamKey), new(1), new(2), 3));
+        Assert.Empty(await discovery.FindAsync(new ObservationStreamId(stream.MachineId, "foreign"), new(1), new(2), 3));
+        await Assert.ThrowsAsync<ArgumentException>(() => discovery.FindAsync(stream, new(3), new(2), 3));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => discovery.FindAsync(stream, new(1), new(2), 0));
+        Assert.Equal(3L, await f.Count());
+        Assert.Equal(last.Checkpoint, await f.Store.ReadCheckpointAsync(stream));
+
+        // Deliberately corrupt only the isolated test database to exercise ambiguous coverage.
+        await f.Execute("UPDATE dbo.AcquisitionEvidencePublication SET AcceptedBefore=1 WHERE PublicationOrdinal=3;");
+        Assert.Empty(await discovery.FindAsync(stream, new(2), new(3), 3));
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         public SqlStartupIsolatedDatabase Database { get; }
