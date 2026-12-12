@@ -62,6 +62,39 @@ public sealed class OrganizationBootstrapStoreIntegrationTests
         };
         await Assert.ThrowsAsync<SqlException>(() => store.ImportAsync(duplicateCode, actor, CancellationToken.None));
 
+        var contexts = new SqlServerProductionContextMasterStore(database.ConnectionString);
+        var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var context = new ProductionContextMasterPayload(1, machine.Id, company.Id, site.Id, line.Id,
+            "COMP-1", "SITE-1", "LINE-1", "mtconnect:TEST", start,
+            [new("CTX-1", start, start.AddDays(1), "ORDER-1", "OP-1", "PART-1"),
+             new("CTX-2", start.AddDays(1), null)]);
+        Assert.Null(await contexts.ReadAsync(machine.Id, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => contexts.ImportInitialAsync(
+            context with { OrganizationSiteId = Guid.NewGuid() }, actor, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => contexts.ImportInitialAsync(
+            context, Guid.NewGuid(), CancellationToken.None));
+        Assert.Null(await contexts.ReadAsync(machine.Id, CancellationToken.None));
+        var imports = await Task.WhenAll(
+            contexts.ImportInitialAsync(context, actor, CancellationToken.None),
+            contexts.ImportInitialAsync(context, actor, CancellationToken.None));
+        Assert.Single(imports, created => created);
+        Assert.False(await contexts.ImportInitialAsync(context, actor, CancellationToken.None));
+        var restored = await contexts.ReadAsync(machine.Id, CancellationToken.None);
+        Assert.NotNull(restored);
+        Assert.Equal(context.Serialize(), restored.Serialize());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => contexts.ImportInitialAsync(
+            context with { SiteId = "CHANGED" }, actor, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => contexts.ReadRuntimeAsync(machine.Id, CancellationToken.None));
+        await using (var activate = connection.CreateCommand())
+        {
+            activate.CommandText = "UPDATE dbo.OrganizationMachine SET IsActive=1 WHERE MachineId=@machine;";
+            activate.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machine.Id;
+            await activate.ExecuteNonQueryAsync();
+            Assert.Equal(context.Serialize(), (await contexts.ReadRuntimeAsync(machine.Id, CancellationToken.None)).Serialize());
+            activate.CommandText = "UPDATE dbo.OrganizationMachine SET IsActive=0 WHERE MachineId=@machine;";
+            await activate.ExecuteNonQueryAsync();
+        }
+
         await using var verify = connection.CreateCommand();
         verify.CommandText = """
             SELECT
