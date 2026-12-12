@@ -230,6 +230,8 @@ public sealed class ProductionMetricInputAggregationCompositionTests
                 configuration[prefix + pair.Key["ProductionProcessing:".Length..]] = pair.Value;
             configuration[prefix + "MachineId"] = streams[index].MachineId.Value.ToString("D");
             configuration[prefix + "ActivityStreamKey"] = streams[index].StreamKey;
+            configuration[$"ObservationProcessing:Streams:{index}:MachineId"] = streams[index].MachineId.Value.ToString("D");
+            configuration[$"ObservationProcessing:Streams:{index}:StreamKey"] = streams[index].StreamKey;
             configuration[prefix + "Contexts:0:AssignmentId"] = $"CTX-{index}";
         }
         const string connection = "Server=localhost;Database=Unused;Integrated Security=true;TrustServerCertificate=true";
