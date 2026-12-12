@@ -5,7 +5,11 @@ namespace FactoryConnect.Persistence.SqlServer;
 
 public sealed class SqlServerProductionContextMasterStore(string connectionString)
 {
-    public async Task<ProductionContextMasterPayload> ReadRuntimeAsync(Guid machineId, CancellationToken cancellationToken)
+    public async Task<ProductionContextMasterPayload> ReadRuntimeAsync(Guid machineId, CancellationToken cancellationToken) =>
+        await ReadAsync(machineId, cancellationToken, requireActive: true)
+            ?? throw new InvalidOperationException("Commissioned production context is required.");
+
+    public async Task<ProductionContextMasterPayload?> ReadAsync(Guid machineId, CancellationToken cancellationToken, bool requireActive = false)
     {
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
@@ -17,12 +21,15 @@ public sealed class SqlServerProductionContextMasterStore(string connectionStrin
             JOIN dbo.OrganizationDepartment d ON d.DepartmentId=l.DepartmentId
             JOIN dbo.OrganizationSite s ON s.SiteId=d.SiteId
             JOIN dbo.OrganizationCompany c ON c.CompanyId=s.CompanyId
-            WHERE m.MachineId=@machine AND m.IsActive=1 AND l.IsActive=1 AND d.IsActive=1 AND s.IsActive=1 AND c.IsActive=1;
+            WHERE m.MachineId=@machine AND (@active=0 OR m.IsActive=1) AND l.IsActive=1 AND d.IsActive=1 AND s.IsActive=1 AND c.IsActive=1;
             """, connection);
         command.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machineId;
+        command.Parameters.Add("@active", SqlDbType.Bit).Value = requireActive;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken) || reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2))
-            throw new InvalidOperationException("Commissioned production context is required.");
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+        if (reader.IsDBNull(0) && reader.IsDBNull(1) && reader.IsDBNull(2)) return null;
+        if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2))
+            throw new InvalidOperationException("Incomplete production context commissioning receipt.");
         var payload = ProductionContextMasterPayload.Deserialize(reader.GetString(0));
         if (payload.MachineId != machineId || payload.OrganizationCompanyId != reader.GetGuid(3) ||
             payload.OrganizationSiteId != reader.GetGuid(4) || payload.OrganizationLineId != reader.GetGuid(5))
