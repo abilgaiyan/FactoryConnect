@@ -211,6 +211,57 @@ public sealed class ProductionMetricInputAggregationCompositionTests
         Assert.Throws<InvalidOperationException>(() => Register([master]));
     }
 
+    [Fact]
+    public async Task MixedSqlQuantityMastersPreservePerMachineProcessorIdentity()
+    {
+        var cnc = new MachineId(Guid.NewGuid());
+        var supervisor = new MachineId(Guid.NewGuid());
+        ObservationStreamId[] streams = [new(cnc, "mtconnect:CNC"), new(supervisor, "mtconnect:SUP")];
+        var configuration = CreateConfiguration();
+        var machineSettings = configuration.GetSection("ProductionProcessing").AsEnumerable()
+            .Where(pair => pair.Key.StartsWith("ProductionProcessing:Contexts:", StringComparison.Ordinal) ||
+                pair.Key.StartsWith("ProductionProcessing:PlannedProduction:", StringComparison.Ordinal) ||
+                pair.Key is "ProductionProcessing:CompanyId" or "ProductionProcessing:SiteId" or "ProductionProcessing:ProductionLineId")
+            .Where(pair => pair.Value is not null).ToArray();
+        for (var index = 0; index < streams.Length; index++)
+        {
+            var prefix = $"ProductionProcessing:Machines:{index}:";
+            foreach (var pair in machineSettings)
+                configuration[prefix + pair.Key["ProductionProcessing:".Length..]] = pair.Value;
+            configuration[prefix + "MachineId"] = streams[index].MachineId.Value.ToString("D");
+            configuration[prefix + "ActivityStreamKey"] = streams[index].StreamKey;
+            configuration[prefix + "Contexts:0:AssignmentId"] = $"CTX-{index}";
+        }
+        const string connection = "Server=localhost;Database=Unused;Integrated Security=true;TrustServerCertificate=true";
+        configuration["PersistenceProviders:SqlServer:ConnectionString"] = connection;
+        configuration["SupervisorAuthoritativeProduction:ReadConnectionString"] = connection;
+        ProductionQuantityMasterPayload[] masters =
+        [
+            new(1, cnc.Value, ProductionQuantitySource.CncCounter, "production-quantity"),
+            new(1, supervisor.Value, ProductionQuantitySource.Supervisor, ProductionQuantityMasterPayload.SupervisorStreamKey)
+        ];
+        CncQuantityCounterBinding binding = new(cnc.Value, streams[0].StreamKey, "mtconnect", "count", "part_count");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddFactoryConnectEdgePersistence(configuration);
+        services.AddFactoryConnectObservationProcessing(configuration, streams);
+        services.AddFactoryConnectProductionMetricInputs(configuration, streams, quantityMasters: masters, cncBindings: [binding]);
+        await using var provider = services.BuildServiceProvider();
+        var runtimes = provider.GetRequiredService<ProductionMetricInputRuntimeSet>();
+        Assert.Equal(2, runtimes.QuantityRuntimes.Count);
+        Assert.Equal($"production-quantity:{cnc}", runtimes.QuantityRuntimes[0].ProcessorId.Value);
+        Assert.Equal($"supervisor-production-quantity:{supervisor}", runtimes.QuantityRuntimes[1].ProcessorId.Value);
+
+        Assert.Throws<InvalidOperationException>(() => new ServiceCollection()
+            .AddFactoryConnectProductionMetricInputs(configuration, streams, quantityMasters: masters));
+        Assert.Throws<InvalidOperationException>(() => new ServiceCollection()
+            .AddFactoryConnectProductionMetricInputs(configuration, streams, quantityMasters: masters,
+                cncBindings: [binding with { AcquisitionStreamKey = "foreign" }]));
+        Assert.Throws<InvalidOperationException>(() => new ServiceCollection()
+            .AddFactoryConnectProductionMetricInputs(configuration, streams, quantityMasters: masters,
+                cncBindings: [binding, binding with { MachineId = supervisor.Value }]));
+    }
+
     private static async Task SeedActivityAsync(
         InMemoryMachineStateActivityAuthorityStore store,
         ObservationStreamId streamId)
