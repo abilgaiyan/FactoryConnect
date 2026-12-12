@@ -154,11 +154,15 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
 
         var supervisorQuantities = quantityMasters is not null ? quantityMasters.Any(master => master.Source == ProductionQuantitySource.Supervisor) : bool.TryParse(
             configuration["SupervisorAuthoritativeProduction:EnableQuantityProcessing"], out var supervisorEnabled) && supervisorEnabled;
-        var supervisorConnection = configuration["SupervisorAuthoritativeProduction:ReadConnectionString"];
+        // SQL master mode uses the same durable database as acquisition and processing.
+        // Legacy mode retains its explicit reader connection contract.
+        var supervisorConnection = quantityMasters is not null
+            ? cncConnection
+            : configuration["SupervisorAuthoritativeProduction:ReadConnectionString"];
         if (supervisorQuantities && (demoCanonicalInputs || string.IsNullOrWhiteSpace(supervisorConnection) ||
             (quantityMasters is null && configurations.Any(static item => item.QuantityStreamId.StreamKey != SupervisorPublicationQuantityEvidenceReader.StreamKey))))
         {
-            throw new InvalidOperationException("Supervisor quantity processing requires an explicit SQL reader connection, dedicated supervisor quantity streams and disabled synthetic quantities.");
+            throw new InvalidOperationException("Supervisor quantity processing requires SQL persistence (an explicit reader connection in legacy mode), dedicated supervisor quantity streams and disabled synthetic quantities.");
         }
         if (quantityMasters is not null && demoCanonicalInputs)
             throw new InvalidOperationException("SQL quantity authority excludes synthetic quantities.");
