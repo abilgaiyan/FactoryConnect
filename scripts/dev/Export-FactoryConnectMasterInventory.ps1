@@ -85,13 +85,41 @@ $contexts = @(
         $item
     }
 )
+$observation = Get-PropertyValue $config 'ObservationProcessing'
+$owners = Get-PropertyValue $observation 'Streams'
+if ($null -eq $owners -and $null -ne $observation) { $owners = @($observation) }
+$signals = @(
+    foreach ($owner in @($owners)) {
+        if ($null -eq $owner) { continue }
+        $item = Select-Fields $owner @('MachineId','StreamKey')
+        $item['Mappings'] = @(
+            foreach ($mapping in @(Get-PropertyValue $owner 'Mappings')) {
+                if ($null -eq $mapping) { continue }
+                Select-Fields $mapping @('Source','Address','SignalKey','Type','Invert')
+            }
+        )
+        foreach ($key in @('ExecutionNormalization','MoxaStatusNormalization')) {
+            $normalization = Get-PropertyValue $owner $key
+            if ($null -ne $normalization) {
+                $item[$key] = Select-Fields $normalization @('Source','Address')
+            }
+        }
+        $item
+    }
+)
+$quantityEvidence = [ordered]@{
+    supervisor = Select-Fields (Get-PropertyValue $config 'SupervisorAuthoritativeProduction') @('EnableQuantityProcessing','EnableWrites')
+    demo = Select-Fields (Get-PropertyValue $config 'DemoCanonicalInputs') @('Enabled','SyntheticGoodQuantity')
+}
 $inventory = [ordered]@{
     version = 1
     sourceSha256 = $hash
     acquisition = $acquisition
+    signalConfiguration = $signals
+    quantityConfigurationEvidence = $quantityEvidence
     shiftSchedules = $shifts
     productionMachineIdentities = $contexts
-    unresolved = @('Organization GUID mapping','Signal mappings','Quantity authority and counter bindings','Effective configuration overrides')
+    unresolved = @('Organization GUID mapping','Signal mapping qualification','Quantity authority and counter binding qualification','Effective configuration overrides')
     importReady = $false
 }
 $json = ConvertTo-Json -InputObject $inventory -Depth 100
