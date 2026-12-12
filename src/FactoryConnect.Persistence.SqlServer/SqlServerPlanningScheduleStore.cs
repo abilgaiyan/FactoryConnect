@@ -45,6 +45,20 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
         return SaveAsync(siteId, effectiveFrom, shifts, actorId, null, snapshot.Serialize(), cancellationToken);
     }
 
+    public Task<PlanningScheduleRevision> ImportInitialRuntimeAsync(Guid siteId, DateOnly effectiveFrom,
+        IReadOnlyList<PlanningShiftDefinition> shifts, Guid actorId, PlanningRuntimeSnapshotPayload snapshot,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.OrganizationSiteId != siteId)
+            throw new ArgumentException("Runtime snapshot site must match the schedule site.");
+        PlanningScheduleValidation.Validate(shifts);
+        var runtime = snapshot.Serialize();
+        var canonical = JsonSerializer.Serialize(new { siteId, effectiveFrom, shifts, runtime });
+        var digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(canonical));
+        return SaveAsync(siteId, effectiveFrom, shifts, actorId, digest, runtime, cancellationToken);
+    }
+
     private async Task<PlanningScheduleRevision> SaveAsync(Guid siteId, DateOnly effectiveFrom,
         IReadOnlyList<PlanningShiftDefinition> shifts, Guid actorId, byte[]? bootstrapDigest, string? runtimePayload,
         CancellationToken cancellationToken)

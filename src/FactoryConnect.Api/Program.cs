@@ -93,6 +93,7 @@ app.MapProductionQuantityMasterEndpoints();
 app.MapCncCounterBindingEndpoints();
 app.MapProductionContextMasterEndpoints();
 app.MapMachineBootstrapEndpoints();
+app.MapSiteBootstrapEndpoints();
 
 app.MapGet("/health", () => Results.Ok(new
 {
