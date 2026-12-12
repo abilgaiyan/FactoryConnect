@@ -14,7 +14,8 @@ public static class EdgeApplicationServiceCollectionExtensions
         MtConnectMachineInventory? sqlInventory = null,
         IReadOnlyList<MachineSignalMasterPayload>? signalMasters = null,
         IReadOnlyList<ProductionQuantityMasterPayload>? quantityMasters = null,
-        IReadOnlyList<CncQuantityCounterBinding>? cncBindings = null)
+        IReadOnlyList<CncQuantityCounterBinding>? cncBindings = null,
+        IReadOnlyList<ProductionContextMasterPayload>? contextMasters = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -52,10 +53,12 @@ public static class EdgeApplicationServiceCollectionExtensions
             inventory);
         if (configuration.GetValue<bool>("Edge:SqlQuantityMastersEnabled") && quantityMasters is null)
             throw new InvalidOperationException("SQL quantity masters were selected but not loaded.");
+        if (configuration.GetValue<bool>("Edge:SqlProductionContextsEnabled") && contextMasters is null)
+            throw new InvalidOperationException("SQL production contexts were selected but not loaded.");
         services.AddFactoryConnectProductionMetricInputs(
             configuration,
             inventory.ActivityStreams,
-            planningSnapshots, quantityMasters, cncBindings);
+            planningSnapshots, quantityMasters, cncBindings, contextMasters);
         services.AddFactoryConnectMetricAggregation(
             configuration,
             inventory.MachineIds);

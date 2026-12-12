@@ -9,7 +9,8 @@ namespace FactoryConnect.Edge;
 public static class EdgePlanningSnapshotLoader
 {
     public static async Task<PlanningRuntimeSnapshotPayload[]?> LoadAsync(
-        IConfiguration configuration, CancellationToken cancellationToken)
+        IConfiguration configuration, CancellationToken cancellationToken,
+        IReadOnlyList<ProductionContextMasterPayload>? contextMasters = null)
     {
         if (!configuration.GetValue<bool>("Edge:SqlPlanningEnabled") ||
             configuration.GetValue<bool>("Edge:AcquisitionOnly"))
@@ -22,12 +23,20 @@ public static class EdgePlanningSnapshotLoader
             configuration["Edge:SqlPlanningBusinessDate"] ??
                 throw new InvalidOperationException("An explicit SQL planning business date is required."),
             "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Guid[] sites;
+        if (contextMasters is not null)
+        {
+            sites = contextMasters.Select(master => master.OrganizationSiteId).Distinct().ToArray();
+        }
+        else
+        {
         var production = configuration.GetRequiredSection("ProductionProcessing");
         var machines = production.GetSection("Machines").GetChildren().ToArray();
         var scopes = machines.Length == 0 ? [production] : machines;
-        var sites = scopes.Select(scope => Guid.Parse(scope["OrganizationSiteId"] ??
+        sites = scopes.Select(scope => Guid.Parse(scope["OrganizationSiteId"] ??
             throw new InvalidOperationException("An explicit organization site identity is required for SQL planning.")))
             .Distinct().ToArray();
+        }
         var store = new SqlServerPlanningScheduleStore(connectionString);
         var snapshots = new List<PlanningRuntimeSnapshotPayload>();
         foreach (var site in sites)
