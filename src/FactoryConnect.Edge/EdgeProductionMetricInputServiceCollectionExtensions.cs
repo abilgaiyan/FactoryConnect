@@ -26,7 +26,8 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
         IConfiguration configuration,
         IReadOnlyList<ObservationStreamId> activityStreamIds,
         IReadOnlyList<PlanningRuntimeSnapshotPayload>? runtimeSnapshots = null,
-        IReadOnlyList<ProductionQuantityMasterPayload>? quantityMasters = null)
+        IReadOnlyList<ProductionQuantityMasterPayload>? quantityMasters = null,
+        IReadOnlyList<CncQuantityCounterBinding>? cncBindings = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -77,6 +78,8 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
         var configurations = ReadMachineConfigurations(
             section,
             activityStreamIds, runtimeSnapshots);
+        var quantityByMachine = quantityMasters?.ToDictionary(master => master.MachineId);
+        var cncByMachine = cncBindings?.ToDictionary(binding => binding.MachineId);
         if (quantityMasters is not null)
         {
             var byMachine = quantityMasters.ToDictionary(master => master.MachineId);
@@ -86,14 +89,21 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
             foreach (var master in quantityMasters)
             {
                 master.Validate();
-                if (master.Source != ProductionQuantitySource.Supervisor)
-                    throw new InvalidOperationException("SQL CNC quantity authority requires a qualified CNC evidence reader.");
+                if (master.Source == ProductionQuantitySource.CncCounter &&
+                    (cncByMachine is null || !cncByMachine.TryGetValue(master.MachineId, out var binding) ||
+                     binding.AcquisitionStreamKey != configurations.Single(item => item.Scope.MachineId.Value == master.MachineId).Scope.StreamId.StreamKey))
+                    throw new InvalidOperationException("SQL CNC quantity authority requires a qualified CNC evidence reader and matching binding.");
             }
             configurations = configurations.Select(item => item with
             {
                 QuantityStreamId = new ObservationStreamId(item.Scope.MachineId, byMachine[item.Scope.MachineId.Value].StreamKey)
             }).ToArray();
         }
+        if ((cncByMachine?.Count ?? 0) != (quantityMasters?.Count(master => master.Source == ProductionQuantitySource.CncCounter) ?? 0))
+            throw new InvalidOperationException("CNC bindings must exactly cover CNC quantity masters.");
+        var cncConnection = configuration["PersistenceProviders:SqlServer:ConnectionString"];
+        if ((cncByMachine?.Count ?? 0) > 0 && string.IsNullOrWhiteSpace(cncConnection))
+            throw new InvalidOperationException("CNC quantity processing requires SQL persistence.");
         var scopes = configurations.Select(static item => item.Scope).ToArray();
         var schedulingScopes = scopes
             .Select(static scope => new MachineShiftScheduleScope(
@@ -141,14 +151,16 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
             throw new InvalidOperationException("Demo canonical inputs require part_count quantity streams.");
         }
 
-        var supervisorQuantities = quantityMasters is not null || bool.TryParse(
+        var supervisorQuantities = quantityMasters is not null ? quantityMasters.Any(master => master.Source == ProductionQuantitySource.Supervisor) : bool.TryParse(
             configuration["SupervisorAuthoritativeProduction:EnableQuantityProcessing"], out var supervisorEnabled) && supervisorEnabled;
         var supervisorConnection = configuration["SupervisorAuthoritativeProduction:ReadConnectionString"];
         if (supervisorQuantities && (demoCanonicalInputs || string.IsNullOrWhiteSpace(supervisorConnection) ||
-            configurations.Any(static item => item.QuantityStreamId.StreamKey != SupervisorPublicationQuantityEvidenceReader.StreamKey)))
+            (quantityMasters is null && configurations.Any(static item => item.QuantityStreamId.StreamKey != SupervisorPublicationQuantityEvidenceReader.StreamKey))))
         {
             throw new InvalidOperationException("Supervisor quantity processing requires an explicit SQL reader connection, dedicated supervisor quantity streams and disabled synthetic quantities.");
         }
+        if (quantityMasters is not null && demoCanonicalInputs)
+            throw new InvalidOperationException("SQL quantity authority excludes synthetic quantities.");
         if (!supervisorQuantities && configurations.Any(static item =>
             item.QuantityStreamId.StreamKey == SupervisorPublicationQuantityEvidenceReader.StreamKey))
         {
@@ -298,11 +310,23 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
                             publicationStore,
                             item.Scope,
                             batchSize));
+                    var isSupervisor = quantityByMachine is null ? supervisorQuantities :
+                        quantityByMachine[item.Scope.MachineId.Value].Source == ProductionQuantitySource.Supervisor;
+                    var machineReader = quantityReader;
+                    if (cncByMachine is not null && cncByMachine.TryGetValue(item.Scope.MachineId.Value, out var cncBinding))
+                    {
+                        var raw = provider.GetRequiredService<IObservationIngestionStore>() as IDurableObservationReader
+                            ?? throw new InvalidOperationException("CNC quantity requires a durable observation reader.");
+                        machineReader = new CncProductionQuantityEvidenceReader(cncBinding, item.QuantityStreamId, item.Scope,
+                            raw, new SqlServerCncBaselineReader(cncConnection!, raw),
+                            new SqlServerCncContinuityQualifier(new(cncConnection!), new SqlServerAcquisitionEvidenceReader(cncConnection!), raw),
+                            contextReader, shiftResolver);
+                    }
                     quantityRuntimes.Add(
                         new ProductionQuantityFactProcessingRuntime(
                             new ObservationProcessorId(
-                                $"{(supervisorQuantities ? "supervisor-production-quantity" : "production-quantity")}:{processorSuffix}"),
-                            quantityReader,
+                                $"{(isSupervisor ? "supervisor-production-quantity" : "production-quantity")}:{processorSuffix}"),
+                            machineReader,
                             shiftResolver,
                             publicationStore,
                             item.QuantityStreamId,

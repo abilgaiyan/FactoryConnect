@@ -13,7 +13,8 @@ public static class EdgeApplicationServiceCollectionExtensions
         IReadOnlyList<PlanningRuntimeSnapshotPayload>? planningSnapshots = null,
         MtConnectMachineInventory? sqlInventory = null,
         IReadOnlyList<MachineSignalMasterPayload>? signalMasters = null,
-        IReadOnlyList<ProductionQuantityMasterPayload>? quantityMasters = null)
+        IReadOnlyList<ProductionQuantityMasterPayload>? quantityMasters = null,
+        IReadOnlyList<CncQuantityCounterBinding>? cncBindings = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -54,7 +55,7 @@ public static class EdgeApplicationServiceCollectionExtensions
         services.AddFactoryConnectProductionMetricInputs(
             configuration,
             inventory.ActivityStreams,
-            planningSnapshots, quantityMasters);
+            planningSnapshots, quantityMasters, cncBindings);
         services.AddFactoryConnectMetricAggregation(
             configuration,
             inventory.MachineIds);
