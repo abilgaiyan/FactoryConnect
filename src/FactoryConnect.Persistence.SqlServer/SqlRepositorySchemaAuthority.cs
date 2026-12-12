@@ -9,6 +9,7 @@ internal static class SqlRepositorySchemaAuthority
         Table("AcquisitionEvidencePublication"),
         Table("AdministrationAudit"),
         Table("AdministrationMachineAudit"),
+        Table("PlanningScheduleRevision"),
         Table("AdministrationPermission"),
         Table("AdministrationRole"),
         Table("AdministrationRolePermission"),

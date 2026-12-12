@@ -46,7 +46,7 @@ public sealed class MachineAuthorizationSqlTests
             INSERT dbo.OrganizationSite VALUES (@s,@c,N'S',N'Site',1);
             INSERT dbo.OrganizationDepartment VALUES (@d,@s,N'D',N'Department',1);
             INSERT dbo.OrganizationProductionLine VALUES (@l,@d,N'L',N'Line',1);
-            INSERT dbo.OrganizationMachine VALUES (@machine,@l,N'M1',N'Machine 1',1),(@other,@l,N'M2',N'Machine 2',1);
+            INSERT dbo.OrganizationMachine (MachineId, ProductionLineId, Code, DisplayName, IsActive) VALUES (@machine,@l,N'M1',N'Machine 1',1),(@other,@l,N'M2',N'Machine 2',1);
             """);
         static DefaultHttpContext Context(Guid id, Guid version) => new()
         {

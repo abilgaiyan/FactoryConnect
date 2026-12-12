@@ -73,6 +73,76 @@ public sealed class ProductionQuantityFactProcessingFailureConformanceTests
         Assert.Equal(3, innerStore.PositionedMetricInputs.Count);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProgressiveReaderCommitsTrailingPositionsAndRestartsWithoutReplay(bool positive)
+    {
+        var machine = new MachineId(Guid.NewGuid());
+        var stream = new ObservationStreamId(machine, "quantity");
+        var processor = new ObservationProcessorId("progress-test");
+        var evidence = positive ? new[] { CreateDurableEvidence(machine, stream) } : [];
+        var reader = new ProgressiveReader(stream, evidence);
+        var store = new InMemoryProductionContextProcessingStore();
+        var failing = new FailOnceQuantityStore(store, false, true);
+        var runtime = new ProductionQuantityFactProcessingRuntime(processor, reader, CreateShiftResolver(), failing, stream, 10);
+        await Assert.ThrowsAsync<InjectedQuantityBoundaryException>(() => runtime.RunCycleAsync());
+        Assert.Null(await store.ReadCheckpointAsync(processor, stream, CancellationToken.None));
+        Assert.Empty(store.MetricFacts);
+        Assert.Equal(5, await runtime.RunCycleAsync());
+        Assert.Equal(positive ? 3 : 0, store.MetricFacts.Count);
+        var checkpoint = await store.ReadCheckpointAsync(processor, stream, CancellationToken.None);
+        Assert.NotNull(checkpoint);
+        Assert.Equal(new ObservationPosition(5), checkpoint.Position);
+        var restarted = new ProductionQuantityFactProcessingRuntime(processor, reader, CreateShiftResolver(), store, stream, 10);
+        Assert.Equal(0, await restarted.RunCycleAsync());
+        Assert.Equal(positive ? 3 : 0, store.MetricFacts.Count);
+    }
+
+    [Theory]
+    [InlineData("foreign")]
+    [InlineData("oversize")]
+    [InlineData("missing")]
+    [InlineData("zero")]
+    [InlineData("negative")]
+    public async Task InvalidProgressDoesNotCommit(string fault)
+    {
+        var machine = new MachineId(Guid.NewGuid());
+        var stream = new ObservationStreamId(machine, "quantity");
+        var processor = new ObservationProcessorId("invalid-progress");
+        var store = new InMemoryProductionContextProcessingStore();
+        var reader = new ProgressiveReader(stream, [], fault);
+        var runtime = new ProductionQuantityFactProcessingRuntime(processor, reader, CreateShiftResolver(), store, stream, 10);
+        await Assert.ThrowsAsync<InvalidDataException>(() => runtime.RunCycleAsync());
+        Assert.Null(await store.ReadCheckpointAsync(processor, stream, CancellationToken.None));
+        Assert.Empty(store.MetricFacts);
+    }
+
+    private sealed class ProgressiveReader(ObservationStreamId stream, DurableProductionQuantityEvidence[] evidence,
+        string? fault = null) : IProgressiveProductionQuantityEvidenceReader
+    {
+        public Task<IReadOnlyList<DurableProductionQuantityEvidence>> ReadAsync(
+            ObservationStreamId streamId, ObservationPosition? afterPosition, int batchSize, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Progressive contract must be used.");
+
+        public Task<ProductionQuantityReadProgress> ReadProgressAsync(
+            ObservationStreamId streamId, ObservationPosition? afterPosition, int batchSize, CancellationToken cancellationToken)
+        {
+            if (afterPosition is not null)
+                return Task.FromResult(new ProductionQuantityReadProgress(stream, afterPosition, 0, []));
+            var progress = new ProductionQuantityReadProgress(stream, new ObservationPosition(5), 5, evidence);
+            return Task.FromResult(fault switch
+            {
+                "foreign" => progress with { StreamId = new ObservationStreamId(stream.MachineId, "foreign") },
+                "oversize" => progress with { ProcessedCount = batchSize + 1 },
+                "missing" => progress with { AcceptedThrough = null },
+                "zero" => progress with { ProcessedCount = 0 },
+                "negative" => progress with { ProcessedCount = -1 },
+                _ => progress
+            });
+        }
+    }
+
     public enum FailureBoundary
     {
         CheckpointRestore,

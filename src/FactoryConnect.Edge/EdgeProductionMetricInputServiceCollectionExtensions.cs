@@ -24,7 +24,11 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
     public static IServiceCollection AddFactoryConnectProductionMetricInputs(
         this IServiceCollection services,
         IConfiguration configuration,
-        IReadOnlyList<ObservationStreamId> activityStreamIds)
+        IReadOnlyList<ObservationStreamId> activityStreamIds,
+        IReadOnlyList<PlanningRuntimeSnapshotPayload>? runtimeSnapshots = null,
+        IReadOnlyList<ProductionQuantityMasterPayload>? quantityMasters = null,
+        IReadOnlyList<CncQuantityCounterBinding>? cncBindings = null,
+        IReadOnlyList<ProductionContextMasterPayload>? contextMasters = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -69,10 +73,38 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
             descriptor.ServiceType == typeof(IMachineShiftOccurrenceRosterStore));
 
         RejectLegacyShiftConfiguration(section);
-        var shifts = ReadShiftScheduleAssignments(section);
-        var configurations = ReadMachineConfigurations(
-            section,
-            activityStreamIds);
+        var shifts = runtimeSnapshots is null
+            ? ReadShiftScheduleAssignments(section)
+            : runtimeSnapshots.SelectMany(snapshot => snapshot.Snapshot.Shifts.Select(shift => shift.ToDomain())).ToArray();
+        var configurations = contextMasters is null
+            ? ReadMachineConfigurations(section, activityStreamIds, runtimeSnapshots)
+            : ReadSqlMachineConfigurations(activityStreamIds, runtimeSnapshots, contextMasters, quantityMasters);
+        var quantityByMachine = quantityMasters?.ToDictionary(master => master.MachineId);
+        var cncByMachine = cncBindings?.ToDictionary(binding => binding.MachineId);
+        if (quantityMasters is not null)
+        {
+            var byMachine = quantityMasters.ToDictionary(master => master.MachineId);
+            if (byMachine.Count != configurations.Length ||
+                configurations.Any(item => !byMachine.ContainsKey(item.Scope.MachineId.Value)))
+                throw new InvalidOperationException("SQL quantity masters must exactly cover the production machine inventory.");
+            foreach (var master in quantityMasters)
+            {
+                master.Validate();
+                if (master.Source == ProductionQuantitySource.CncCounter &&
+                    (cncByMachine is null || !cncByMachine.TryGetValue(master.MachineId, out var binding) ||
+                     binding.AcquisitionStreamKey != configurations.Single(item => item.Scope.MachineId.Value == master.MachineId).Scope.StreamId.StreamKey))
+                    throw new InvalidOperationException("SQL CNC quantity authority requires a qualified CNC evidence reader and matching binding.");
+            }
+            configurations = configurations.Select(item => item with
+            {
+                QuantityStreamId = new ObservationStreamId(item.Scope.MachineId, byMachine[item.Scope.MachineId.Value].StreamKey)
+            }).ToArray();
+        }
+        if ((cncByMachine?.Count ?? 0) != (quantityMasters?.Count(master => master.Source == ProductionQuantitySource.CncCounter) ?? 0))
+            throw new InvalidOperationException("CNC bindings must exactly cover CNC quantity masters.");
+        var cncConnection = configuration["PersistenceProviders:SqlServer:ConnectionString"];
+        if ((cncByMachine?.Count ?? 0) > 0 && string.IsNullOrWhiteSpace(cncConnection))
+            throw new InvalidOperationException("CNC quantity processing requires SQL persistence.");
         var scopes = configurations.Select(static item => item.Scope).ToArray();
         var schedulingScopes = scopes
             .Select(static scope => new MachineShiftScheduleScope(
@@ -120,14 +152,16 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
             throw new InvalidOperationException("Demo canonical inputs require part_count quantity streams.");
         }
 
-        var supervisorQuantities = bool.TryParse(
+        var supervisorQuantities = quantityMasters is not null ? quantityMasters.Any(master => master.Source == ProductionQuantitySource.Supervisor) : bool.TryParse(
             configuration["SupervisorAuthoritativeProduction:EnableQuantityProcessing"], out var supervisorEnabled) && supervisorEnabled;
         var supervisorConnection = configuration["SupervisorAuthoritativeProduction:ReadConnectionString"];
         if (supervisorQuantities && (demoCanonicalInputs || string.IsNullOrWhiteSpace(supervisorConnection) ||
-            configurations.Any(static item => item.QuantityStreamId.StreamKey != SupervisorPublicationQuantityEvidenceReader.StreamKey)))
+            (quantityMasters is null && configurations.Any(static item => item.QuantityStreamId.StreamKey != SupervisorPublicationQuantityEvidenceReader.StreamKey))))
         {
             throw new InvalidOperationException("Supervisor quantity processing requires an explicit SQL reader connection, dedicated supervisor quantity streams and disabled synthetic quantities.");
         }
+        if (quantityMasters is not null && demoCanonicalInputs)
+            throw new InvalidOperationException("SQL quantity authority excludes synthetic quantities.");
         if (!supervisorQuantities && configurations.Any(static item =>
             item.QuantityStreamId.StreamKey == SupervisorPublicationQuantityEvidenceReader.StreamKey))
         {
@@ -277,11 +311,23 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
                             publicationStore,
                             item.Scope,
                             batchSize));
+                    var isSupervisor = quantityByMachine is null ? supervisorQuantities :
+                        quantityByMachine[item.Scope.MachineId.Value].Source == ProductionQuantitySource.Supervisor;
+                    var machineReader = quantityReader;
+                    if (cncByMachine is not null && cncByMachine.TryGetValue(item.Scope.MachineId.Value, out var cncBinding))
+                    {
+                        var raw = provider.GetRequiredService<IObservationIngestionStore>() as IDurableObservationReader
+                            ?? throw new InvalidOperationException("CNC quantity requires a durable observation reader.");
+                        machineReader = new CncProductionQuantityEvidenceReader(cncBinding, item.QuantityStreamId, item.Scope,
+                            raw, new SqlServerCncBaselineReader(cncConnection!, raw),
+                            new SqlServerCncContinuityQualifier(new(cncConnection!), new SqlServerAcquisitionEvidenceReader(cncConnection!), raw),
+                            contextReader, shiftResolver);
+                    }
                     quantityRuntimes.Add(
                         new ProductionQuantityFactProcessingRuntime(
                             new ObservationProcessorId(
-                                $"{(supervisorQuantities ? "supervisor-production-quantity" : "production-quantity")}:{processorSuffix}"),
-                            quantityReader,
+                                $"{(isSupervisor ? "supervisor-production-quantity" : "production-quantity")}:{processorSuffix}"),
+                            machineReader,
                             shiftResolver,
                             publicationStore,
                             item.QuantityStreamId,
@@ -303,9 +349,53 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
         return services;
     }
 
+    private static MachineProductionConfiguration[] ReadSqlMachineConfigurations(
+        IReadOnlyList<ObservationStreamId> streams,
+        IReadOnlyList<PlanningRuntimeSnapshotPayload>? snapshots,
+        IReadOnlyList<ProductionContextMasterPayload> masters,
+        IReadOnlyList<ProductionQuantityMasterPayload>? quantities)
+    {
+        if (snapshots is null || quantities is null)
+            throw new InvalidOperationException("SQL production contexts require SQL planning and quantity authority.");
+        var byMachine = masters.ToDictionary(master => master.MachineId);
+        if (byMachine.Count != streams.Count)
+            throw new InvalidOperationException("SQL production contexts must exactly cover the machine inventory.");
+        var quantityByMachine = quantities.ToDictionary(master => master.MachineId);
+        return streams.Select(stream =>
+        {
+            if (!byMachine.TryGetValue(stream.MachineId.Value, out var master) ||
+                !quantityByMachine.TryGetValue(stream.MachineId.Value, out var quantity))
+                throw new InvalidOperationException("Missing SQL production context or quantity master.");
+            master.Validate();
+            if (master.ActivityStreamKey != stream.StreamKey)
+                throw new InvalidOperationException("SQL production context activity stream differs from inventory.");
+            var snapshot = snapshots.SingleOrDefault(item => item.OrganizationSiteId == master.OrganizationSiteId)
+                ?? throw new InvalidOperationException("Missing SQL planning snapshot for production context.");
+            snapshot.Validate();
+            if (snapshot.OrganizationCompanyId != master.OrganizationCompanyId ||
+                snapshot.DomainCompanyId != master.CompanyId || snapshot.DomainSiteId != master.SiteId ||
+                !snapshot.Lines.Any(line => line.OrganizationLineId == master.OrganizationLineId && line.DomainLineId == master.LineId))
+                throw new InvalidOperationException("SQL planning and production context organization identities disagree.");
+            var scope = new ProductionContextProcessingScope
+            {
+                CompanyId = new(master.CompanyId), SiteId = new(master.SiteId),
+                ProductionLineId = new(master.LineId), MachineId = stream.MachineId,
+                StreamId = stream, ProductionStartsAt = master.ProductionStartsAt
+            };
+            scope.Validate();
+            var planned = snapshot.Snapshot.Planned.Where(item => item.ProductionLineId == master.LineId)
+                .Select(item => item.ToDomain()).ToArray();
+            if (planned.Length == 0)
+                throw new InvalidOperationException("Missing SQL planned production for machine line.");
+            return new MachineProductionConfiguration(scope, new ObservationStreamId(stream.MachineId, quantity.StreamKey),
+                master.ToAssignments(), planned);
+        }).ToArray();
+    }
+
     private static MachineProductionConfiguration[] ReadMachineConfigurations(
         IConfigurationSection section,
-        IReadOnlyList<ObservationStreamId> activityStreamIds)
+        IReadOnlyList<ObservationStreamId> activityStreamIds,
+        IReadOnlyList<PlanningRuntimeSnapshotPayload>? runtimeSnapshots)
     {
         var machineSections = section.GetSection("Machines").GetChildren().ToArray();
         if (machineSections.Length == 0)
@@ -316,7 +406,7 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
                     "ProductionProcessing:Machines is required when multiple machines are configured.");
             }
 
-            return [ReadMachineConfiguration(section, activityStreamIds[0])];
+            return [ReadMachineConfiguration(section, activityStreamIds[0], runtimeSnapshots)];
         }
 
         Dictionary<MachineId, IConfigurationSection> byMachine = [];
@@ -363,7 +453,7 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
             }
 
             configurations.Add(
-                ReadMachineConfiguration(machineSection, activityStreamId));
+                ReadMachineConfiguration(machineSection, activityStreamId, runtimeSnapshots));
         }
 
         return configurations.ToArray();
@@ -371,7 +461,8 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
 
     private static MachineProductionConfiguration ReadMachineConfiguration(
         IConfigurationSection section,
-        ObservationStreamId activityStreamId)
+        ObservationStreamId activityStreamId,
+        IReadOnlyList<PlanningRuntimeSnapshotPayload>? runtimeSnapshots)
     {
         var companyId = new CompanyId(Required(section, "CompanyId"));
         var siteId = new SiteId(Required(section, "SiteId"));
@@ -404,7 +495,23 @@ public static class EdgeProductionMetricInputServiceCollectionExtensions
                 machineId))
             .ToArray();
 
-        var plannedAssignments = ReadPlannedAssignments(section, companyId, siteId, lineId);
+        PlannedProductionScheduleAssignment[] plannedAssignments;
+        if (runtimeSnapshots is null)
+        {
+            plannedAssignments = ReadPlannedAssignments(section, companyId, siteId, lineId);
+        }
+        else
+        {
+            var snapshot = runtimeSnapshots.SingleOrDefault(item =>
+                item.DomainCompanyId == companyId.Value && item.DomainSiteId == siteId.Value)
+                ?? throw new InvalidOperationException("No SQL planning snapshot covers the machine site.");
+            snapshot.Validate();
+            plannedAssignments = snapshot.Snapshot.Planned
+                .Where(item => item.ProductionLineId == lineId.Value)
+                .Select(item => item.ToDomain()).ToArray();
+            if (plannedAssignments.Length == 0)
+                throw new InvalidOperationException("No SQL planned production assignment covers the machine line.");
+        }
 
         var quantityStreamId = new ObservationStreamId(
             machineId,

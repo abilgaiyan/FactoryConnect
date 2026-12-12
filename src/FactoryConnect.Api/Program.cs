@@ -86,6 +86,12 @@ app.Use(async (context, next) =>
 });
 app.MapLocalAuthentication();
 app.MapAdministrationRoles();
+app.MapPlanningScheduleEndpoints();
+app.MapAcquisitionMasterEndpoints();
+app.MapMachineSignalMasterEndpoints();
+app.MapProductionQuantityMasterEndpoints();
+app.MapCncCounterBindingEndpoints();
+app.MapProductionContextMasterEndpoints();
 
 app.MapGet("/health", () => Results.Ok(new
 {
