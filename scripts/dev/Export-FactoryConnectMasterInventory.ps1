@@ -54,7 +54,35 @@ if ($null -eq (Get-PropertyValue $production 'Machines') -and $null -ne $product
 $contexts = @(
     foreach ($machine in $productionMachines) {
         if ($null -eq $machine) { continue }
-        Select-Fields $machine @('MachineId','CompanyId','SiteId','ProductionLineId','ProductionStartsAt','QuantityStreamKey')
+        $item = Select-Fields $machine @('MachineId','CompanyId','SiteId','ProductionLineId','ActivityStreamKey','ProductionStartsAt','QuantityStreamKey')
+        $item['Contexts'] = @(
+            foreach ($context in @(Get-PropertyValue $machine 'Contexts')) {
+                if ($null -eq $context) { continue }
+                Select-Fields $context @('AssignmentId','ProductionOrderId','OperationId','PartId','OperatorId','EffectiveFrom','EffectiveTo')
+            }
+        )
+        foreach ($key in @('PlannedProduction','PlannedProductionAssignments')) {
+            $configured = Get-PropertyValue $machine $key
+            if ($null -eq $configured) { continue }
+            $assignments = @(
+                foreach ($assignment in @($configured)) {
+                    $planned = Select-Fields $assignment @('AssignmentId','TimeZoneId','EffectiveFrom','EffectiveTo','ActiveDays','StartsAtLocal','EndsAtLocal','StartDayOffset')
+                    foreach ($windowKey in @('PlannedWindows','BreakWindows')) {
+                        $windows = Get-PropertyValue $assignment $windowKey
+                        if ($null -eq $windows) { continue }
+                        $planned[$windowKey] = @(
+                            foreach ($window in @($windows)) {
+                                Select-Fields $window @('StartsAtLocal','EndsAtLocal','StartDayOffset')
+                            }
+                        )
+                    }
+                    $planned
+                }
+            )
+            if ($key -eq 'PlannedProduction') { $item[$key] = $assignments[0] }
+            else { $item[$key] = $assignments }
+        }
+        $item
     }
 )
 $inventory = [ordered]@{
@@ -63,7 +91,7 @@ $inventory = [ordered]@{
     acquisition = $acquisition
     shiftSchedules = $shifts
     productionMachineIdentities = $contexts
-    unresolved = @('Organization GUID mapping','Signal mappings','Quantity authority and counter bindings','Production context assignments','Planned production and break windows','Effective configuration overrides')
+    unresolved = @('Organization GUID mapping','Signal mappings','Quantity authority and counter bindings','Effective configuration overrides')
     importReady = $false
 }
 $json = ConvertTo-Json -InputObject $inventory -Depth 100
