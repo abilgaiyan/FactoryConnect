@@ -233,6 +233,36 @@ public sealed class SqlServerAcquisitionEvidenceIntegrationTests
         Assert.Empty(await discovery.FindAsync(stream, new(2), new(3), 3));
     }
 
+    [Fact]
+    public async Task CncQualifierChecksRetainedEndpointsAndRejectsRecoveryAndCorruption()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var first = AcquisitionEvidenceCodecTests.Batch();
+        await f.Store.CommitAsync(first);
+        var stream = first.Checkpoint.StreamId;
+        var second = AcquisitionEvidenceCodecTests.Batch(stream, expected: first.Checkpoint, requested: 10, next: 20);
+        await f.Store.CommitAsync(second);
+        var recovery = new AcquisitionRecoveryEvidence(AcquisitionRecoveryReason.OutOfRange, 1, 1, 20, 30, "gap", "v1");
+        var third = AcquisitionEvidenceCodecTests.Batch(stream, expected: second.Checkpoint, requested: 30, next: 40, recoveries: [recovery]);
+        await f.Store.CommitAsync(third);
+        var rows = (await f.Store.ReadAsync(new(stream, null, 10))).Observations;
+        Assert.Equal(6, rows.Count);
+        var qualifier = new SqlServerCncContinuityQualifier(
+            new SqlServerCncPublicationDiscovery(f.Database.ConnectionString),
+            new SqlServerAcquisitionEvidenceReader(f.Database.ConnectionString), f.Store);
+        Assert.True(await qualifier.VerifyAsync(rows[0], rows[1], 1));
+        Assert.True(await qualifier.VerifyAsync(rows[1], rows[2], 2));
+        Assert.False(await qualifier.VerifyAsync(rows[1], rows[2], 1));
+        Assert.False(await qualifier.VerifyAsync(rows[3], rows[4], 2));
+        Assert.False(await qualifier.VerifyAsync(rows[1], rows[0], 2));
+        await f.Execute("UPDATE dbo.MachineObservation SET Address=N'changed' WHERE Position=2;");
+        Assert.False(await qualifier.VerifyAsync(rows[0], rows[1], 1));
+        await f.Execute("DELETE dbo.MachineObservation WHERE Position=3;");
+        Assert.False(await qualifier.VerifyAsync(rows[1], rows[2], 2));
+        Assert.Equal(3L, await f.Count());
+        Assert.Equal(third.Checkpoint, await f.Store.ReadCheckpointAsync(stream));
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         public SqlStartupIsolatedDatabase Database { get; }
