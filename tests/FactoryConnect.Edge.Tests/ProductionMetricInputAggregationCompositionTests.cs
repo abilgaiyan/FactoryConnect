@@ -172,7 +172,7 @@ public sealed class ProductionMetricInputAggregationCompositionTests
         var activity = new ObservationStreamId(machineId, "activity");
         var configuration = CreateConfiguration();
         configuration["ProductionProcessing:QuantityStreamKey"] = null;
-        configuration["SupervisorAuthoritativeProduction:ReadConnectionString"] =
+        configuration["PersistenceProviders:SqlServer:ConnectionString"] =
             "Server=localhost;Database=Unused;Integrated Security=true;TrustServerCertificate=true";
         var master = new ProductionQuantityMasterPayload(1, machineId.Value,
             ProductionQuantitySource.Supervisor, ProductionQuantityMasterPayload.SupervisorStreamKey);
