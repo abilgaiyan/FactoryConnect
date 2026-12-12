@@ -43,3 +43,8 @@ ALTER TABLE dbo.OrganizationMachine ADD
     CncCounterBindingPayload nvarchar(max) COLLATE Latin1_General_100_BIN2 NULL,
     CncCounterCommissionedByUserId uniqueidentifier NULL CONSTRAINT FK_OrganizationMachine_CncCounterActor REFERENCES dbo.LocalUser(UserId),
     CncCounterCommissionedAtUtc datetime2(7) NULL;
+
+ALTER TABLE dbo.OrganizationMachine ADD
+    ProductionContextPayload nvarchar(max) COLLATE Latin1_General_100_BIN2 NULL,
+    ProductionContextCommissionedByUserId uniqueidentifier NULL CONSTRAINT FK_OrganizationMachine_ContextActor REFERENCES dbo.LocalUser(UserId),
+    ProductionContextCommissionedAtUtc datetime2(7) NULL;
