@@ -102,6 +102,66 @@ public sealed class DashboardOverviewConfigurationTests
         Assert.DoesNotContain("factory-server", json, StringComparison.Ordinal);
     }
 
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AuthorizedOrganizationGroupingPreservesReportingKeys(bool restricted, bool inconsistent)
+    {
+        var values = CreateSources(2);
+        values["Administration:EnforceMachineAccess"] = "true";
+        var ids = restricted ? new[] { GuidFromIndex(1) } : new[] { GuidFromIndex(1), GuidFromIndex(2) };
+        var organization = (inconsistent ? ids.Take(1) : ids.AsEnumerable()).Select(id => new
+        {
+            machineId = id,
+            companyId = GuidFromIndex(10),
+            siteId = GuidFromIndex(11),
+            departmentId = GuidFromIndex(12),
+            productionLineId = GuidFromIndex(13),
+            displayName = id == GuidFromIndex(1) ? "GG-003" : "MOXA-001",
+            lineName = "Line - 1"
+        }).ToArray();
+        var payload = JsonSerializer.Serialize(new { enforced = true, machineIds = ids, organization });
+        await using var factory = CreateFactory(values).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<IHttpClientFactory>(new OrganizationScopeFactory(payload))));
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/dashboard/config");
+        if (inconsistent)
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            return;
+        }
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+        var sources = document.RootElement.GetProperty("sources").EnumerateArray().ToArray();
+        Assert.Equal(ids.Length, sources.Length);
+        for (var index = 0; index < sources.Length; index++)
+        {
+            var source = sources[index];
+            Assert.Equal(ids[index], source.GetProperty("machineId").GetGuid());
+            Assert.Equal(index == 0 ? "GG-003" : "MOXA-001", source.GetProperty("displayName").GetString());
+            Assert.Equal("Line - 1", source.GetProperty("groupName").GetString());
+            Assert.Equal($"processor-{index + 1:D2}", source.GetProperty("processorId").GetString());
+            Assert.Equal($"site-{index + 1:D2}", source.GetProperty("siteId").GetString());
+            Assert.Equal($"production-line-{index + 1:D2}", source.GetProperty("productionLineId").GetString());
+        }
+    }
+
+    private sealed class OrganizationScopeFactory(string payload) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(new OrganizationScopeHandler(payload));
+    }
+
+    private sealed class OrganizationScopeHandler(string payload) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json")
+            });
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(Dictionary<string, string?> values) =>
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
