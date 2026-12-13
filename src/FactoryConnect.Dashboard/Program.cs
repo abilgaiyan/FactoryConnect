@@ -435,6 +435,15 @@ app.MapGet("/dashboard/config", async (IOptions<DashboardOptions> options, HttpC
         return (IResult)Results.Problem(statusCode: 403, title: "Machine configuration scope unavailable");
     if (scope.Enforced == true)
         allowed = scope.MachineIds.ToHashSet();
+    var organization = scope.Organization;
+    if (scope.Enforced == true && organization is not null &&
+        (organization.Any(item => item is null || item.MachineId == Guid.Empty ||
+            item.ProductionLineId == Guid.Empty || string.IsNullOrWhiteSpace(item.DisplayName) ||
+            string.IsNullOrWhiteSpace(item.LineName)) ||
+         organization.Select(item => item.MachineId).Distinct().Count() != organization.Length ||
+         !scope.MachineIds.ToHashSet().SetEquals(organization.Select(item => item.MachineId))))
+        return Results.Problem(statusCode: 403, title: "Machine organization scope unavailable");
+    var metadata = scope.Enforced == true ? organization?.ToDictionary(item => item.MachineId) : null;
     var sources = dashboard.Sources
         .Where(source => allowed is null || allowed.Contains(source.MachineId))
         .OrderBy(static source => source.DisplayOrder)
@@ -442,13 +451,13 @@ app.MapGet("/dashboard/config", async (IOptions<DashboardOptions> options, HttpC
         .ThenBy(static source => source.DisplayName, StringComparer.Ordinal)
         .ThenBy(static source => source.MachineId)
         .ThenBy(static source => source.ProcessorId, StringComparer.Ordinal)
-        .Select(static source => new DashboardRuntimeSource(
+        .Select(source => new DashboardRuntimeSource(
             source.MachineId,
             source.ProcessorId,
             source.SiteId,
             source.ProductionLineId,
-            source.DisplayName,
-            source.GroupName,
+            metadata?.GetValueOrDefault(source.MachineId)?.DisplayName ?? source.DisplayName,
+            metadata?.GetValueOrDefault(source.MachineId)?.LineName ?? source.GroupName,
             source.DisplayOrder))
         .ToArray();
 
