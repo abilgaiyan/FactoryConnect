@@ -21,4 +21,36 @@ public sealed class ProductionContextMasterPayloadTests
         Assert.Throws<ArgumentException>(() => (payload with { Contexts = [payload.Contexts[0], payload.Contexts[1] with { AssignmentId = "old" }] }).Validate());
         Assert.Throws<ArgumentException>(() => (payload with { OrganizationLineId = Guid.Empty }).Validate());
     }
+
+    [Fact]
+    public void SharedAdministrativeLineRetainsDistinctOperationalScopes()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var company = Guid.NewGuid();
+        var site = Guid.NewGuid();
+        var line = Guid.NewGuid();
+        var first = new ProductionContextMasterPayload(1, Guid.NewGuid(), company, site, line,
+            "legacy-company", "legacy-site", "legacy-line-a", "mtconnect:A", start,
+            [new("assignment-a", start, null)]);
+        var second = first with
+        {
+            MachineId = Guid.NewGuid(),
+            LineId = "legacy-line-b",
+            ActivityStreamKey = "mtconnect:B",
+            Contexts = [new("assignment-b", start, null)]
+        };
+        var a = ProductionContextMasterPayload.Deserialize(first.Serialize());
+        var b = ProductionContextMasterPayload.Deserialize(second.Serialize());
+        Assert.Equal(company, a.OrganizationCompanyId);
+        Assert.Equal(site, a.OrganizationSiteId);
+        Assert.Equal(line, a.OrganizationLineId);
+        Assert.Equal(a.OrganizationLineId, b.OrganizationLineId);
+        Assert.NotEqual(a.MachineId, b.MachineId);
+        Assert.Equal("legacy-company", a.CompanyId);
+        Assert.Equal("legacy-site", b.SiteId);
+        Assert.Equal("legacy-line-a", a.LineId);
+        Assert.Equal("legacy-line-b", b.LineId);
+        Assert.NotEqual(a.ToAssignments()[0].ProductionLineId, b.ToAssignments()[0].ProductionLineId);
+        Assert.NotEqual(a.ToAssignments()[0].MachineId, b.ToAssignments()[0].MachineId);
+    }
 }
