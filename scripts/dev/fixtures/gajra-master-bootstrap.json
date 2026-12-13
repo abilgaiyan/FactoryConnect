@@ -1,0 +1,629 @@
+{
+  "version": 1,
+  "organization": {
+    "companies": [
+      {
+        "id": "93e3762f-82c3-41ad-8d86-12e0d9ade8dd",
+        "parentId": null,
+        "code": "GG",
+        "displayName": "Gajra Gear",
+        "isActive": true
+      }
+    ],
+    "sites": [
+      {
+        "id": "5a659ad2-df76-44a1-90a6-b1da6381fb7d",
+        "parentId": "93e3762f-82c3-41ad-8d86-12e0d9ade8dd",
+        "code": "DWX",
+        "displayName": "Station Road Dewas",
+        "isActive": true
+      },
+      {
+        "id": "44a241ec-c150-48d3-b310-5d7b2030f7ce",
+        "parentId": "93e3762f-82c3-41ad-8d86-12e0d9ade8dd",
+        "code": "Shipra",
+        "displayName": "Shipra new plant",
+        "isActive": true
+      }
+    ],
+    "departments": [
+      {
+        "id": "c3821eda-bb1e-4a85-82f5-dee9067bf2eb",
+        "parentId": "5a659ad2-df76-44a1-90a6-b1da6381fb7d",
+        "code": "PRD",
+        "displayName": "Production",
+        "isActive": true
+      }
+    ],
+    "productionLines": [
+      {
+        "id": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+        "parentId": "c3821eda-bb1e-4a85-82f5-dee9067bf2eb",
+        "code": "001",
+        "displayName": "Line - 1",
+        "isActive": true
+      }
+    ],
+    "machines": [
+      {
+        "id": "677b030b-1ede-4a67-82ae-6a494791357f",
+        "parentId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+        "code": "GG-003",
+        "displayName": "GG-003",
+        "isActive": true
+      },
+      {
+        "id": "bfa0dc97-9a68-45ed-b189-1dacb7d863f0",
+        "parentId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+        "code": "MOXA-001",
+        "displayName": "MOXA-001",
+        "isActive": true
+      }
+    ]
+  },
+  "machines": {
+    "version": 1,
+    "machines": [
+      {
+        "acquisition": {
+          "version": 1,
+          "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+          "baseUri": "http://127.0.0.1:5001",
+          "deviceKey": "DEWAS-SR-GG-003",
+          "fromSequence": 1
+        },
+        "signals": {
+          "version": 1,
+          "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+          "streamKey": "mtconnect:DEWAS-SR-GG-003",
+          "mappings": [
+            {
+              "source": "mtconnect",
+              "address": "DEWAS-SR-GG-003_p1_ctl_exec",
+              "signalKey": "state.running",
+              "type": 0,
+              "invert": false
+            }
+          ],
+          "executionNormalization": {
+            "source": "mtconnect",
+            "address": "DEWAS-SR-GG-003_p1_ctl_exec"
+          },
+          "moxaStatusNormalization": null
+        },
+        "quantity": {
+          "version": 1,
+          "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+          "source": 2,
+          "streamKey": "supervisor-production-quantity"
+        },
+        "counter": null,
+        "context": {
+          "version": 1,
+          "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+          "organizationCompanyId": "93e3762f-82c3-41ad-8d86-12e0d9ade8dd",
+          "organizationSiteId": "5a659ad2-df76-44a1-90a6-b1da6381fb7d",
+          "organizationLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+          "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+          "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+          "lineId": "9b6fd59e-8e0f-40c7-9c9a-b64c90405bb1",
+          "activityStreamKey": "mtconnect:DEWAS-SR-GG-003",
+          "productionStartsAt": null,
+          "contexts": [
+            {
+              "assignmentId": "DEWAS-SR-GG003-CONTEXT-20261022",
+              "effectiveFrom": "2026-10-22T07:30:00+05:30",
+              "effectiveTo": null
+            }
+          ]
+        }
+      },
+      {
+        "acquisition": {
+          "version": 1,
+          "machineId": "bfa0dc97-9a68-45ed-b189-1dacb7d863f0",
+          "baseUri": "http://127.0.0.1:5002",
+          "deviceKey": "DEWAS-SR-MOXA-001",
+          "fromSequence": 1
+        },
+        "signals": {
+          "version": 1,
+          "machineId": "bfa0dc97-9a68-45ed-b189-1dacb7d863f0",
+          "streamKey": "mtconnect:DEWAS-SR-MOXA-001",
+          "mappings": [
+            {
+              "source": "mtconnect",
+              "address": "moxa001_status",
+              "signalKey": "state.operational",
+              "type": 6,
+              "invert": false
+            }
+          ],
+          "executionNormalization": null,
+          "moxaStatusNormalization": {
+            "source": "mtconnect",
+            "address": "moxa001_status"
+          }
+        },
+        "quantity": {
+          "version": 1,
+          "machineId": "bfa0dc97-9a68-45ed-b189-1dacb7d863f0",
+          "source": 2,
+          "streamKey": "supervisor-production-quantity"
+        },
+        "counter": null,
+        "context": {
+          "version": 1,
+          "machineId": "bfa0dc97-9a68-45ed-b189-1dacb7d863f0",
+          "organizationCompanyId": "93e3762f-82c3-41ad-8d86-12e0d9ade8dd",
+          "organizationSiteId": "5a659ad2-df76-44a1-90a6-b1da6381fb7d",
+          "organizationLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+          "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+          "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+          "lineId": "6b29db4d-c43d-4002-bc1f-06351e83af1a",
+          "activityStreamKey": "mtconnect:DEWAS-SR-MOXA-001",
+          "productionStartsAt": "2026-10-25T02:00:00Z",
+          "contexts": [
+            {
+              "assignmentId": "DEWAS-SR-MOXA001-CONTEXT-20261025",
+              "effectiveFrom": "2026-10-25T07:30:00+05:30",
+              "effectiveTo": null
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "planning": [
+    {
+      "siteId": "5a659ad2-df76-44a1-90a6-b1da6381fb7d",
+      "effectiveFrom": "2026-10-15",
+      "shifts": [
+        {
+          "name": "Shift 1",
+          "start": "06:00:00",
+          "end": "14:00:00",
+          "startDayOffset": 0,
+          "productionLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+          "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+          "timeZoneId": "India Standard Time",
+          "effectiveFrom": "2026-10-15",
+          "effectiveTo": "2026-10-22",
+          "breaks": []
+        },
+        {
+          "name": "Shift 2",
+          "start": "14:00:00",
+          "end": "22:00:00",
+          "startDayOffset": 0,
+          "productionLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+          "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+          "timeZoneId": "India Standard Time",
+          "effectiveFrom": "2026-10-15",
+          "effectiveTo": "2026-10-22",
+          "breaks": []
+        },
+        {
+          "name": "Shift 3",
+          "start": "22:00:00",
+          "end": "06:00:00",
+          "startDayOffset": 0,
+          "productionLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+          "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+          "timeZoneId": "India Standard Time",
+          "effectiveFrom": "2026-10-15",
+          "effectiveTo": "2026-10-22",
+          "breaks": []
+        },
+        {
+          "name": "Shift 1",
+          "start": "07:30:00",
+          "end": "16:00:00",
+          "startDayOffset": 0,
+          "productionLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+          "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+          "timeZoneId": "India Standard Time",
+          "effectiveFrom": "2026-10-22",
+          "effectiveTo": null,
+          "breaks": []
+        },
+        {
+          "name": "Shift 2",
+          "start": "16:00:00",
+          "end": "00:00:00",
+          "startDayOffset": 0,
+          "productionLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+          "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+          "timeZoneId": "India Standard Time",
+          "effectiveFrom": "2026-10-22",
+          "effectiveTo": null,
+          "breaks": []
+        },
+        {
+          "name": "Shift 3",
+          "start": "00:00:00",
+          "end": "07:30:00",
+          "startDayOffset": 1,
+          "productionLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+          "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+          "timeZoneId": "India Standard Time",
+          "effectiveFrom": "2026-10-22",
+          "effectiveTo": null,
+          "breaks": []
+        },
+        {
+          "name": "Shift 1",
+          "start": "07:30:00",
+          "end": "16:00:00",
+          "startDayOffset": 0,
+          "productionLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+          "machineId": "bfa0dc97-9a68-45ed-b189-1dacb7d863f0",
+          "timeZoneId": "India Standard Time",
+          "effectiveFrom": "2026-10-25",
+          "effectiveTo": null,
+          "breaks": [
+            {
+              "start": "11:30:00",
+              "end": "12:00:00",
+              "startDayOffset": 0
+            }
+          ]
+        },
+        {
+          "name": "Shift 2",
+          "start": "16:00:00",
+          "end": "00:00:00",
+          "startDayOffset": 0,
+          "productionLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+          "machineId": "bfa0dc97-9a68-45ed-b189-1dacb7d863f0",
+          "timeZoneId": "India Standard Time",
+          "effectiveFrom": "2026-10-25",
+          "effectiveTo": null,
+          "breaks": [
+            {
+              "start": "20:00:00",
+              "end": "20:30:00",
+              "startDayOffset": 0
+            }
+          ]
+        },
+        {
+          "name": "Shift 3",
+          "start": "00:00:00",
+          "end": "07:30:00",
+          "startDayOffset": 1,
+          "productionLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+          "machineId": "bfa0dc97-9a68-45ed-b189-1dacb7d863f0",
+          "timeZoneId": "India Standard Time",
+          "effectiveFrom": "2026-10-25",
+          "effectiveTo": null,
+          "breaks": [
+            {
+              "start": "03:30:00",
+              "end": "04:00:00",
+              "startDayOffset": 1
+            }
+          ]
+        }
+      ],
+      "snapshot": {
+        "version": 1,
+        "organizationSiteId": "5a659ad2-df76-44a1-90a6-b1da6381fb7d",
+        "organizationCompanyId": "93e3762f-82c3-41ad-8d86-12e0d9ade8dd",
+        "domainSiteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+        "domainCompanyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+        "lines": [
+          {
+            "organizationLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+            "domainLineId": "9b6fd59e-8e0f-40c7-9c9a-b64c90405bb1"
+          },
+          {
+            "organizationLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+            "domainLineId": "6b29db4d-c43d-4002-bc1f-06351e83af1a"
+          }
+        ],
+        "snapshot": {
+          "shifts": [
+            {
+              "assignmentId": "DEWAS-SR-GG003-SCHEDULE-SHIFT-1",
+              "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+              "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+              "productionLineId": "9b6fd59e-8e0f-40c7-9c9a-b64c90405bb1",
+              "timeZoneId": "India Standard Time",
+              "activeDays": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "shiftId": "SHIFT-1",
+              "name": "Shift 1",
+              "startsAtLocal": "06:00:00",
+              "endsAtLocal": "14:00:00",
+              "startDayOffset": 0,
+              "effectiveFrom": "2026-10-15",
+              "effectiveTo": "2026-10-22"
+            },
+            {
+              "assignmentId": "DEWAS-SR-GG003-SCHEDULE-SHIFT-2",
+              "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+              "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+              "productionLineId": "9b6fd59e-8e0f-40c7-9c9a-b64c90405bb1",
+              "timeZoneId": "India Standard Time",
+              "activeDays": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "shiftId": "SHIFT-2",
+              "name": "Shift 2",
+              "startsAtLocal": "14:00:00",
+              "endsAtLocal": "22:00:00",
+              "startDayOffset": 0,
+              "effectiveFrom": "2026-10-15",
+              "effectiveTo": "2026-10-22"
+            },
+            {
+              "assignmentId": "DEWAS-SR-GG003-SCHEDULE-SHIFT-3",
+              "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+              "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+              "productionLineId": "9b6fd59e-8e0f-40c7-9c9a-b64c90405bb1",
+              "timeZoneId": "India Standard Time",
+              "activeDays": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "shiftId": "SHIFT-3",
+              "name": "Shift 3",
+              "startsAtLocal": "22:00:00",
+              "endsAtLocal": "06:00:00",
+              "startDayOffset": 0,
+              "effectiveFrom": "2026-10-15",
+              "effectiveTo": "2026-10-22"
+            },
+            {
+              "assignmentId": "DEWAS-SR-GG003-0730-SHIFT-1",
+              "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+              "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+              "productionLineId": "9b6fd59e-8e0f-40c7-9c9a-b64c90405bb1",
+              "timeZoneId": "India Standard Time",
+              "activeDays": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "shiftId": "SHIFT-1",
+              "name": "Shift 1",
+              "startsAtLocal": "07:30:00",
+              "endsAtLocal": "16:00:00",
+              "startDayOffset": 0,
+              "effectiveFrom": "2026-10-22",
+              "effectiveTo": null
+            },
+            {
+              "assignmentId": "DEWAS-SR-GG003-0730-SHIFT-2",
+              "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+              "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+              "productionLineId": "9b6fd59e-8e0f-40c7-9c9a-b64c90405bb1",
+              "timeZoneId": "India Standard Time",
+              "activeDays": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "shiftId": "SHIFT-2",
+              "name": "Shift 2",
+              "startsAtLocal": "16:00:00",
+              "endsAtLocal": "00:00:00",
+              "startDayOffset": 0,
+              "effectiveFrom": "2026-10-22",
+              "effectiveTo": null
+            },
+            {
+              "assignmentId": "DEWAS-SR-GG003-0730-SHIFT-3",
+              "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+              "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+              "productionLineId": "9b6fd59e-8e0f-40c7-9c9a-b64c90405bb1",
+              "timeZoneId": "India Standard Time",
+              "activeDays": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "shiftId": "SHIFT-3",
+              "name": "Shift 3",
+              "startsAtLocal": "00:00:00",
+              "endsAtLocal": "07:30:00",
+              "startDayOffset": 1,
+              "effectiveFrom": "2026-10-22",
+              "effectiveTo": null
+            },
+            {
+              "assignmentId": "DEWAS-SR-MOXA001-SHIFT-1-20261025",
+              "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+              "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+              "productionLineId": "6b29db4d-c43d-4002-bc1f-06351e83af1a",
+              "timeZoneId": "India Standard Time",
+              "activeDays": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "shiftId": "SHIFT-1",
+              "name": "Shift 1",
+              "startsAtLocal": "07:30:00",
+              "endsAtLocal": "16:00:00",
+              "startDayOffset": 0,
+              "effectiveFrom": "2026-10-25",
+              "effectiveTo": null
+            },
+            {
+              "assignmentId": "DEWAS-SR-MOXA001-SHIFT-2-20261025",
+              "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+              "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+              "productionLineId": "6b29db4d-c43d-4002-bc1f-06351e83af1a",
+              "timeZoneId": "India Standard Time",
+              "activeDays": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "shiftId": "SHIFT-2",
+              "name": "Shift 2",
+              "startsAtLocal": "16:00:00",
+              "endsAtLocal": "00:00:00",
+              "startDayOffset": 0,
+              "effectiveFrom": "2026-10-25",
+              "effectiveTo": null
+            },
+            {
+              "assignmentId": "DEWAS-SR-MOXA001-SHIFT-3-20261025",
+              "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+              "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+              "productionLineId": "6b29db4d-c43d-4002-bc1f-06351e83af1a",
+              "timeZoneId": "India Standard Time",
+              "activeDays": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "shiftId": "SHIFT-3",
+              "name": "Shift 3",
+              "startsAtLocal": "00:00:00",
+              "endsAtLocal": "07:30:00",
+              "startDayOffset": 1,
+              "effectiveFrom": "2026-10-25",
+              "effectiveTo": null
+            }
+          ],
+          "planned": [
+            {
+              "assignmentId": "DEWAS-SR-GG003-PLANNED-0730-20261022",
+              "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+              "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+              "productionLineId": "9b6fd59e-8e0f-40c7-9c9a-b64c90405bb1",
+              "timeZoneId": "India Standard Time",
+              "activeDays": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "effectiveFrom": "2026-10-22",
+              "effectiveTo": null,
+              "plannedWindows": [
+                {
+                  "startsAtLocal": "07:30:00",
+                  "endsAtLocal": "16:00:00",
+                  "startDayOffset": 0
+                },
+                {
+                  "startsAtLocal": "16:00:00",
+                  "endsAtLocal": "00:00:00",
+                  "startDayOffset": 0
+                },
+                {
+                  "startsAtLocal": "00:00:00",
+                  "endsAtLocal": "07:30:00",
+                  "startDayOffset": 1
+                }
+              ],
+              "breakWindows": []
+            },
+            {
+              "assignmentId": "DEWAS-SR-MOXA001-PLANNED-20261025",
+              "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+              "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+              "productionLineId": "6b29db4d-c43d-4002-bc1f-06351e83af1a",
+              "timeZoneId": "India Standard Time",
+              "activeDays": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "effectiveFrom": "2026-10-25",
+              "effectiveTo": null,
+              "plannedWindows": [
+                {
+                  "startsAtLocal": "07:30:00",
+                  "endsAtLocal": "16:00:00",
+                  "startDayOffset": 0
+                },
+                {
+                  "startsAtLocal": "16:00:00",
+                  "endsAtLocal": "00:00:00",
+                  "startDayOffset": 0
+                },
+                {
+                  "startsAtLocal": "00:00:00",
+                  "endsAtLocal": "07:30:00",
+                  "startDayOffset": 1
+                }
+              ],
+              "breakWindows": [
+                {
+                  "startsAtLocal": "11:30:00",
+                  "endsAtLocal": "12:00:00",
+                  "startDayOffset": 0
+                },
+                {
+                  "startsAtLocal": "20:00:00",
+                  "endsAtLocal": "20:30:00",
+                  "startDayOffset": 0
+                },
+                {
+                  "startsAtLocal": "03:30:00",
+                  "endsAtLocal": "04:00:00",
+                  "startDayOffset": 1
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
