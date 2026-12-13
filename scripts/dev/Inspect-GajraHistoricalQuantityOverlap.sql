@@ -21,7 +21,9 @@ ORDER BY p.SupervisorSourcePosition, f.Position;
 -- Include facts without source identifiers: absence of a source ID is not proof of absence of quantity.
 SELECT f.MachineId, f.MetricInputKey, f.Unit, COUNT_BIG(*) AS FactCount,
        COUNT_BIG(f.SourceQuantityEvidenceId) AS WithSourceIdentity,
-       SUM(f.MetricValue) AS DiagnosticValueSum
+       COUNT_BIG(TRY_CONVERT(decimal(28,12), f.MetricValue)) AS NumericValueCount,
+       COUNT_BIG(f.MetricValue) - COUNT_BIG(TRY_CONVERT(decimal(28,12), f.MetricValue)) AS NonNumericValueCount,
+       SUM(TRY_CONVERT(decimal(28,12), f.MetricValue)) AS DiagnosticValueSum
 FROM dbo.MetricInputFact f
 WHERE f.MachineId IN ('677b030b-1ede-4a67-82ae-6a494791357f',
                       'bfa0dc97-9a68-45ed-b189-1dacb7d863f0')
