@@ -119,7 +119,9 @@ internal static class MachineAuthorization
             await using var db = new SqlConnection(connection);
             await db.OpenAsync(http.RequestAborted);
             await using var cmd = new SqlCommand("""
-                SELECT m.MachineId FROM dbo.OrganizationMachine m
+                SELECT m.MachineId, c.CompanyId, s.SiteId, d.DepartmentId,
+                       l.ProductionLineId, m.DisplayName, l.DisplayName
+                FROM dbo.OrganizationMachine m
                 JOIN dbo.OrganizationProductionLine l ON l.ProductionLineId=m.ProductionLineId
                 JOIN dbo.OrganizationDepartment d ON d.DepartmentId=l.DepartmentId
                 JOIN dbo.OrganizationSite s ON s.SiteId=d.SiteId
@@ -135,8 +137,14 @@ internal static class MachineAuthorization
             cmd.Parameters.Add("@version", System.Data.SqlDbType.UniqueIdentifier).Value = version;
             var ids = new List<Guid>();
             await using var reader = await cmd.ExecuteReaderAsync(http.RequestAborted);
-            while (await reader.ReadAsync(http.RequestAborted)) ids.Add(reader.GetGuid(0));
-            return Results.Ok(new { enforced = true, machineIds = ids });
+            var organization = new List<FactoryConnect.Persistence.SqlServer.DashboardOrganizationMachine>();
+            while (await reader.ReadAsync(http.RequestAborted))
+            {
+                ids.Add(reader.GetGuid(0));
+                organization.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2),
+                    reader.GetGuid(3), reader.GetGuid(4), reader.GetString(5), reader.GetString(6)));
+            }
+            return Results.Ok(new { enforced = true, machineIds = ids, organization });
         }
         catch (SqlException) { return Results.Problem(statusCode: 503); }
     }
