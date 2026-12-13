@@ -39,12 +39,11 @@ public sealed record PlanningRuntimeSnapshotPayload(
         ArgumentNullException.ThrowIfNull(Lines);
         ArgumentNullException.ThrowIfNull(Snapshot);
         var domainLines = new HashSet<string>(StringComparer.Ordinal);
-        var organizationLines = new HashSet<Guid>();
         foreach (var line in Lines)
         {
             if (line.OrganizationLineId == Guid.Empty || string.IsNullOrWhiteSpace(line.DomainLineId) ||
-                !domainLines.Add(line.DomainLineId) || !organizationLines.Add(line.OrganizationLineId))
-                throw new ArgumentException("Line identity mappings must be nonempty and one-to-one.");
+                !domainLines.Add(line.DomainLineId))
+                throw new ArgumentException("Each operational line must map to exactly one nonempty organization line.");
         }
 
         Snapshot.Validate();
