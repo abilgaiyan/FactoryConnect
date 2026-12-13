@@ -35,6 +35,26 @@ public sealed class EdgeAcquisitionInventoryLoaderTests
             EdgeAcquisitionInventoryLoader.LoadAsync(configuration, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData("Api", "Edge")]
+    [InlineData("Edge", "Api")]
+    public async Task InventoryActivationIsIndependentAndFailsClosed(string selected, string other)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [$"{selected}:SqlAcquisitionInventoryEnabled"] = "true",
+            ["MTConnect:MachineId"] = "00000000-0000-0000-0000-000000000001",
+            ["MTConnect:BaseUri"] = "http://localhost:5001",
+            ["MTConnect:DeviceKey"] = "test",
+            ["MTConnect:FromSequence"] = "1",
+            ["MTConnect:PollingInterval"] = "00:00:01"
+        }).Build();
+        Assert.Single(MtConnectMachineInventory.FromConfiguration(configuration).Machines);
+        Assert.Null(await EdgeAcquisitionInventoryLoader.LoadAsync(configuration, CancellationToken.None, other));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            EdgeAcquisitionInventoryLoader.LoadAsync(configuration, CancellationToken.None, selected));
+    }
+
     [Fact]
     public void SelectedSqlInventoryCannotFallBackToValidLegacyMachine()
     {
