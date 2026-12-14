@@ -24,7 +24,7 @@ param(
     [string]$ConnectionStringEnvironmentVariable,
     [string]$OeeProcessingSettingsPath,
     [switch]$SqlOeeProcessing,
-    [guid]$OrganizationSiteId,
+    [guid]$OrganizationSiteId = [guid]::Empty,
     [string]$PlanningBusinessDate
 )
 
@@ -223,7 +223,6 @@ if ($startOeeProcessing) {
         foreach ($key in @('SqlAcquisitionInventoryEnabled','SqlPlanningEnabled','SqlSignalMastersEnabled','SqlQuantityMastersEnabled','SqlProductionContextsEnabled')) {
             $edgeEnvironment["Edge__$key"] = 'true'
         }
-        $edgeEnvironment['Edge__OrganizationSiteId'] = $OrganizationSiteId.ToString()
         $edgeEnvironment['Edge__SqlPlanningBusinessDate'] = [string]$PlanningBusinessDate
         $edgeEnvironment['Edge__AcquisitionOnly'] = 'false'
         $edgeEnvironment['MTConnect__PollingInterval'] = '00:00:01'
