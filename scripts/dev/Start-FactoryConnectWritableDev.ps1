@@ -437,9 +437,11 @@ try {
         if ($EnableDowntimeReasonAdministration) {
             $dashboardEnvironment['SupervisorLocalDowntimeReasons__EnableGateway'] = 'true'
         }
-        # Only advertise reporting sources explicitly selected for this development database.
-        # Do not fabricate a roster or silently select the placeholder development machine.
-        if ($null -ne (Get-Variable -Name settings -ErrorAction SilentlyContinue)) {
+        # SQL mode discovers authorized reporting sources from the API, never from local JSON.
+        $dashboardEnvironment['Dashboard__SqlReportingSourcesEnabled'] = $SqlOeeProcessing.ToString().ToLowerInvariant()
+        if ($SqlOeeProcessing) {
+            $dashboardEnvironment['Administration__EnforceMachineAccess'] = 'true'
+        } elseif ($null -ne (Get-Variable -Name settings -ErrorAction SilentlyContinue)) {
             $sourcesProperty = $settings.PSObject.Properties['ReportingSources']
             if ($null -ne $sourcesProperty -and $null -ne $sourcesProperty.Value) {
                 $sourceIndex = 0
