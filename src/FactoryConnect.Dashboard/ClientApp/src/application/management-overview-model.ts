@@ -2,13 +2,16 @@ import { validateRangeSelection } from './date-range-reporting.ts';
 import { fleetMachines, type FleetMachine, type FleetAttempt } from './fleet-status.ts';
 import type { DashboardRuntimeSource } from './runtime-configuration.ts';
 import { isProductionDaySelection } from './production-day-reporting.ts';
-export interface OverviewSelection { day: string; site: string; line: string; machine: string }
+export interface OverviewSelection { day: string; site: string; line: string; machine: string; company?: string; plant?: string; department?: string; organizationLine?: string }
 export function overviewSelection(search: string, sources: readonly DashboardRuntimeSource[]): OverviewSelection {
     const query = new URLSearchParams(search);
-    for (const key of query.keys()) if (!['day', 'site', 'line', 'machine'].includes(key) || query.getAll(key).length !== 1) throw new Error('Invalid overview selection.');
-    const selection = { day: query.get('day') ?? '', site: query.get('site') ?? '', line: query.get('line') ?? '', machine: (query.get('machine') ?? '').toLowerCase() };
+    for (const key of query.keys()) if (!['day', 'site', 'line', 'machine', 'company', 'plant', 'department', 'organizationLine'].includes(key) || query.getAll(key).length !== 1) throw new Error('Invalid overview selection.');
+    const selection: OverviewSelection = { day: query.get('day') ?? '', site: query.get('site') ?? '', line: query.get('line') ?? '', machine: (query.get('machine') ?? '').toLowerCase() };
+    for (const key of ['company', 'plant', 'department', 'organizationLine'] as const) {
+        if (query.has(key)) selection[key] = query.get(key) ?? '';
+    }
     if (selection.day && !isProductionDaySelection(selection.day)) throw new Error('Select a valid production day.');
-    if ((selection.site || selection.line || selection.machine) && !selectedMachines(selection, sources).length) throw new Error('Selection does not match a configured machine.');
+    if ((selection.site || selection.line || selection.machine || selection.company || selection.plant || selection.department || selection.organizationLine) && !selectedMachines(selection, sources).length) throw new Error('Selection does not match a configured machine.');
     if (selection.day) validateRangeSelection(selection.day, selection.day, selectedMachines(selection, sources).reduce((count, machine) => count + machine.sources.length, 0));
     return selection;
 }
@@ -18,7 +21,13 @@ export function overviewSearch(selection: OverviewSelection): string {
     return query.size ? `?${query}` : '';
 }
 export function selectedMachines(selection: OverviewSelection, sources: readonly DashboardRuntimeSource[]): FleetMachine[] {
-    return fleetMachines(sources).filter(m => m.sources.some(s => (!selection.site || s.siteId === selection.site) && (!selection.line || s.productionLineId === selection.line)) && (!selection.machine || m.machineId === selection.machine));
+    return fleetMachines(sources).filter(m => m.sources.some(s => (!selection.site || s.siteId === selection.site) && (!selection.line || s.productionLineId === selection.line) && matchesOrganization(selection, s)) && (!selection.machine || m.machineId === selection.machine));
+}
+export function matchesOrganization(selection: OverviewSelection, source: DashboardRuntimeSource): boolean {
+    return (!selection.company || source.organization?.companyId === selection.company) &&
+        (!selection.plant || source.organization?.siteId === selection.plant) &&
+        (!selection.department || source.organization?.departmentId === selection.department) &&
+        (!selection.organizationLine || source.organization?.productionLineId === selection.organizationLine);
 }
 export function usableState(attempt: FleetAttempt | undefined, conflict = false): string | undefined {
     const response = attempt?.request === 'success' ? attempt.current : undefined;
