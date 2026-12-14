@@ -22,7 +22,10 @@ param(
     [ValidateRange(1024,65535)][int]$ApiPort = 5080,
     [ValidateRange(1024,65535)][int]$DashboardPort = 5090,
     [string]$ConnectionStringEnvironmentVariable,
-    [string]$OeeProcessingSettingsPath
+    [string]$OeeProcessingSettingsPath,
+    [switch]$SqlOeeProcessing,
+    [guid]$OrganizationSiteId,
+    [string]$PlanningBusinessDate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -192,21 +195,39 @@ if ($EnableSupervisorAuthoritativeProduction -and (-not $EnableSupervisorEntries
     throw 'Supervisor authoritative production requires writable SQL, supervisor entries and reviews.'
 }
 
+# SQL-backed offline processing does not require a legacy machine settings file.
+if ($SqlOeeProcessing) {
+    if ($ApiOnly) { throw 'SQL OEE processing cannot be combined with ApiOnly.' }
+    if ($OrganizationSiteId -eq [guid]::Empty) { throw 'SQL OEE processing requires OrganizationSiteId.' }
+    if ([string]::IsNullOrWhiteSpace($PlanningBusinessDate)) { throw 'SQL OEE processing requires an explicit PlanningBusinessDate (yyyy-MM-dd).' }
+    $null = [datetime]::ParseExact($PlanningBusinessDate, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+    if (-not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath)) { throw 'SQL OEE processing cannot be combined with legacy OEE settings.' }
+}
 # Discover the local configuration once; explicit paths remain authoritative.
-if (-not $PSBoundParameters.ContainsKey('OeeProcessingSettingsPath') -and
+if (-not $SqlOeeProcessing -and -not $PSBoundParameters.ContainsKey('OeeProcessingSettingsPath') -and
     [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath) -and $EnableSupervisorAuthoritativeProduction) {
     $defaultOeeSettings = Join-Path $PSScriptRoot 'oee-processing.settings.json'
     if (Test-Path -LiteralPath $defaultOeeSettings -PathType Leaf) {
         $OeeProcessingSettingsPath = $defaultOeeSettings
     }
 }
-$startOeeProcessing = -not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath)
-if ($startOeeProcessing -and -not [IO.Path]::IsPathRooted($OeeProcessingSettingsPath)) {
+$startOeeProcessing = $SqlOeeProcessing -or -not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath)
+if ($startOeeProcessing -and -not $SqlOeeProcessing -and -not [IO.Path]::IsPathRooted($OeeProcessingSettingsPath)) {
     $OeeProcessingSettingsPath = Join-Path $PSScriptRoot $OeeProcessingSettingsPath
 }
 $edgeEnvironment = @{}
 if ($startOeeProcessing) {
     if (-not $EnableSupervisorAuthoritativeProduction) { throw 'OEE processing requires supervisor authoritative publication.' }
+    if ($SqlOeeProcessing) {
+        foreach ($key in @('SqlAcquisitionInventoryEnabled','SqlPlanningEnabled','SqlSignalMastersEnabled','SqlQuantityMastersEnabled','SqlProductionContextsEnabled')) {
+            $edgeEnvironment["Edge__$key"] = 'true'
+        }
+        $edgeEnvironment['Edge__OrganizationSiteId'] = $OrganizationSiteId.ToString()
+        $edgeEnvironment['Edge__SqlPlanningBusinessDate'] = $PlanningBusinessDate
+        $edgeEnvironment['Edge__AcquisitionOnly'] = 'false'
+        $edgeEnvironment['MTConnect__PollingInterval'] = '00:00:01'
+        $edgeEnvironment['OperationalMetrics__EvaluationPolicyId'] = 'availability-scope-containment/1'
+    } else {
     $edgeSettings = Get-Content -LiteralPath $OeeProcessingSettingsPath -Raw | ConvertFrom-Json
     if ($null -eq $edgeSettings -or $edgeSettings -isnot [pscustomobject] -or
         @($edgeSettings.PSObject.Properties).Count -eq 0) {
@@ -218,6 +239,7 @@ if ($startOeeProcessing) {
             throw 'OEE processing settings must contain only supported flattened runtime configuration strings.'
         }
         $edgeEnvironment[$property.Name] = $property.Value
+    }
     }
     $edgeEnvironment['Persistence__Provider'] = 'SqlServer'
     $edgeEnvironment['PersistenceProviders__SqlServer__ConnectionString'] = $connectionString
