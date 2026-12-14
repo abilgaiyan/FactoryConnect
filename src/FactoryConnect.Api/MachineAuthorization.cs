@@ -121,7 +121,8 @@ internal static class MachineAuthorization
             await using var cmd = new SqlCommand("""
                 SELECT m.MachineId, c.CompanyId, s.SiteId, d.DepartmentId,
                        l.ProductionLineId, m.DisplayName, l.DisplayName,
-                       c.DisplayName, s.DisplayName, d.DisplayName
+                       c.DisplayName, s.DisplayName, d.DisplayName,
+                       m.ProductionContextPayload, m.ProductionContextCommissionedByUserId, m.ProductionContextCommissionedAtUtc
                 FROM dbo.OrganizationMachine m
                 JOIN dbo.OrganizationProductionLine l ON l.ProductionLineId=m.ProductionLineId
                 JOIN dbo.OrganizationDepartment d ON d.DepartmentId=l.DepartmentId
@@ -139,6 +140,7 @@ internal static class MachineAuthorization
             var ids = new List<Guid>();
             await using var reader = await cmd.ExecuteReaderAsync(http.RequestAborted);
             var organization = new List<object>();
+            var reportingSources = new List<object>();
             while (await reader.ReadAsync(http.RequestAborted))
             {
                 ids.Add(reader.GetGuid(0));
@@ -149,8 +151,26 @@ internal static class MachineAuthorization
                     displayName = reader.GetString(5), lineName = reader.GetString(6),
                     companyName = reader.GetString(7), siteName = reader.GetString(8), departmentName = reader.GetString(9)
                 });
+                if (config.GetValue<bool>("Api:SqlAcquisitionInventoryEnabled") &&
+                    (!reader.IsDBNull(10) || !reader.IsDBNull(11) || !reader.IsDBNull(12)))
+                {
+                    if (reader.IsDBNull(10) || reader.IsDBNull(11) || reader.IsDBNull(12))
+                        return Results.Problem(statusCode: 503, title: "Incomplete reporting context commissioning");
+                    var payload = FactoryConnect.Persistence.SqlServer.ProductionContextMasterPayload.Deserialize(reader.GetString(10));
+                    if (payload.MachineId != reader.GetGuid(0) || payload.OrganizationCompanyId != reader.GetGuid(1) ||
+                        payload.OrganizationSiteId != reader.GetGuid(2) || payload.OrganizationLineId != reader.GetGuid(4))
+                        return Results.Problem(statusCode: 503, title: "Reporting context ownership mismatch");
+                    reportingSources.Add(new
+                    {
+                        machineId = payload.MachineId,
+                        siteId = payload.SiteId,
+                        productionLineId = payload.LineId,
+                        displayName = reader.GetString(5),
+                        groupName = reader.GetString(6)
+                    });
+                }
             }
-            return Results.Ok(new { enforced = true, machineIds = ids, organization });
+            return Results.Ok(new { enforced = true, machineIds = ids, organization, reportingSources });
         }
         catch (SqlException) { return Results.Problem(statusCode: 503); }
     }
