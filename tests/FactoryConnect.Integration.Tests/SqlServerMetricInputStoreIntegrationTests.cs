@@ -206,17 +206,28 @@ public sealed class SqlServerMetricInputStoreIntegrationTests :
         var inputs = operands.Select((operand, index) =>
         {
             var original = CreateAppend(machine, $"supervisor-fact-{index}", operand.Item2, index);
+            var firstShift = index < 3;
+            var starts = new DateTimeOffset(2026, 10, 28, firstShift ? 2 : 10, firstShift ? 0 : 30, 0, TimeSpan.Zero);
+            var ends = starts.AddMinutes(firstShift ? 510 : 480);
+            var shift = new ShiftId(firstShift ? "SHIFT-1" : "SHIFT-2");
+            var schedule = new ShiftScheduleAssignmentId(firstShift
+                ? "DEWAS-SR-GG003-0730-SHIFT-1" : "DEWAS-SR-GG003-0730-SHIFT-2");
             return new DurableMetricInputAppend(
                 original.StreamId,
                 original.Fact with
                 {
+                    ShiftId = shift,
+                    ShiftScheduleAssignmentId = schedule,
+                    StartsAtUtc = ends.AddTicks(-1),
+                    EndsAtUtc = ends.AddTicks(-1),
                     Key = operand.Item1,
                     Unit = "count",
                     SourceQuantityEvidenceId = new ProductionQuantityEvidenceId(
                         index < 3 ? "supervisor-publication:dba33da8-72ec-4e7a-b42f-0b82c3006f8d"
                             : "supervisor-publication:a0a7c191-526f-4ead-a8bc-4079ae5a39ef"),
                 },
-                original.ShiftOccurrenceId, original.ProductionDayId);
+                new ShiftOccurrenceId(original.Fact.SiteId, schedule, shift, starts, ends),
+                new ProductionDayId(original.Fact.SiteId, new DateOnly(2026, 10, 28)));
         }).ToArray();
         foreach (var input in inputs)
             await store.AppendAsync(input, CancellationToken.None);
