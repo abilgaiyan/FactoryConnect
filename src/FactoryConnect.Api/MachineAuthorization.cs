@@ -122,12 +122,19 @@ internal static class MachineAuthorization
                 SELECT m.MachineId, c.CompanyId, s.SiteId, d.DepartmentId,
                        l.ProductionLineId, m.DisplayName, l.DisplayName,
                        c.DisplayName, s.DisplayName, d.DisplayName,
-                       m.ProductionContextPayload, m.ProductionContextCommissionedByUserId, m.ProductionContextCommissionedAtUtc
+                       m.ProductionContextPayload, m.ProductionContextCommissionedByUserId, m.ProductionContextCommissionedAtUtc,
+                       p.ProcessorKey
                 FROM dbo.OrganizationMachine m
                 JOIN dbo.OrganizationProductionLine l ON l.ProductionLineId=m.ProductionLineId
                 JOIN dbo.OrganizationDepartment d ON d.DepartmentId=l.DepartmentId
                 JOIN dbo.OrganizationSite s ON s.SiteId=d.SiteId
                 JOIN dbo.OrganizationCompany c ON c.CompanyId=s.CompanyId
+                LEFT JOIN dbo.MetricInputStream stream ON stream.MachineId=m.MachineId AND stream.StreamKey=N'metric-inputs'
+                LEFT JOIN dbo.MetricAggregationProcessor a ON a.MetricInputStreamRowId=stream.MetricInputStreamRowId
+                    AND a.ProcessorKey=N'metric-aggregation:'+LOWER(CONVERT(nvarchar(36),m.MachineId))
+                LEFT JOIN dbo.OperationalMetricProjectionProcessor p ON p.MetricAggregationProcessorRowId=a.MetricAggregationProcessorRowId
+                    AND p.MetricInputStreamRowId=stream.MetricInputStreamRowId
+                    AND p.ProcessorKey=N'operational-metrics:'+LOWER(CONVERT(nvarchar(36),m.MachineId))+N':builtins-v1-availability-containment-v1'
                 CROSS JOIN dbo.LocalUser u
                 WHERE u.UserId=@user AND u.IsActive=1 AND u.SessionVersion=@version
                   AND m.IsActive=1 AND l.IsActive=1 AND d.IsActive=1 AND s.IsActive=1 AND c.IsActive=1
@@ -160,9 +167,11 @@ internal static class MachineAuthorization
                     if (payload.MachineId != reader.GetGuid(0) || payload.OrganizationCompanyId != reader.GetGuid(1) ||
                         payload.OrganizationSiteId != reader.GetGuid(2) || payload.OrganizationLineId != reader.GetGuid(4))
                         return Results.Problem(statusCode: 503, title: "Reporting context ownership mismatch");
+                    if (reader.IsDBNull(13)) continue;
                     reportingSources.Add(new
                     {
                         machineId = payload.MachineId,
+                        processorId = reader.GetString(13),
                         siteId = payload.SiteId,
                         productionLineId = payload.LineId,
                         displayName = reader.GetString(5),
