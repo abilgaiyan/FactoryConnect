@@ -18,6 +18,7 @@ public enum OperationalMetricEvaluationReasonCode
     DependencyUnavailable,
     DependencyInsufficientEvidence,
     RunningOutsidePlannedProduction = 6,
+    ResultOutsideDomain = 7,
 }
 
 public sealed record OperationalMetricAggregateSourceIdentity
