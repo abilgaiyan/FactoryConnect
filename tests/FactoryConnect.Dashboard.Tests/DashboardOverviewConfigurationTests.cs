@@ -148,6 +148,64 @@ public sealed class DashboardOverviewConfigurationTests
         }
     }
 
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("empty")]
+    [InlineData("missing")]
+    [InlineData("unauthorized")]
+    [InlineData("duplicate")]
+    public async Task SqlDiscoveryDoesNotFallBackToConfiguredSources(string scenario)
+    {
+        var values = CreateSources(2);
+        values["Dashboard:SqlReportingSourcesEnabled"] = "true";
+        values["Administration:EnforceMachineAccess"] = "true";
+        var id = GuidFromIndex(1);
+        var organization = new[] { new
+        {
+            machineId = id, companyId = GuidFromIndex(10), siteId = GuidFromIndex(11),
+            departmentId = GuidFromIndex(12), productionLineId = GuidFromIndex(13),
+            displayName = "SQL machine", lineName = "SQL line"
+        } };
+        var source = new
+        {
+            machineId = scenario == "unauthorized" ? GuidFromIndex(2) : id,
+            processorId = "durable-processor", siteId = "historical-site",
+            productionLineId = "historical-line", displayName = "Discovered machine", groupName = "Discovered line"
+        };
+        var reportingSources = scenario switch
+        {
+            "missing" => null,
+            "empty" => new[] { source }.Take(0).ToArray(),
+            "duplicate" => new[] { source, source },
+            _ => new[] { source }
+        };
+        var payload = JsonSerializer.Serialize(new { enforced = true, machineIds = new[] { id }, organization, reportingSources });
+        await using var factory = CreateFactory(values).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<IHttpClientFactory>(new OrganizationScopeFactory(payload))));
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/dashboard/config");
+        if (scenario is "missing" or "unauthorized" or "duplicate")
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            return;
+        }
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+        var sources = document.RootElement.GetProperty("sources").EnumerateArray().ToArray();
+        if (scenario == "empty")
+        {
+            Assert.Empty(sources);
+            return;
+        }
+        var result = Assert.Single(sources);
+        Assert.Equal(id, result.GetProperty("machineId").GetGuid());
+        Assert.Equal("durable-processor", result.GetProperty("processorId").GetString());
+        Assert.Equal("historical-site", result.GetProperty("siteId").GetString());
+        Assert.Equal("historical-line", result.GetProperty("productionLineId").GetString());
+        Assert.Equal("SQL machine", result.GetProperty("displayName").GetString());
+        Assert.Equal("SQL line", result.GetProperty("groupName").GetString());
+    }
+
     private sealed class OrganizationScopeFactory(string payload) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new(new OrganizationScopeHandler(payload));
