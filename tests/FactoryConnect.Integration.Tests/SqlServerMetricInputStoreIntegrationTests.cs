@@ -192,6 +192,57 @@ public sealed class SqlServerMetricInputStoreIntegrationTests :
         Assert.NotEqual(results[0].StreamId, results[1].StreamId);
     }
 
+    [Fact]
+    public async Task SupervisorQuantityReplayPreservesSixPositionsAndExactOperands()
+    {
+        var machine = NewMachineId();
+        var store = new SqlServerMetricInputStore(_fixture.ConnectionString);
+        var operands = new[]
+        {
+            ("quantity.good", 118m), ("quantity.part-count-increment", 120m),
+            ("quantity.rejected", 2m), ("quantity.good", 120m),
+            ("quantity.part-count-increment", 123m), ("quantity.rejected", 3m),
+        };
+        var inputs = operands.Select((operand, index) =>
+        {
+            var original = CreateAppend(machine, $"supervisor-fact-{index}", operand.Item2, index);
+            return new DurableMetricInputAppend(
+                original.StreamId,
+                original.Fact with
+                {
+                    Key = operand.Item1,
+                    Unit = "count",
+                    SourceQuantityEvidenceId = new ProductionQuantityEvidenceId(
+                        index < 3 ? "supervisor-publication:dba33da8-72ec-4e7a-b42f-0b82c3006f8d"
+                            : "supervisor-publication:a0a7c191-526f-4ead-a8bc-4079ae5a39ef"),
+                },
+                original.ShiftOccurrenceId, original.ProductionDayId);
+        }).ToArray();
+        foreach (var input in inputs)
+            await store.AppendAsync(input, CancellationToken.None);
+
+        var request = new MetricInputReadRequest(MetricInputStreamId.ForMachine(machine), null, 20);
+        var before = await store.ReadAsync(request, CancellationToken.None);
+        var restarted = new SqlServerMetricInputStore(_fixture.ConnectionString);
+        foreach (var input in inputs.Reverse())
+            await restarted.AppendAsync(input, CancellationToken.None);
+
+        var after = await restarted.ReadAsync(request, CancellationToken.None);
+        Assert.Equal(6, after.Facts.Count);
+        Assert.Equal(before.Facts.ToArray(), after.Facts.ToArray());
+        Assert.Equal(243m, after.Facts.Where(x => x.Fact.Key == "quantity.part-count-increment").Sum(x => x.Fact.Value));
+        Assert.Equal(238m, after.Facts.Where(x => x.Fact.Key == "quantity.good").Sum(x => x.Fact.Value));
+        Assert.Equal(5m, after.Facts.Where(x => x.Fact.Key == "quantity.rejected").Sum(x => x.Fact.Value));
+
+        var first = inputs[0];
+        var conflict = new DurableMetricInputAppend(first.StreamId,
+            first.Fact with { Value = 119m }, first.ShiftOccurrenceId, first.ProductionDayId);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await restarted.AppendAsync(conflict, CancellationToken.None));
+        var final = await restarted.ReadAsync(request, CancellationToken.None);
+        Assert.Equal(after.Facts.ToArray(), final.Facts.ToArray());
+    }
+
     private static MachineId NewMachineId() => new(Guid.NewGuid());
 
     private static DurableMetricInputAppend CreateAppend(
