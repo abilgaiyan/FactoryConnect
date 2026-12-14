@@ -120,7 +120,8 @@ internal static class MachineAuthorization
             await db.OpenAsync(http.RequestAborted);
             await using var cmd = new SqlCommand("""
                 SELECT m.MachineId, c.CompanyId, s.SiteId, d.DepartmentId,
-                       l.ProductionLineId, m.DisplayName, l.DisplayName
+                       l.ProductionLineId, m.DisplayName, l.DisplayName,
+                       c.DisplayName, s.DisplayName, d.DisplayName
                 FROM dbo.OrganizationMachine m
                 JOIN dbo.OrganizationProductionLine l ON l.ProductionLineId=m.ProductionLineId
                 JOIN dbo.OrganizationDepartment d ON d.DepartmentId=l.DepartmentId
@@ -137,12 +138,17 @@ internal static class MachineAuthorization
             cmd.Parameters.Add("@version", System.Data.SqlDbType.UniqueIdentifier).Value = version;
             var ids = new List<Guid>();
             await using var reader = await cmd.ExecuteReaderAsync(http.RequestAborted);
-            var organization = new List<FactoryConnect.Persistence.SqlServer.DashboardOrganizationMachine>();
+            var organization = new List<object>();
             while (await reader.ReadAsync(http.RequestAborted))
             {
                 ids.Add(reader.GetGuid(0));
-                organization.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2),
-                    reader.GetGuid(3), reader.GetGuid(4), reader.GetString(5), reader.GetString(6)));
+                organization.Add(new
+                {
+                    machineId = reader.GetGuid(0), companyId = reader.GetGuid(1), siteId = reader.GetGuid(2),
+                    departmentId = reader.GetGuid(3), productionLineId = reader.GetGuid(4),
+                    displayName = reader.GetString(5), lineName = reader.GetString(6),
+                    companyName = reader.GetString(7), siteName = reader.GetString(8), departmentName = reader.GetString(9)
+                });
             }
             return Results.Ok(new { enforced = true, machineIds = ids, organization });
         }
