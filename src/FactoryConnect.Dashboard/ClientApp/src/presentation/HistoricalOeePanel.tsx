@@ -6,7 +6,9 @@ type Report = { siteId: string; from: string; through: string; expectedOccurrenc
   quality: number | null; oee: number | null; scope: string };
 export function HistoricalOeePanel({ rows, from, through }: { rows: readonly RangeRow[]; from: string; through: string }) {
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<{ attempt: number; reports?: Report[]; error?: string }>();
+  const [state, setState] = useState<{ attempt: number; key: string; reports?: Report[]; error?: string }>();
+  const key = JSON.stringify([from, through, rows.map(r => ({machineId:r.source.machineId,
+    processorId:r.source.processorId, siteId:r.source.siteId, businessDate:r.day}))]);
   const eligible = selectedDays(from, through).length <= 31 && rows.length > 0 &&
     rows.length <= 3100 && new Set(rows.map(r => r.source.machineId.toLowerCase())).size <= 100;
   useEffect(() => {
@@ -32,21 +34,21 @@ export function HistoricalOeePanel({ rows, from, through }: { rows: readonly Ran
               [r.availability,r.quality,r.oee].some(v => v !== null && v > 1) ||
               (r.qualifiedOccurrences !== r.expectedOccurrences && [r.availability,r.performance,r.quality,r.oee].some(v => v !== null))))
           throw new Error("Historical response does not match selection or coverage");
-        if (!controller.signal.aborted) setState({attempt,reports});
+        if (!controller.signal.aborted) setState({attempt,key,reports});
       } catch (error) {
-        if (!controller.signal.aborted) setState({attempt,error:error instanceof Error ? error.message : "Request failed"});
+        if (!controller.signal.aborted) setState({attempt,key,error:error instanceof Error ? error.message : "Request failed"});
       }
     })();
     return () => controller.abort();
-  }, [attempt, eligible, rows, from, through]);
-  const current = state?.attempt === attempt ? state : undefined;
+  }, [attempt, eligible, key]);
+  const current = eligible && state?.attempt === attempt && state.key === key ? state : undefined;
   return <section aria-label="Historical weighted OEE">
     <h2>Weighted period OEE — selected machines</h2>
     <p>Calculated from qualified shift operands, not averages of daily percentages. Daily trends and period totals are separate reads.</p>
     {!eligible && <p>Weighted totals require at most 31 days and 100 machines.</p>}
     <button type="button" disabled={!eligible || (!!attempt && !current)} onClick={() => setAttempt(n => n + 1)}>
       {attempt ? "Refresh weighted OEE" : "Load weighted OEE"}</button>
-    {!!attempt && !current && <p role="status">Loading weighted OEE…</p>}
+    {eligible && !!attempt && !current && <p role="status">Loading weighted OEE…</p>}
     {current?.error && <p role="alert">Weighted OEE unavailable: {current.error}</p>}
     {current?.reports?.map(r => <article key={r.siteId}><h3>Site {r.siteId}</h3>
       <p>{r.from} through {r.through}: {r.qualifiedOccurrences} of {r.expectedOccurrences} qualified shift occurrences.</p>

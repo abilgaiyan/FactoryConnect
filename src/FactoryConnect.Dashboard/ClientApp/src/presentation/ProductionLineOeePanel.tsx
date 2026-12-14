@@ -23,10 +23,11 @@ const metrics = ["availability", "performance", "quality", "oee"] as const;
 export function ProductionLineOeePanel({ sources, level = "line" }: { readonly sources: readonly Source[]; readonly level?: "line" | "factory" }) {
   const heading = level === "factory" ? "Factory aggregate OEE" : "Production line aggregate OEE";
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ attempt: number; key: string; rows?: Line[]; error?: string }>();
+  const [result, setResult] = useState<{ attempt: number; key: string; level: "line" | "factory"; rows?: Line[]; error?: string }>();
   const key = JSON.stringify(sources);
+  const eligible = sources.length > 0 && sources.length <= 100;
   useEffect(() => {
-    if (!attempt) return;
+    if (!attempt || !eligible) return;
     const controller = new AbortController();
     void (async () => {
       try {
@@ -47,25 +48,25 @@ export function ProductionLineOeePanel({ sources, level = "line" }: { readonly s
           (row.qualifiedOccurrences === row.expectedOccurrences || metrics.every(metric => row[metric] === null))))
           throw new Error("Invalid aggregate OEE response.");
         if (new Set(rows.map(row => JSON.stringify([row.siteId, row.businessDate, level === "line" ? row.productionLineId : null]))).size !== rows.length) throw new Error("Duplicate aggregate results.");
-        if (!controller.signal.aborted) setResult({ attempt, key, rows });
+        if (!controller.signal.aborted) setResult({ attempt, key, level, rows });
       } catch (error) {
-        if (!controller.signal.aborted) setResult({ attempt, key, error: error instanceof Error ? error.message : "Aggregate OEE request failed." });
+        if (!controller.signal.aborted) setResult({ attempt, key, level, error: error instanceof Error ? error.message : "Aggregate OEE request failed." });
       }
     })();
     return () => controller.abort();
-  }, [attempt, key, level]);
-  const current = result?.attempt === attempt && result.key === key ? result : undefined;
+  }, [attempt, key, level, eligible]);
+  const current = eligible && result?.attempt === attempt && result.key === key && result.level === level ? result : undefined;
   return <section aria-label={heading}>
     <h3>{heading}</h3>
     <p className="report-scope-note">Selected machines, all shifts for the production day. Not a verified complete {level === "factory" ? "factory" : "line"} inventory.</p>
-    <button type="button" disabled={sources.length === 0 || sources.length > 100 || (!!attempt && !current)}
+    <button type="button" disabled={!eligible || (!!attempt && !current)}
       onClick={() => setAttempt(value => value + 1)}>{(attempt ? "Refresh " : "Load ") + level + " OEE"}</button>
     {sources.length > 100 && <p>Select at most 100 machines.</p>}
-    {!!attempt && !current && <p role="status">Loading {level} OEE…</p>}
+    {eligible && !!attempt && !current && <p role="status">Loading {level} OEE…</p>}
     {current?.error && <p role="alert">{current.error}</p>}
     {current?.rows?.length === 0 && <p>No aggregate results available.</p>}
     {current?.rows?.map(row => <article key={JSON.stringify([row.siteId, row.businessDate, row.productionLineId])}>
-      <h4>{level === "line" ? row.productionLineId + " · " : ""}{row.siteId}</h4>
+      <h4>{level === "line" ? row.productionLineId + " · " : ""}{row.siteId} · {row.businessDate}</h4>
       <p>{row.qualifiedOccurrences} of {row.expectedOccurrences} shift occurrences qualified</p>
       <dl>{metrics.map(metric => <div key={metric}>
         <dt>{metric === "oee" ? "OEE" : metric[0]!.toUpperCase() + metric.slice(1)}</dt>
