@@ -199,8 +199,9 @@ if ($EnableSupervisorAuthoritativeProduction -and (-not $EnableSupervisorEntries
 if ($SqlOeeProcessing) {
     if ($ApiOnly) { throw 'SQL OEE processing cannot be combined with ApiOnly.' }
     if ($OrganizationSiteId -eq [guid]::Empty) { throw 'SQL OEE processing requires OrganizationSiteId.' }
-    if ([string]::IsNullOrWhiteSpace($PlanningBusinessDate)) { throw 'SQL OEE processing requires an explicit PlanningBusinessDate (yyyy-MM-dd).' }
-    $null = [datetime]::ParseExact($PlanningBusinessDate, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+    if (-not [string]::IsNullOrWhiteSpace($PlanningBusinessDate)) {
+        $null = [datetime]::ParseExact($PlanningBusinessDate, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+    }
     if (-not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath)) { throw 'SQL OEE processing cannot be combined with legacy OEE settings.' }
 }
 # Discover the local configuration once; explicit paths remain authoritative.
@@ -223,7 +224,7 @@ if ($startOeeProcessing) {
             $edgeEnvironment["Edge__$key"] = 'true'
         }
         $edgeEnvironment['Edge__OrganizationSiteId'] = $OrganizationSiteId.ToString()
-        $edgeEnvironment['Edge__SqlPlanningBusinessDate'] = $PlanningBusinessDate
+        $edgeEnvironment['Edge__SqlPlanningBusinessDate'] = [string]$PlanningBusinessDate
         $edgeEnvironment['Edge__AcquisitionOnly'] = 'false'
         $edgeEnvironment['MTConnect__PollingInterval'] = '00:00:01'
         $edgeEnvironment['OperationalMetrics__EvaluationPolicyId'] = 'availability-scope-containment/1'
