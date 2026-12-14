@@ -67,7 +67,7 @@ internal static class OperationalMetricDependencySnapshotV2Codec
         var status = r.U8(); if (status > 2) throw new InvalidDataException("Invalid V2 status.");
         var value = r.OptionalDecimal(); var unit = r.String();
         OperationalMetricEvaluationReasonCode? reason = null;
-        if (r.Present()) { var tag = r.U8(); if (tag > 6) throw new InvalidDataException("Invalid V2 reason."); reason = (OperationalMetricEvaluationReasonCode)tag; }
+        if (r.Present()) { var tag = r.U8(); if (tag > 7) throw new InvalidDataException("Invalid V2 reason."); reason = (OperationalMetricEvaluationReasonCode)tag; }
         var reasonOperand = r.OptionalString(); var cut = ContainmentStructures.ReadCut(r);
         var authority = ReadAuthority(r);
         ContainmentWitnessDocument? witness = null;

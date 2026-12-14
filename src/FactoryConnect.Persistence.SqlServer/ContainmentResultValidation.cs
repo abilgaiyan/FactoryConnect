@@ -55,7 +55,6 @@ internal static class ContainmentResultValidation
             var failure = d.Dependencies.FirstOrDefault(static child => child.Result.Status != OperationalMetricEvaluationStatus.Calculated);
             if (failure is null)
             {
-                Require(d, OperationalMetricEvaluationStatus.Calculated, null, null);
                 // Fixed built-ins are a two-level tree. Recompute logical factors
                 // from their complete decimal operands, not rounded child values.
                 var logicalProduct = 1m;
@@ -66,7 +65,13 @@ internal static class ContainmentResultValidation
                         throw new InvalidDataException("Calculated OEE child lacks complete operands.");
                     logicalProduct *= child.Components[0].Value / child.Components[1].Value;
                 }
-                if (logicalProduct < 0 || logicalProduct > 1 || d.Value != decimal.Round(logicalProduct,
+                if (logicalProduct < 0 || logicalProduct > 1)
+                {
+                    Require(d, OperationalMetricEvaluationStatus.Unavailable, OperationalMetricEvaluationReasonCode.ResultOutsideDomain, null);
+                    return;
+                }
+                Require(d, OperationalMetricEvaluationStatus.Calculated, null, null);
+                if (d.Value != decimal.Round(logicalProduct,
                         definition.PrecisionPolicy.DurableDecimalScale, definition.PrecisionPolicy.RoundingMode))
                     throw new InvalidDataException("V2 OEE contradicts its unrounded factors or domain.");
             }

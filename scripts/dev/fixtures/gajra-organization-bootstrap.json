@@ -1,0 +1,61 @@
+{
+  "companies": [
+    {
+      "id": "93e3762f-82c3-41ad-8d86-12e0d9ade8dd",
+      "parentId": null,
+      "code": "GG",
+      "displayName": "Gajra Gear",
+      "isActive": true
+    }
+  ],
+  "sites": [
+    {
+      "id": "5a659ad2-df76-44a1-90a6-b1da6381fb7d",
+      "parentId": "93e3762f-82c3-41ad-8d86-12e0d9ade8dd",
+      "code": "DWX",
+      "displayName": "Station Road Dewas",
+      "isActive": true
+    },
+    {
+      "id": "44a241ec-c150-48d3-b310-5d7b2030f7ce",
+      "parentId": "93e3762f-82c3-41ad-8d86-12e0d9ade8dd",
+      "code": "Shipra",
+      "displayName": "Shipra new plant",
+      "isActive": true
+    }
+  ],
+  "departments": [
+    {
+      "id": "c3821eda-bb1e-4a85-82f5-dee9067bf2eb",
+      "parentId": "5a659ad2-df76-44a1-90a6-b1da6381fb7d",
+      "code": "PRD",
+      "displayName": "Production",
+      "isActive": true
+    }
+  ],
+  "productionLines": [
+    {
+      "id": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+      "parentId": "c3821eda-bb1e-4a85-82f5-dee9067bf2eb",
+      "code": "001",
+      "displayName": "Line - 1",
+      "isActive": true
+    }
+  ],
+  "machines": [
+    {
+      "id": "677b030b-1ede-4a67-82ae-6a494791357f",
+      "parentId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+      "code": "GG-003",
+      "displayName": "GG-003",
+      "isActive": true
+    },
+    {
+      "id": "bfa0dc97-9a68-45ed-b189-1dacb7d863f0",
+      "parentId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+      "code": "MOXA-001",
+      "displayName": "MOXA-001",
+      "isActive": true
+    }
+  ]
+}

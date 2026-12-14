@@ -1,4 +1,6 @@
 using FactoryConnect.Abstractions;
+using FactoryConnect.Core;
+using FactoryConnect.Edge;
 using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Data.SqlClient;
 
@@ -198,6 +200,136 @@ public sealed class SqlServerAcquisitionEvidenceIntegrationTests
         Assert.Equal(read.AcceptedBefore,replay.Record!.AcceptedBefore);
         Assert.Equal(read.AcceptedThrough,replay.Record.AcceptedThrough);
         Assert.Equal(2L,await f.Count());
+    }
+
+    [Fact]
+    public async Task CncDiscoveryReturnsExactBoundedChainIncludingEmptyPublication()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var first = AcquisitionEvidenceCodecTests.Batch();
+        await f.Store.CommitAsync(first);
+        var stream = first.Checkpoint.StreamId;
+        var empty = new ObservationIngestionBatch(first.Checkpoint, first.Checkpoint, [],
+            first.SuccessfulContactTime.AddSeconds(1), new(Guid.NewGuid(), first.Checkpoint.NextSequence, 1, 10, []));
+        await f.Store.CommitAsync(empty);
+        var last = AcquisitionEvidenceCodecTests.Batch(stream, expected: first.Checkpoint, requested: 10, next: 20);
+        await f.Store.CommitAsync(last);
+        var firstId = (await f.Read(first)).Record!.Identity;
+        var emptyId = (await f.Read(empty)).Record!.Identity;
+        var lastId = (await f.Read(last)).Record!.Identity;
+        var discovery = new SqlServerCncPublicationDiscovery(f.Database.ConnectionString);
+        Assert.Equal(new[] { firstId }, await discovery.FindAsync(stream, new(1), new(2), 1));
+        Assert.Equal(new[] { lastId }, await discovery.FindAsync(stream, new(3), new(4), 1));
+        Assert.Equal(new[] { firstId, emptyId, lastId }, await discovery.FindAsync(stream, new(2), new(3), 3));
+        Assert.Empty(await discovery.FindAsync(stream, new(2), new(3), 2));
+        Assert.Empty(await discovery.FindAsync(stream, new(1), new(5), 3));
+        Assert.Empty(await discovery.FindAsync(new ObservationStreamId(MachineId.New(), stream.StreamKey), new(1), new(2), 3));
+        Assert.Empty(await discovery.FindAsync(new ObservationStreamId(stream.MachineId, "foreign"), new(1), new(2), 3));
+        await Assert.ThrowsAsync<ArgumentException>(() => discovery.FindAsync(stream, new(3), new(2), 3));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => discovery.FindAsync(stream, new(1), new(2), 0));
+        Assert.Equal(3L, await f.Count());
+        Assert.Equal(last.Checkpoint, await f.Store.ReadCheckpointAsync(stream));
+
+        // Deliberately corrupt only the isolated test database to exercise ambiguous coverage.
+        await f.Execute("UPDATE dbo.AcquisitionEvidencePublication SET AcceptedBefore=1 WHERE PublicationOrdinal=3;");
+        Assert.Empty(await discovery.FindAsync(stream, new(2), new(3), 3));
+    }
+
+    [Fact]
+    public async Task CncQualifierChecksRetainedEndpointsAndRejectsRecoveryAndCorruption()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var first = AcquisitionEvidenceCodecTests.Batch();
+        await f.Store.CommitAsync(first);
+        var stream = first.Checkpoint.StreamId;
+        var second = AcquisitionEvidenceCodecTests.Batch(stream, expected: first.Checkpoint, requested: 10, next: 20);
+        await f.Store.CommitAsync(second);
+        var recovery = new AcquisitionRecoveryEvidence(AcquisitionRecoveryReason.OutOfRange, 1, 1, 20, 30, "gap", "v1");
+        var third = AcquisitionEvidenceCodecTests.Batch(stream, expected: second.Checkpoint, requested: 30, next: 40, recoveries: [recovery]);
+        await f.Store.CommitAsync(third);
+        var rows = (await f.Store.ReadAsync(new(stream, null, 10))).Observations;
+        Assert.Equal(6, rows.Count);
+        var qualifier = new SqlServerCncContinuityQualifier(
+            new SqlServerCncPublicationDiscovery(f.Database.ConnectionString),
+            new SqlServerAcquisitionEvidenceReader(f.Database.ConnectionString), f.Store);
+        Assert.True(await qualifier.VerifyAsync(rows[0], rows[1], 1));
+        Assert.True(await qualifier.VerifyAsync(rows[1], rows[2], 2));
+        Assert.False(await qualifier.VerifyAsync(rows[1], rows[2], 1));
+        Assert.False(await qualifier.VerifyAsync(rows[3], rows[4], 2));
+        Assert.False(await qualifier.VerifyAsync(rows[1], rows[0], 2));
+        await f.Execute("UPDATE dbo.MachineObservation SET Address=N'changed' WHERE Position=2;");
+        Assert.False(await qualifier.VerifyAsync(rows[0], rows[1], 1));
+        await f.Execute("DELETE dbo.MachineObservation WHERE Position=3;");
+        Assert.False(await qualifier.VerifyAsync(rows[1], rows[2], 2));
+        Assert.Equal(3L, await f.Count());
+        Assert.Equal(third.Checkpoint, await f.Store.ReadCheckpointAsync(stream));
+    }
+
+    [Fact]
+    public async Task CncReaderAndSqlRuntimeCommitProgressAndRestartWithoutDuplicateFacts()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var stream = new ObservationStreamId(MachineId.New(), "mtconnect:CNC");
+        var quantity = new ObservationStreamId(stream.MachineId, "cnc-quantity");
+        var start = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        var batch = new ObservationIngestionBatch(null, new ObservationCheckpoint(stream, 1, 6),
+            [Counter(1, "100"), Counter(2, "103"), Counter(3, "103"), Counter(4, "105"), Counter(5, "105")],
+            start.AddSeconds(6), new(Guid.NewGuid(), 1, 1, 5, []));
+        await f.Store.CommitAsync(batch);
+        var scope = new ProductionContextProcessingScope
+        {
+            MachineId = stream.MachineId, StreamId = stream, CompanyId = new("company"),
+            SiteId = new("site"), ProductionLineId = new("line")
+        };
+        var contexts = new InMemoryProductionContextReader([new ProductionContextAssignment
+        {
+            Id = new("context"), MachineId = scope.MachineId, CompanyId = scope.CompanyId,
+            SiteId = scope.SiteId, ProductionLineId = scope.ProductionLineId,
+            EffectiveFrom = start.AddHours(-1), EffectiveTo = start.AddHours(1)
+        }]);
+        var shifts = new ShiftOccurrenceResolver(new InMemoryShiftScheduleReader([new ShiftScheduleAssignment
+        {
+            Id = new("assignment"), CompanyId = scope.CompanyId, SiteId = scope.SiteId,
+            ProductionLineId = scope.ProductionLineId, TimeZoneId = new("UTC"), ShiftId = new("shift"),
+            Name = "Day", StartsAtLocal = new(8, 0), EndsAtLocal = new(16, 0), EffectiveFrom = new(2026, 1, 1)
+        }]));
+        var binding = new CncQuantityCounterBinding(stream.MachineId.Value, stream.StreamKey, "mtconnect", "count", "part_count");
+        var processor = new ObservationProcessorId("cnc-test");
+        var store = new SqlServerProductionContextProcessingStore(f.Database.ConnectionString);
+        var first = await Reader().ReadProgressAsync(quantity, null, 3, CancellationToken.None);
+        var firstFact = Assert.Single(first.Evidence);
+        Assert.Equal(3, firstFact.Evidence.PartCountIncrement);
+        Assert.Null(firstFact.Evidence.GoodQuantity);
+        Assert.Null(firstFact.Evidence.RejectedQuantity);
+        Assert.Equal(firstFact.Evidence.Id, Assert.Single((await Reader().ReadProgressAsync(quantity, null, 3, CancellationToken.None)).Evidence).Evidence.Id);
+        Assert.Equal(3, await Runtime().RunCycleAsync());
+        Assert.Equal(new ObservationPosition(3), (await store.ReadCheckpointAsync(processor, quantity, CancellationToken.None))!.Position);
+        var second = await Reader().ReadProgressAsync(quantity, new(3), 3, CancellationToken.None);
+        Assert.Equal(2, Assert.Single(second.Evidence).Evidence.PartCountIncrement);
+
+        await f.Execute("CREATE TRIGGER dbo.FailCncFact ON dbo.MetricInputFact AFTER INSERT AS THROW 51000, 'injected CNC failure', 1;");
+        await Assert.ThrowsAsync<SqlException>(() => Runtime().RunCycleAsync());
+        Assert.Equal(new ObservationPosition(3), (await store.ReadCheckpointAsync(processor, quantity, CancellationToken.None))!.Position);
+        await f.Execute("DROP TRIGGER dbo.FailCncFact;");
+        Assert.Equal(2, await Runtime().RunCycleAsync());
+        Assert.Equal(new ObservationPosition(5), (await store.ReadCheckpointAsync(processor, quantity, CancellationToken.None))!.Position);
+        Assert.Equal(0, await Runtime().RunCycleAsync());
+        await using var connection = new SqlConnection(f.Database.ConnectionString);
+        await connection.OpenAsync();
+        await using var count = new SqlCommand("SELECT COUNT_BIG(*) FROM dbo.MetricInputFact;", connection);
+        Assert.Equal(2L, (long)(await count.ExecuteScalarAsync())!);
+        Assert.Equal(batch.Checkpoint, await f.Store.ReadCheckpointAsync(stream));
+
+        SequencedMachineObservation Counter(ulong sequence, string value) => new(sequence, new MachineObservation
+        {
+            MachineId = stream.MachineId, Source = "mtconnect", Address = "count", Type = SignalType.Enumeration,
+            Value = value, Quality = ObservationQuality.Good, Timestamp = start.AddSeconds(sequence)
+        });
+        CncProductionQuantityEvidenceReader Reader() => new(binding, quantity, scope, f.Store,
+            new SqlServerCncBaselineReader(f.Database.ConnectionString, f.Store),
+            new SqlServerCncContinuityQualifier(new(f.Database.ConnectionString), new SqlServerAcquisitionEvidenceReader(f.Database.ConnectionString), f.Store),
+            contexts, shifts);
+        ProductionQuantityFactProcessingRuntime Runtime() => new(processor, Reader(), shifts, store, quantity, 3);
     }
 
     private sealed class Fixture : IAsyncDisposable

@@ -47,18 +47,38 @@ public sealed class ProductionQuantityFactProcessingRuntime
     {
         await RestoreCheckpointAsync(cancellationToken);
 
-        var batch = await _reader.ReadAsync(
-            _streamId,
-            _checkpoint?.Position,
-            _batchSize,
-            cancellationToken);
-
-        if (batch.Count == 0)
+        IReadOnlyList<DurableProductionQuantityEvidence> batch;
+        ObservationPosition? acceptedThrough;
+        int processedCount;
+        if (_reader is IProgressiveProductionQuantityEvidenceReader progressive)
         {
-            return 0;
+            var progress = await progressive.ReadProgressAsync(
+                _streamId, _checkpoint?.Position, _batchSize, cancellationToken);
+            ArgumentNullException.ThrowIfNull(progress);
+            batch = progress.Evidence;
+            ArgumentNullException.ThrowIfNull(batch);
+            acceptedThrough = progress.AcceptedThrough;
+            processedCount = progress.ProcessedCount;
+            if (progress.StreamId != _streamId || processedCount < 0 ||
+                processedCount > _batchSize || batch.Count > processedCount ||
+                (processedCount == 0 && acceptedThrough != _checkpoint?.Position) ||
+                (processedCount > 0 && (acceptedThrough is null ||
+                    (_checkpoint is not null && acceptedThrough <= _checkpoint.Position))))
+                throw new InvalidDataException("Invalid quantity processing progress.");
+        }
+        else
+        {
+            batch = await _reader.ReadAsync(
+                _streamId, _checkpoint?.Position, _batchSize, cancellationToken);
+            processedCount = batch.Count;
+            acceptedThrough = batch.Count == 0 ? _checkpoint?.Position : batch[^1].Position;
         }
 
         ValidateBatch(batch);
+        if (batch.Count > 0 && (acceptedThrough is null || batch[^1].Position > acceptedThrough))
+            throw new InvalidDataException("Quantity evidence exceeds qualified progress.");
+        if (processedCount == 0)
+            return 0;
 
         var metricFacts = new List<DurableMetricInputFact>();
         var metricInputs = new List<DurableMetricInputAppend>();
@@ -86,7 +106,7 @@ public sealed class ProductionQuantityFactProcessingRuntime
         var nextCheckpoint = new ObservationProcessingCheckpoint(
             ProcessorId,
             _streamId,
-            batch[^1].Position);
+            acceptedThrough!);
 
         await _store.CommitAsync(
             new ProductionContextProcessingCommit
@@ -101,7 +121,7 @@ public sealed class ProductionQuantityFactProcessingRuntime
             cancellationToken);
 
         _checkpoint = nextCheckpoint;
-        return batch.Count;
+        return processedCount;
     }
 
     private async Task<ShiftOccurrence> ResolveOccurrenceAsync(

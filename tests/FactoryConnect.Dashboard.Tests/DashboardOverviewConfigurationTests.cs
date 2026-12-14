@@ -102,6 +102,124 @@ public sealed class DashboardOverviewConfigurationTests
         Assert.DoesNotContain("factory-server", json, StringComparison.Ordinal);
     }
 
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AuthorizedOrganizationGroupingPreservesReportingKeys(bool restricted, bool inconsistent)
+    {
+        var values = CreateSources(2);
+        values["Administration:EnforceMachineAccess"] = "true";
+        var ids = restricted ? new[] { GuidFromIndex(1) } : new[] { GuidFromIndex(1), GuidFromIndex(2) };
+        var organization = (inconsistent ? ids.Take(1) : ids.AsEnumerable()).Select(id => new
+        {
+            machineId = id,
+            companyId = GuidFromIndex(10),
+            siteId = GuidFromIndex(11),
+            departmentId = GuidFromIndex(12),
+            productionLineId = GuidFromIndex(13),
+            displayName = id == GuidFromIndex(1) ? "GG-003" : "MOXA-001",
+            lineName = "Line - 1"
+        }).ToArray();
+        var payload = JsonSerializer.Serialize(new { enforced = true, machineIds = ids, organization });
+        await using var factory = CreateFactory(values).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<IHttpClientFactory>(new OrganizationScopeFactory(payload))));
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/dashboard/config");
+        if (inconsistent)
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            return;
+        }
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+        var sources = document.RootElement.GetProperty("sources").EnumerateArray().ToArray();
+        Assert.Equal(ids.Length, sources.Length);
+        for (var index = 0; index < sources.Length; index++)
+        {
+            var source = sources[index];
+            Assert.Equal(ids[index], source.GetProperty("machineId").GetGuid());
+            Assert.Equal(index == 0 ? "GG-003" : "MOXA-001", source.GetProperty("displayName").GetString());
+            Assert.Equal("Line - 1", source.GetProperty("groupName").GetString());
+            Assert.Equal($"processor-{index + 1:D2}", source.GetProperty("processorId").GetString());
+            Assert.Equal($"site-{index + 1:D2}", source.GetProperty("siteId").GetString());
+            Assert.Equal($"production-line-{index + 1:D2}", source.GetProperty("productionLineId").GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("empty")]
+    [InlineData("missing")]
+    [InlineData("unauthorized")]
+    [InlineData("duplicate")]
+    public async Task SqlDiscoveryDoesNotFallBackToConfiguredSources(string scenario)
+    {
+        var values = CreateSources(2);
+        values["Dashboard:SqlReportingSourcesEnabled"] = "true";
+        values["Administration:EnforceMachineAccess"] = "true";
+        var id = GuidFromIndex(1);
+        var organization = new[] { new
+        {
+            machineId = id, companyId = GuidFromIndex(10), siteId = GuidFromIndex(11),
+            departmentId = GuidFromIndex(12), productionLineId = GuidFromIndex(13),
+            displayName = "SQL machine", lineName = "SQL line"
+        } };
+        var source = new
+        {
+            machineId = scenario == "unauthorized" ? GuidFromIndex(2) : id,
+            processorId = "durable-processor", siteId = "historical-site",
+            productionLineId = "historical-line", displayName = "Discovered machine", groupName = "Discovered line"
+        };
+        var reportingSources = scenario switch
+        {
+            "missing" => null,
+            "empty" => new[] { source }.Take(0).ToArray(),
+            "duplicate" => new[] { source, source },
+            _ => new[] { source }
+        };
+        var payload = JsonSerializer.Serialize(new { enforced = true, machineIds = new[] { id }, organization, reportingSources });
+        await using var factory = CreateFactory(values).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<IHttpClientFactory>(new OrganizationScopeFactory(payload))));
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/dashboard/config");
+        if (scenario is "missing" or "unauthorized" or "duplicate")
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            return;
+        }
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+        var sources = document.RootElement.GetProperty("sources").EnumerateArray().ToArray();
+        if (scenario == "empty")
+        {
+            Assert.Empty(sources);
+            return;
+        }
+        var result = Assert.Single(sources);
+        Assert.Equal(id, result.GetProperty("machineId").GetGuid());
+        Assert.Equal("durable-processor", result.GetProperty("processorId").GetString());
+        Assert.Equal("historical-site", result.GetProperty("siteId").GetString());
+        Assert.Equal("historical-line", result.GetProperty("productionLineId").GetString());
+        Assert.Equal("SQL machine", result.GetProperty("displayName").GetString());
+        Assert.Equal("SQL line", result.GetProperty("groupName").GetString());
+    }
+
+    private sealed class OrganizationScopeFactory(string payload) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(new OrganizationScopeHandler(payload));
+    }
+
+    private sealed class OrganizationScopeHandler(string payload) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json")
+            });
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(Dictionary<string, string?> values) =>
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>

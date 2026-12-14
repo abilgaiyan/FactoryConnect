@@ -21,6 +21,18 @@ internal static class SqlMigrationExecutionBatches
             foreach (var batch in publicationBatches) SqlMigrationLexicalPolicy.Validate(batch, migration.TransactionPolicy);
             return publicationBatches;
         }
+        if (migration.MigrationId == 63)
+        {
+            if (migration.Name != "OperationalMetricDomainOutcome" ||
+                migration.ResourceName != SqlMigrationCatalog.ResourcePrefix + "063_OperationalMetricDomainOutcome.sql" ||
+                migration.TransactionPolicy != SqlMigrationTransactionPolicy.EngineOwned)
+                throw new InvalidDataException("Migration 063 does not match its reviewed execution identity.");
+            var domainBatches = migration.CanonicalSql.ReplaceLineEndings("\n").Split("\n" + Marker + "\n", StringSplitOptions.None);
+            if (domainBatches.Length != 2 || domainBatches.Any(string.IsNullOrWhiteSpace))
+                throw new InvalidDataException("Migration 063 requires exactly two nonempty compilation batches.");
+            foreach (var batch in domainBatches) SqlMigrationLexicalPolicy.Validate(batch, migration.TransactionPolicy);
+            return domainBatches;
+        }
         if (migration.MigrationId != 21)
         {
             if (migration.CanonicalSql.Contains(Marker, StringComparison.Ordinal))

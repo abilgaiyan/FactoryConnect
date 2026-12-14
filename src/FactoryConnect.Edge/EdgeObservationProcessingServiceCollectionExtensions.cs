@@ -3,6 +3,7 @@ using FactoryConnect.Abstractions;
 using FactoryConnect.Core;
 using FactoryConnect.Core.Machines;
 using FactoryConnect.Infrastructure;
+using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -27,7 +28,8 @@ public static class EdgeObservationProcessingServiceCollectionExtensions
     public static IServiceCollection AddFactoryConnectObservationProcessing(
         this IServiceCollection services,
         IConfiguration configuration,
-        IReadOnlyList<ObservationStreamId> streamIds)
+        IReadOnlyList<ObservationStreamId> streamIds,
+        IReadOnlyList<MachineSignalMasterPayload>? signalMasters = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -62,9 +64,35 @@ public static class EdgeObservationProcessingServiceCollectionExtensions
         var options = new ObservationProcessingRuntimeOptions(
             batchSize,
             pollingInterval);
-        var mappings = ReadMappingConfigurations(section, streams);
-        var executionNormalizations = ReadExecutionNormalizations(section, mappings);
-        var moxaNormalizations = ReadMoxaStatusNormalizations(section, mappings);
+        Dictionary<ObservationStreamId, MachineSignalMappingConfiguration> mappings;
+        Dictionary<ObservationStreamId, (string Source, string Address)> executionNormalizations;
+        Dictionary<ObservationStreamId, (string Source, string Address)> moxaNormalizations;
+        if (signalMasters is null)
+        {
+            mappings = ReadMappingConfigurations(section, streams);
+            executionNormalizations = ReadExecutionNormalizations(section, mappings);
+            moxaNormalizations = ReadMoxaStatusNormalizations(section, mappings);
+        }
+        else
+        {
+            mappings = [];
+            executionNormalizations = [];
+            moxaNormalizations = [];
+            foreach (var master in signalMasters)
+            {
+                var stream = streams.SingleOrDefault(candidate =>
+                    candidate.MachineId.Value == master.MachineId &&
+                    string.Equals(candidate.StreamKey, master.StreamKey, StringComparison.Ordinal));
+                if (stream is null || !mappings.TryAdd(stream, master.ToDomain()))
+                    throw new InvalidOperationException("SQL signal master has a foreign or duplicate stream.");
+                if (master.ExecutionNormalization is { } execution)
+                    executionNormalizations.Add(stream, (execution.Source, execution.Address));
+                if (master.MoxaStatusNormalization is { } moxa)
+                    moxaNormalizations.Add(stream, (moxa.Source, moxa.Address));
+            }
+            if (mappings.Count != streams.Length)
+                throw new InvalidOperationException("SQL signal masters must cover every registered observation stream.");
+        }
         var demoCanonicalInputs = bool.TryParse(
             configuration["DemoCanonicalInputs:Enabled"], out var demoEnabled) && demoEnabled;
         if (demoCanonicalInputs && (executionNormalizations.Count != 0 || moxaNormalizations.Count != 0))

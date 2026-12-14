@@ -22,7 +22,10 @@ param(
     [ValidateRange(1024,65535)][int]$ApiPort = 5080,
     [ValidateRange(1024,65535)][int]$DashboardPort = 5090,
     [string]$ConnectionStringEnvironmentVariable,
-    [string]$OeeProcessingSettingsPath
+    [string]$OeeProcessingSettingsPath,
+    [switch]$SqlOeeProcessing,
+    [guid]$OrganizationSiteId = [guid]::Empty,
+    [string]$PlanningBusinessDate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,7 +38,8 @@ if (Test-Path -LiteralPath $settingsPath) {
         SqlInstance = 'SqlInstance'; Database = 'Database';
         UiPort = 'UiPort'; ApiPort = 'ApiPort'; DashboardPort = 'DashboardPort';
         Gg003DeviceKey = 'Gg003DeviceKey'; MoxaDeviceKey = 'MoxaDeviceKey';
-        ConnectionStringEnvironmentVariable = 'ConnectionStringEnvironmentVariable'; OeeProcessingSettingsPath = 'OeeProcessingSettingsPath'
+        ConnectionStringEnvironmentVariable = 'ConnectionStringEnvironmentVariable'; OeeProcessingSettingsPath = 'OeeProcessingSettingsPath';
+        OrganizationSiteId = 'OrganizationSiteId'; PlanningBusinessDate = 'PlanningBusinessDate'
     }
     foreach ($name in $settingsMap.Keys) {
         if (-not $PSBoundParameters.ContainsKey($name)) {
@@ -45,7 +49,7 @@ if (Test-Path -LiteralPath $settingsPath) {
             }
         }
     }
-    foreach ($name in @('Dashboard','ApiOnly','DevUi','ApplyPendingMigrations','SeparateServiceWindows','EnableSupervisorEntries','EnableSupervisorAuthoritativeProduction','EnableSupervisorShiftTargets','EnableSupervisorIdealCycles','EnablePartMaster','EnableOperationMaster','EnableSupervisorReviews','EnableCncShiftPreview','EnableDowntimeReasonAdministration')) {
+    foreach ($name in @('SqlOeeProcessing','Dashboard','ApiOnly','DevUi','ApplyPendingMigrations','SeparateServiceWindows','EnableSupervisorEntries','EnableSupervisorAuthoritativeProduction','EnableSupervisorShiftTargets','EnableSupervisorIdealCycles','EnablePartMaster','EnableOperationMaster','EnableSupervisorReviews','EnableCncShiftPreview','EnableDowntimeReasonAdministration')) {
         if (-not $PSBoundParameters.ContainsKey($name)) {
             $property = $settings.PSObject.Properties[$name]
             if ($null -ne $property -and $null -ne $property.Value) {
@@ -192,21 +196,38 @@ if ($EnableSupervisorAuthoritativeProduction -and (-not $EnableSupervisorEntries
     throw 'Supervisor authoritative production requires writable SQL, supervisor entries and reviews.'
 }
 
+# SQL-backed offline processing does not require a legacy machine settings file.
+if ($SqlOeeProcessing) {
+    if ($ApiOnly) { throw 'SQL OEE processing cannot be combined with ApiOnly.' }
+    if (-not [string]::IsNullOrWhiteSpace($PlanningBusinessDate)) {
+        $null = [datetime]::ParseExact($PlanningBusinessDate, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath)) { throw 'SQL OEE processing cannot be combined with legacy OEE settings.' }
+}
 # Discover the local configuration once; explicit paths remain authoritative.
-if (-not $PSBoundParameters.ContainsKey('OeeProcessingSettingsPath') -and
+if (-not $SqlOeeProcessing -and -not $PSBoundParameters.ContainsKey('OeeProcessingSettingsPath') -and
     [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath) -and $EnableSupervisorAuthoritativeProduction) {
     $defaultOeeSettings = Join-Path $PSScriptRoot 'oee-processing.settings.json'
     if (Test-Path -LiteralPath $defaultOeeSettings -PathType Leaf) {
         $OeeProcessingSettingsPath = $defaultOeeSettings
     }
 }
-$startOeeProcessing = -not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath)
-if ($startOeeProcessing -and -not [IO.Path]::IsPathRooted($OeeProcessingSettingsPath)) {
+$startOeeProcessing = $SqlOeeProcessing -or -not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath)
+if ($startOeeProcessing -and -not $SqlOeeProcessing -and -not [IO.Path]::IsPathRooted($OeeProcessingSettingsPath)) {
     $OeeProcessingSettingsPath = Join-Path $PSScriptRoot $OeeProcessingSettingsPath
 }
 $edgeEnvironment = @{}
 if ($startOeeProcessing) {
     if (-not $EnableSupervisorAuthoritativeProduction) { throw 'OEE processing requires supervisor authoritative publication.' }
+    if ($SqlOeeProcessing) {
+        foreach ($key in @('SqlAcquisitionInventoryEnabled','SqlPlanningEnabled','SqlSignalMastersEnabled','SqlQuantityMastersEnabled','SqlProductionContextsEnabled')) {
+            $edgeEnvironment["Edge__$key"] = 'true'
+        }
+        $edgeEnvironment['Edge__SqlPlanningBusinessDate'] = [string]$PlanningBusinessDate
+        $edgeEnvironment['Edge__AcquisitionOnly'] = 'false'
+        $edgeEnvironment['MTConnect__PollingInterval'] = '00:00:01'
+        $edgeEnvironment['OperationalMetrics__EvaluationPolicyId'] = 'availability-scope-containment/1'
+    } else {
     $edgeSettings = Get-Content -LiteralPath $OeeProcessingSettingsPath -Raw | ConvertFrom-Json
     if ($null -eq $edgeSettings -or $edgeSettings -isnot [pscustomobject] -or
         @($edgeSettings.PSObject.Properties).Count -eq 0) {
@@ -218,6 +239,7 @@ if ($startOeeProcessing) {
             throw 'OEE processing settings must contain only supported flattened runtime configuration strings.'
         }
         $edgeEnvironment[$property.Name] = $property.Value
+    }
     }
     $edgeEnvironment['Persistence__Provider'] = 'SqlServer'
     $edgeEnvironment['PersistenceProviders__SqlServer__ConnectionString'] = $connectionString
@@ -242,6 +264,39 @@ if ($ApplyPendingMigrations -and $updateability -eq 'READ_WRITE') {
 } elseif ($ApplyPendingMigrations) {
     Write-Host 'Database is read-only; skipping migrations. API compatibility verification still applies.'
 }
+# Resolve only a unique active site with a complete acquisition commissioning receipt.
+# Runtime loaders still validate every active machine and all required masters.
+if ($SqlOeeProcessing -and $OrganizationSiteId -eq [guid]::Empty) {
+    $siteConnection = [System.Data.SqlClient.SqlConnection]::new($connectionString)
+    try {
+        $siteConnection.Open()
+        $siteCommand = $siteConnection.CreateCommand()
+        $siteCommand.CommandText = @'
+SELECT DISTINCT s.SiteId
+FROM dbo.OrganizationMachine m
+JOIN dbo.OrganizationProductionLine l ON l.ProductionLineId=m.ProductionLineId
+JOIN dbo.OrganizationDepartment d ON d.DepartmentId=l.DepartmentId
+JOIN dbo.OrganizationSite s ON s.SiteId=d.SiteId
+JOIN dbo.OrganizationCompany c ON c.CompanyId=s.CompanyId
+WHERE m.IsActive=1 AND l.IsActive=1 AND d.IsActive=1 AND s.IsActive=1 AND c.IsActive=1
+AND m.AcquisitionMasterPayload IS NOT NULL
+AND m.AcquisitionCommissionedByUserId IS NOT NULL
+AND m.AcquisitionCommissionedAtUtc IS NOT NULL;
+'@
+        $sites = @()
+        $siteReader = $siteCommand.ExecuteReader()
+        try {
+            while ($siteReader.Read()) { $sites += $siteReader.GetGuid(0) }
+        } finally { $siteReader.Dispose() }
+        if ($sites.Count -ne 1) {
+            throw "SQL OEE processing found $($sites.Count) commissioned sites. Commission a site using ApiOnly or explicitly select OrganizationSiteId when multiple sites exist."
+        }
+        $OrganizationSiteId = $sites[0]
+    } finally { $siteConnection.Dispose() }
+}
+if ($SqlOeeProcessing) {
+    $edgeEnvironment['Edge__OrganizationSiteId'] = $OrganizationSiteId.ToString()
+}
 # Authentication requires an explicitly provisioned local user master.
 $authConnection = [System.Data.SqlClient.SqlConnection]::new($connectionString)
 try {
@@ -256,10 +311,22 @@ Assert-PortAvailable $ApiPort
 if ($startDashboard) { Assert-PortAvailable $DashboardPort }
 if ($DevUi) { Assert-PortAvailable $UiPort }
 Write-Host "Target: $actualServer / $actualDb ($updateability)"
-Write-Host "Current-state inventory: GG-003 ($Gg003DeviceKey), MOXA-001 ($MoxaDeviceKey); no polling enabled."
+if ($SqlOeeProcessing) {
+    Write-Host "SQL-backed inventory: site $OrganizationSiteId; live acquisition disabled."
+} else {
+    Write-Host "Current-state inventory: GG-003 ($Gg003DeviceKey), MOXA-001 ($MoxaDeviceKey); no polling enabled."
+}
 Write-Host 'Building writable local development API (no Edge acquisition host)...'
-& dotnet build $apiProject --nologo
-if ($LASTEXITCODE -ne 0) { throw 'API build failed.' }
+# OpenAPI generation executes API startup during build; keep SQL inventory activation runtime-only.
+$inventoryFlag = 'Api__SqlAcquisitionInventoryEnabled'
+$previousInventoryFlag = [Environment]::GetEnvironmentVariable($inventoryFlag, 'Process')
+try {
+    [Environment]::SetEnvironmentVariable($inventoryFlag, 'false', 'Process')
+    & dotnet build $apiProject --nologo
+    if ($LASTEXITCODE -ne 0) { throw 'API build failed.' }
+} finally {
+    [Environment]::SetEnvironmentVariable($inventoryFlag, $previousInventoryFlag, 'Process')
+}
 if ($startDashboard) {
     Write-Host 'Building Dashboard and React UI (npm ci + npm run build)...'
     & dotnet build $dashboardProject --nologo
@@ -278,16 +345,24 @@ try {
         'PersistenceProviders__SqlServer__ConnectionString' = $connectionString
         'Commissioning__Enabled' = 'true' # Local loopback-only API; CommissioningAccess still rejects remote/forwarded requests.
         'Commissioning__ReadOnlyConnectionString' = $connectionString
-        'MTConnect__Machines__0__MachineId' = '677b030b-1ede-4a67-82ae-6a494791357f'
-        'MTConnect__Machines__0__DeviceKey' = $Gg003DeviceKey
-        'MTConnect__Machines__0__BaseUri' = 'http://127.0.0.1:5000'
-        'MTConnect__Machines__0__FromSequence' = '1'
-        'MTConnect__Machines__0__PollingInterval' = '00:00:01'
-        'MTConnect__Machines__1__MachineId' = 'bfa0dc97-9a68-45ed-b189-1dacb7d863f0'
-        'MTConnect__Machines__1__DeviceKey' = $MoxaDeviceKey
-        'MTConnect__Machines__1__BaseUri' = 'http://127.0.0.1:5000'
-        'MTConnect__Machines__1__FromSequence' = '1'
-        'MTConnect__Machines__1__PollingInterval' = '00:00:01'
+
+    }
+    if ($SqlOeeProcessing) {
+        $apiEnvironment['Api__SqlAcquisitionInventoryEnabled'] = 'true'
+        $apiEnvironment['Api__OrganizationSiteId'] = $OrganizationSiteId.ToString()
+        $apiEnvironment['MTConnect__PollingInterval'] = '00:00:01'
+        $apiEnvironment['Administration__EnforceMachineAccess'] = 'true'
+    } else {
+        $apiEnvironment['MTConnect__Machines__0__MachineId'] = '677b030b-1ede-4a67-82ae-6a494791357f'
+        $apiEnvironment['MTConnect__Machines__0__DeviceKey'] = $Gg003DeviceKey
+        $apiEnvironment['MTConnect__Machines__0__BaseUri'] = 'http://127.0.0.1:5000'
+        $apiEnvironment['MTConnect__Machines__0__FromSequence'] = '1'
+        $apiEnvironment['MTConnect__Machines__0__PollingInterval'] = '00:00:01'
+        $apiEnvironment['MTConnect__Machines__1__MachineId'] = 'bfa0dc97-9a68-45ed-b189-1dacb7d863f0'
+        $apiEnvironment['MTConnect__Machines__1__DeviceKey'] = $MoxaDeviceKey
+        $apiEnvironment['MTConnect__Machines__1__BaseUri'] = 'http://127.0.0.1:5000'
+        $apiEnvironment['MTConnect__Machines__1__FromSequence'] = '1'
+        $apiEnvironment['MTConnect__Machines__1__PollingInterval'] = '00:00:01'
     }
     $apiEnvironment['SupervisorAuthoritativeProduction__EnableWrites'] = if ($EnableSupervisorAuthoritativeProduction) { 'true' } else { 'false' }
     if ($EnableSupervisorAuthoritativeProduction) {
@@ -361,9 +436,11 @@ try {
         if ($EnableDowntimeReasonAdministration) {
             $dashboardEnvironment['SupervisorLocalDowntimeReasons__EnableGateway'] = 'true'
         }
-        # Only advertise reporting sources explicitly selected for this development database.
-        # Do not fabricate a roster or silently select the placeholder development machine.
-        if ($null -ne (Get-Variable -Name settings -ErrorAction SilentlyContinue)) {
+        # SQL mode discovers authorized reporting sources from the API, never from local JSON.
+        $dashboardEnvironment['Dashboard__SqlReportingSourcesEnabled'] = $SqlOeeProcessing.ToString().ToLowerInvariant()
+        if ($SqlOeeProcessing) {
+            $dashboardEnvironment['Administration__EnforceMachineAccess'] = 'true'
+        } elseif ($null -ne (Get-Variable -Name settings -ErrorAction SilentlyContinue)) {
             $sourcesProperty = $settings.PSObject.Properties['ReportingSources']
             if ($null -ne $sourcesProperty -and $null -ne $sourcesProperty.Value) {
                 $sourceIndex = 0

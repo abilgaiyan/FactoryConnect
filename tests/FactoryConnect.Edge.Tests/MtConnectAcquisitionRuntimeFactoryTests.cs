@@ -129,6 +129,36 @@ public sealed class MtConnectAcquisitionRuntimeFactoryTests
     }
 
     [Fact]
+    public async Task CommissionedMasterOptionsResumeExistingStreamRatherThanBootstrap()
+    {
+        var machineId = Guid.NewGuid();
+        var legacyOptions = Options(new MachineId(machineId), fromSequence: 101);
+        var checkpoint = new ObservationCheckpoint(
+            MtConnectObservationStreamId.Create(legacyOptions.MachineId, legacyOptions.DeviceKey),
+            instanceId: 42, nextSequence: 500);
+        var store = new InMemoryObservationIngestionStore();
+        await store.CommitAsync(new ObservationIngestionBatch(
+            null, checkpoint, [], DateTimeOffset.UnixEpoch));
+
+        var master = new MtConnectMachineMaster(machineId, "http://localhost:5000", "CNC-01", 101);
+        var inventory = new MtConnectMachineInventory([master.ToOptions(TimeSpan.FromSeconds(1))]);
+        Assert.Equal(checkpoint.StreamId, Assert.Single(inventory.ActivityStreams));
+        var handler = new SequenceHandler(SampleResponse(instanceId: 42, nextSequence: 511));
+        using var httpClient = new HttpClient(handler);
+        var sink = new RecordingSink();
+        var sessionFactory = new RecordingSessionFactory(new MtConnectSampleClient(httpClient));
+        var factory = CreateFactory(httpClient, store, sessionFactory, sink, Assert.Single(inventory.Machines));
+        var runtime = Assert.IsType<MtConnectAcquisitionRuntime>(await factory.CreateAsync());
+        var result = await runtime.RunCycleAsync();
+
+        Assert.Empty(sessionFactory.Sequences);
+        Assert.Equal((42UL, 500UL), Assert.Single(sessionFactory.RestoredStates));
+        Assert.Equal(checkpoint, Assert.Single(sink.ExpectedCheckpoints));
+        Assert.Equal("http://localhost:5000/sample?from=500", Assert.Single(handler.RequestUris).AbsoluteUri);
+        Assert.Equal(511UL, result.NextSequence);
+    }
+
+    [Fact]
     public async Task CreateAsyncDetectsChangedInstanceAndRecovers()
     {
         var handler = new SequenceHandler(

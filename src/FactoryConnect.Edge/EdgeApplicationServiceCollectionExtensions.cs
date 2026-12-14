@@ -1,4 +1,5 @@
 using FactoryConnect.Persistence;
+using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -8,12 +9,20 @@ public static class EdgeApplicationServiceCollectionExtensions
 {
     public static IServiceCollection AddFactoryConnectEdgeApplication(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        IReadOnlyList<PlanningRuntimeSnapshotPayload>? planningSnapshots = null,
+        MtConnectMachineInventory? sqlInventory = null,
+        IReadOnlyList<MachineSignalMasterPayload>? signalMasters = null,
+        IReadOnlyList<ProductionQuantityMasterPayload>? quantityMasters = null,
+        IReadOnlyList<CncQuantityCounterBinding>? cncBindings = null,
+        IReadOnlyList<ProductionContextMasterPayload>? contextMasters = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
-        var inventory = MtConnectMachineInventory.FromConfiguration(configuration);
+        if (configuration.GetValue<bool>("Edge:SqlAcquisitionInventoryEnabled") && sqlInventory is null)
+            throw new InvalidOperationException("SQL acquisition inventory was selected but not loaded.");
+        var inventory = sqlInventory ?? MtConnectMachineInventory.FromConfiguration(configuration);
 
         services.AddFactoryConnectEdgePersistence(
             configuration,
@@ -33,15 +42,23 @@ public static class EdgeApplicationServiceCollectionExtensions
             return services.AddFactoryConnectMtConnectAcquisition(configuration, inventory);
         }
 
+        if (configuration.GetValue<bool>("Edge:SqlSignalMastersEnabled") && signalMasters is null)
+            throw new InvalidOperationException("SQL signal masters were selected but not loaded.");
         services.AddFactoryConnectObservationProcessing(
             configuration,
-            inventory.ActivityStreams);
+            inventory.ActivityStreams,
+            signalMasters);
         services.AddFactoryConnectCurrentMachineState(
             configuration,
             inventory);
+        if (configuration.GetValue<bool>("Edge:SqlQuantityMastersEnabled") && quantityMasters is null)
+            throw new InvalidOperationException("SQL quantity masters were selected but not loaded.");
+        if (configuration.GetValue<bool>("Edge:SqlProductionContextsEnabled") && contextMasters is null)
+            throw new InvalidOperationException("SQL production contexts were selected but not loaded.");
         services.AddFactoryConnectProductionMetricInputs(
             configuration,
-            inventory.ActivityStreams);
+            inventory.ActivityStreams,
+            planningSnapshots, quantityMasters, cncBindings, contextMasters);
         services.AddFactoryConnectMetricAggregation(
             configuration,
             inventory.MachineIds);

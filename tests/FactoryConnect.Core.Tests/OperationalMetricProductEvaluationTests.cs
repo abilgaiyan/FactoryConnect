@@ -47,6 +47,34 @@ public sealed class OperationalMetricProductEvaluationTests
     }
 
     [Fact]
+    public async Task OutOfDomainOeePreservesDependenciesAndAllowsSubsequentValidEvaluation()
+    {
+        var fixture = CreateFixture();
+        fixture.Reader.Set(MetricInputKeys.ActualProductionTime, 14400m);
+        fixture.Reader.Set(MetricInputKeys.PlannedOperatingTime, 28800m);
+        fixture.Reader.Set(MetricInputKeys.ProductionReferenceTime, 59040m);
+        fixture.Reader.Set(MetricInputKeys.GoodQuantity, 120m);
+        fixture.Reader.Set(MetricInputKeys.ProducedQuantity, 123m);
+
+        var key = Key(fixture, BuiltInOperationalMetricDefinitions.OeeId);
+        var result = await fixture.Evaluator.EvaluateAsync(key, CancellationToken.None);
+
+        Assert.Equal(OperationalMetricEvaluationStatus.Unavailable, result.Status);
+        Assert.Equal(OperationalMetricEvaluationReasonCode.ResultOutsideDomain, result.ReasonCode);
+        Assert.Null(result.Value);
+        Assert.Equal(fixture.Revision, result.SourceRevision);
+        Assert.Equal(3, result.DependencyEvidence.Count);
+        Assert.All(result.DependencyEvidence, evidence =>
+            Assert.Equal(OperationalMetricEvaluationStatus.Calculated, evidence.Evaluation.Status));
+        Assert.Equal(120m / 123m, result.DependencyEvidence[2].Evaluation.Value);
+
+        fixture.Reader.Set(MetricInputKeys.ProductionReferenceTime, 5904m);
+        var corrected = await fixture.Evaluator.EvaluateAsync(key, CancellationToken.None);
+        Assert.Equal(OperationalMetricEvaluationStatus.Calculated, corrected.Status);
+        Assert.Equal(0.2m, decimal.Round(corrected.Value!.Value, 8));
+    }
+
+    [Fact]
     public async Task OeeDoesNotRoundLeafRatiosBeforeProductComposition()
     {
         var fixture = CreateFixture();

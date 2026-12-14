@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "machines": [
+    {
+      "acquisition": {
+        "version": 1,
+        "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+        "baseUri": "http://127.0.0.1:5001",
+        "deviceKey": "DEWAS-SR-GG-003",
+        "fromSequence": 1
+      },
+      "signals": {
+        "version": 1,
+        "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+        "streamKey": "mtconnect:DEWAS-SR-GG-003",
+        "mappings": [
+          {
+            "source": "mtconnect",
+            "address": "DEWAS-SR-GG-003_p1_ctl_exec",
+            "signalKey": "state.running",
+            "type": 0,
+            "invert": false
+          }
+        ],
+        "executionNormalization": {
+          "source": "mtconnect",
+          "address": "DEWAS-SR-GG-003_p1_ctl_exec"
+        },
+        "moxaStatusNormalization": null
+      },
+      "quantity": {
+        "version": 1,
+        "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+        "source": 2,
+        "streamKey": "supervisor-production-quantity"
+      },
+      "counter": null,
+      "context": {
+        "version": 1,
+        "machineId": "677b030b-1ede-4a67-82ae-6a494791357f",
+        "organizationCompanyId": "93e3762f-82c3-41ad-8d86-12e0d9ade8dd",
+        "organizationSiteId": "5a659ad2-df76-44a1-90a6-b1da6381fb7d",
+        "organizationLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+        "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+        "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+        "lineId": "9b6fd59e-8e0f-40c7-9c9a-b64c90405bb1",
+        "activityStreamKey": "mtconnect:DEWAS-SR-GG-003",
+        "productionStartsAt": null,
+        "contexts": [
+          {
+            "assignmentId": "DEWAS-SR-GG003-CONTEXT-20261022",
+            "effectiveFrom": "2026-10-22T07:30:00+05:30",
+            "effectiveTo": null
+          }
+        ]
+      }
+    },
+    {
+      "acquisition": {
+        "version": 1,
+        "machineId": "bfa0dc97-9a68-45ed-b189-1dacb7d863f0",
+        "baseUri": "http://127.0.0.1:5002",
+        "deviceKey": "DEWAS-SR-MOXA-001",
+        "fromSequence": 1
+      },
+      "signals": {
+        "version": 1,
+        "machineId": "bfa0dc97-9a68-45ed-b189-1dacb7d863f0",
+        "streamKey": "mtconnect:DEWAS-SR-MOXA-001",
+        "mappings": [
+          {
+            "source": "mtconnect",
+            "address": "moxa001_status",
+            "signalKey": "state.operational",
+            "type": 6,
+            "invert": false
+          }
+        ],
+        "executionNormalization": null,
+        "moxaStatusNormalization": {
+          "source": "mtconnect",
+          "address": "moxa001_status"
+        }
+      },
+      "quantity": {
+        "version": 1,
+        "machineId": "bfa0dc97-9a68-45ed-b189-1dacb7d863f0",
+        "source": 2,
+        "streamKey": "supervisor-production-quantity"
+      },
+      "counter": null,
+      "context": {
+        "version": 1,
+        "machineId": "bfa0dc97-9a68-45ed-b189-1dacb7d863f0",
+        "organizationCompanyId": "93e3762f-82c3-41ad-8d86-12e0d9ade8dd",
+        "organizationSiteId": "5a659ad2-df76-44a1-90a6-b1da6381fb7d",
+        "organizationLineId": "42baceb6-a987-4237-a95f-261d1cfc6ce8",
+        "companyId": "85beab0d-29fe-4964-9112-679d72d77d69",
+        "siteId": "c697c1a0-43b1-4aa7-9233-64344788cdf7",
+        "lineId": "6b29db4d-c43d-4002-bc1f-06351e83af1a",
+        "activityStreamKey": "mtconnect:DEWAS-SR-MOXA-001",
+        "productionStartsAt": "2026-10-25T02:00:00Z",
+        "contexts": [
+          {
+            "assignmentId": "DEWAS-SR-MOXA001-CONTEXT-20261025",
+            "effectiveFrom": "2026-10-25T07:30:00+05:30",
+            "effectiveTo": null
+          }
+        ]
+      }
+    }
+  ]
+}

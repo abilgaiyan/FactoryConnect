@@ -52,7 +52,8 @@ builder.Services.AddSingleton<IDurableObservationReader>(provider =>
     ?? throw new InvalidOperationException("Selected provider has no raw observation reader."));
 
 var currentStateInventory =
-    MtConnectMachineInventory.FromConfiguration(builder.Configuration);
+    await EdgeAcquisitionInventoryLoader.LoadAsync(builder.Configuration, CancellationToken.None, "Api")
+    ?? MtConnectMachineInventory.FromConfiguration(builder.Configuration);
 builder.Services.AddSingleton(
     CanonicalCurrentStateContinuityPolicies.Preserve);
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
@@ -86,6 +87,14 @@ app.Use(async (context, next) =>
 });
 app.MapLocalAuthentication();
 app.MapAdministrationRoles();
+app.MapPlanningScheduleEndpoints();
+app.MapAcquisitionMasterEndpoints();
+app.MapMachineSignalMasterEndpoints();
+app.MapProductionQuantityMasterEndpoints();
+app.MapCncCounterBindingEndpoints();
+app.MapProductionContextMasterEndpoints();
+app.MapMachineBootstrapEndpoints();
+app.MapSiteBootstrapEndpoints();
 
 app.MapGet("/health", () => Results.Ok(new
 {

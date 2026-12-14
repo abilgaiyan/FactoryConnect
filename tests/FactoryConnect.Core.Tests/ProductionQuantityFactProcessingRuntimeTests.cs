@@ -36,6 +36,36 @@ public sealed class ProductionQuantityFactProcessingRuntimeTests
     }
 
     [Fact]
+    public async Task SupervisorCutoverReplaysExistingEvidenceWithoutDuplicateFacts()
+    {
+        var machineId = new MachineId(new Guid("677b030b-1ede-4a67-82ae-6a494791357f"));
+        var stream = new ObservationStreamId(machineId, "supervisor-production-quantity");
+        var reader = new InMemoryProductionQuantityEvidenceReader();
+        reader.Add(CreateDurableEvidence(machineId, stream, 1, "supervisor-publication:dba33da8-72ec-4e7a-b42f-0b82c3006f8d"));
+        reader.Add(CreateDurableEvidence(machineId, stream, 2, "supervisor-publication:a0a7c191-526f-4ead-a8bc-4079ae5a39ef"));
+        var store = new InMemoryProductionContextProcessingStore();
+        var resolver = CreateShiftResolver();
+        var previous = new ObservationProcessorId("legacy-quantity");
+        var selected = new ObservationProcessorId("supervisor-production-quantity");
+        Assert.Equal(2, await new ProductionQuantityFactProcessingRuntime(
+            previous, reader, resolver, store, stream, 10).RunCycleAsync());
+        Assert.Equal(6, store.MetricFacts.Count);
+        Assert.Equal(6, store.PositionedMetricInputs.Count);
+        Assert.Equal(2, await new ProductionQuantityFactProcessingRuntime(
+            selected, reader, resolver, store, stream, 10).RunCycleAsync());
+        Assert.Equal(6, store.MetricFacts.Count);
+        Assert.Equal(6, store.PositionedMetricInputs.Count);
+        Assert.Equal(0, await new ProductionQuantityFactProcessingRuntime(
+            selected, reader, resolver, store, stream, 10).RunCycleAsync());
+        foreach (var processor in new[] { previous, selected })
+        {
+            var checkpoint = await store.ReadCheckpointAsync(processor, stream, CancellationToken.None);
+            Assert.NotNull(checkpoint);
+            Assert.Equal(new ObservationPosition(2), checkpoint.Position);
+        }
+    }
+
+    [Fact]
     public async Task ProcessorIdentityIsIndependentForSameStream()
     {
         var machineId = new MachineId(new Guid("11111111-1111-1111-1111-111111111111"));
