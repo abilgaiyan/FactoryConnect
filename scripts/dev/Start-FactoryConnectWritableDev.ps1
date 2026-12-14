@@ -38,7 +38,8 @@ if (Test-Path -LiteralPath $settingsPath) {
         SqlInstance = 'SqlInstance'; Database = 'Database';
         UiPort = 'UiPort'; ApiPort = 'ApiPort'; DashboardPort = 'DashboardPort';
         Gg003DeviceKey = 'Gg003DeviceKey'; MoxaDeviceKey = 'MoxaDeviceKey';
-        ConnectionStringEnvironmentVariable = 'ConnectionStringEnvironmentVariable'; OeeProcessingSettingsPath = 'OeeProcessingSettingsPath'
+        ConnectionStringEnvironmentVariable = 'ConnectionStringEnvironmentVariable'; OeeProcessingSettingsPath = 'OeeProcessingSettingsPath';
+        OrganizationSiteId = 'OrganizationSiteId'; PlanningBusinessDate = 'PlanningBusinessDate'
     }
     foreach ($name in $settingsMap.Keys) {
         if (-not $PSBoundParameters.ContainsKey($name)) {
@@ -48,7 +49,7 @@ if (Test-Path -LiteralPath $settingsPath) {
             }
         }
     }
-    foreach ($name in @('Dashboard','ApiOnly','DevUi','ApplyPendingMigrations','SeparateServiceWindows','EnableSupervisorEntries','EnableSupervisorAuthoritativeProduction','EnableSupervisorShiftTargets','EnableSupervisorIdealCycles','EnablePartMaster','EnableOperationMaster','EnableSupervisorReviews','EnableCncShiftPreview','EnableDowntimeReasonAdministration')) {
+    foreach ($name in @('SqlOeeProcessing','Dashboard','ApiOnly','DevUi','ApplyPendingMigrations','SeparateServiceWindows','EnableSupervisorEntries','EnableSupervisorAuthoritativeProduction','EnableSupervisorShiftTargets','EnableSupervisorIdealCycles','EnablePartMaster','EnableOperationMaster','EnableSupervisorReviews','EnableCncShiftPreview','EnableDowntimeReasonAdministration')) {
         if (-not $PSBoundParameters.ContainsKey($name)) {
             $property = $settings.PSObject.Properties[$name]
             if ($null -ne $property -and $null -ne $property.Value) {
@@ -198,7 +199,6 @@ if ($EnableSupervisorAuthoritativeProduction -and (-not $EnableSupervisorEntries
 # SQL-backed offline processing does not require a legacy machine settings file.
 if ($SqlOeeProcessing) {
     if ($ApiOnly) { throw 'SQL OEE processing cannot be combined with ApiOnly.' }
-    if ($OrganizationSiteId -eq [guid]::Empty) { throw 'SQL OEE processing requires OrganizationSiteId.' }
     if (-not [string]::IsNullOrWhiteSpace($PlanningBusinessDate)) {
         $null = [datetime]::ParseExact($PlanningBusinessDate, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
     }
@@ -265,6 +265,39 @@ if ($ApplyPendingMigrations -and $updateability -eq 'READ_WRITE') {
 } elseif ($ApplyPendingMigrations) {
     Write-Host 'Database is read-only; skipping migrations. API compatibility verification still applies.'
 }
+# Resolve only a unique active site with a complete acquisition commissioning receipt.
+# Runtime loaders still validate every active machine and all required masters.
+if ($SqlOeeProcessing -and $OrganizationSiteId -eq [guid]::Empty) {
+    $siteConnection = [System.Data.SqlClient.SqlConnection]::new($connectionString)
+    try {
+        $siteConnection.Open()
+        $siteCommand = $siteConnection.CreateCommand()
+        $siteCommand.CommandText = @'
+SELECT DISTINCT s.SiteId
+FROM dbo.OrganizationMachine m
+JOIN dbo.OrganizationProductionLine l ON l.ProductionLineId=m.ProductionLineId
+JOIN dbo.OrganizationDepartment d ON d.DepartmentId=l.DepartmentId
+JOIN dbo.OrganizationSite s ON s.SiteId=d.SiteId
+JOIN dbo.OrganizationCompany c ON c.CompanyId=s.CompanyId
+WHERE m.IsActive=1 AND l.IsActive=1 AND d.IsActive=1 AND s.IsActive=1 AND c.IsActive=1
+AND m.AcquisitionMasterPayload IS NOT NULL
+AND m.AcquisitionCommissionedByUserId IS NOT NULL
+AND m.AcquisitionCommissionedAtUtc IS NOT NULL;
+'@
+        $sites = @()
+        $siteReader = $siteCommand.ExecuteReader()
+        try {
+            while ($siteReader.Read()) { $sites += $siteReader.GetGuid(0) }
+        } finally { $siteReader.Dispose() }
+        if ($sites.Count -ne 1) {
+            throw "SQL OEE processing found $($sites.Count) commissioned sites. Commission a site using ApiOnly or explicitly select OrganizationSiteId when multiple sites exist."
+        }
+        $OrganizationSiteId = $sites[0]
+    } finally { $siteConnection.Dispose() }
+}
+if ($SqlOeeProcessing) {
+    $edgeEnvironment['Edge__OrganizationSiteId'] = $OrganizationSiteId.ToString()
+}
 # Authentication requires an explicitly provisioned local user master.
 $authConnection = [System.Data.SqlClient.SqlConnection]::new($connectionString)
 try {
@@ -279,7 +312,11 @@ Assert-PortAvailable $ApiPort
 if ($startDashboard) { Assert-PortAvailable $DashboardPort }
 if ($DevUi) { Assert-PortAvailable $UiPort }
 Write-Host "Target: $actualServer / $actualDb ($updateability)"
-Write-Host "Current-state inventory: GG-003 ($Gg003DeviceKey), MOXA-001 ($MoxaDeviceKey); no polling enabled."
+if ($SqlOeeProcessing) {
+    Write-Host "SQL-backed inventory: site $OrganizationSiteId; live acquisition disabled."
+} else {
+    Write-Host "Current-state inventory: GG-003 ($Gg003DeviceKey), MOXA-001 ($MoxaDeviceKey); no polling enabled."
+}
 Write-Host 'Building writable local development API (no Edge acquisition host)...'
 # OpenAPI generation executes API startup during build; keep SQL inventory activation runtime-only.
 $inventoryFlag = 'Api__SqlAcquisitionInventoryEnabled'
