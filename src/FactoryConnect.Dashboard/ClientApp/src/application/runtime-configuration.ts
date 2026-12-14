@@ -1,5 +1,16 @@
 import { validProfiles, type MachineProfile } from "./machine-capabilities.ts";
+export interface DashboardRuntimeOrganization {
+  readonly companyId: string;
+  readonly siteId: string;
+  readonly departmentId: string;
+  readonly productionLineId: string;
+  readonly companyName: string;
+  readonly siteName: string;
+  readonly departmentName: string;
+  readonly lineName: string;
+}
 export interface DashboardRuntimeSource {
+  readonly organization?: DashboardRuntimeOrganization | null;
   readonly machineId: string;
   readonly processorId: string;
   readonly siteId: string;
@@ -70,10 +81,17 @@ function isRuntimeSource(value: unknown): value is DashboardRuntimeSource {
     value.displayName.length > 0 &&
     (value.groupName === null ||
       (typeof value.groupName === "string" && value.groupName.length > 0)) &&
+    (value.organization == null || isOrganization(value.organization)) &&
     typeof value.displayOrder === "number" &&
     Number.isInteger(value.displayOrder) &&
     value.displayOrder >= 0
   );
+}
+
+function isOrganization(value: unknown): value is DashboardRuntimeOrganization {
+  return isRecord(value) && ["companyId", "siteId", "departmentId", "productionLineId",
+    "companyName", "siteName", "departmentName", "lineName"].every(key =>
+      typeof value[key] === "string" && (value[key] as string).trim().length > 0);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
