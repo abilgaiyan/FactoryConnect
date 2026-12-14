@@ -283,7 +283,20 @@ public sealed class OperationalMetricEvaluator : IOperationalMetricEvaluator
                 dependencyEvidence);
         }
 
-        ValidateDomain(definition, value);
+        if (definition.DomainConstraints.MinimumInclusive is decimal minimum && value < minimum ||
+            definition.DomainConstraints.MaximumInclusive is decimal maximum && value > maximum)
+        {
+            return new OperationalMetricEvaluation(
+                DependencyKey(session.Plan.RootKey, definition.Id),
+                OperationalMetricEvaluationStatus.Unavailable,
+                null,
+                definition.ResultUnit,
+                OperationalMetricEvaluationReasonCode.ResultOutsideDomain,
+                null,
+                session.Snapshot.Revision,
+                [],
+                dependencyEvidence);
+        }
 
         return new OperationalMetricEvaluation(
             DependencyKey(session.Plan.RootKey, definition.Id),
