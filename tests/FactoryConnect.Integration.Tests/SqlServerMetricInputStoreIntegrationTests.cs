@@ -229,14 +229,32 @@ public sealed class SqlServerMetricInputStoreIntegrationTests :
                 new ShiftOccurrenceId(original.Fact.SiteId, schedule, shift, starts, ends),
                 new ProductionDayId(original.Fact.SiteId, new DateOnly(2026, 10, 28)));
         }).ToArray();
-        foreach (var input in inputs)
-            await store.AppendAsync(input, CancellationToken.None);
+        var stream = new ObservationStreamId(machine, "supervisor-production-quantity");
+        var previous = new ObservationProcessorId("legacy-quantity");
+        var selected = new ObservationProcessorId("supervisor-production-quantity");
+        var processing = new SqlServerProductionContextProcessingStore(_fixture.ConnectionString);
+        ProductionContextProcessingCommit Commit(ObservationProcessorId processor,
+            DurableMetricInputAppend[] batch) => new()
+        {
+            ExpectedCheckpoint = null,
+            NextCheckpoint = new ObservationProcessingCheckpoint(processor, stream, new ObservationPosition(2)),
+            MetricFacts = batch.Select(x => x.Fact).ToArray(),
+            MetricInputs = batch,
+        };
+        await processing.CommitAsync(Commit(previous, inputs), CancellationToken.None);
 
         var request = new MetricInputReadRequest(MetricInputStreamId.ForMachine(machine), null, 20);
         var before = await store.ReadAsync(request, CancellationToken.None);
         var restarted = new SqlServerMetricInputStore(_fixture.ConnectionString);
-        foreach (var input in inputs.Reverse())
-            await restarted.AppendAsync(input, CancellationToken.None);
+        var restartedProcessing = new SqlServerProductionContextProcessingStore(_fixture.ConnectionString);
+        Assert.Null(await restartedProcessing.ReadCheckpointAsync(selected, stream, CancellationToken.None));
+        await restartedProcessing.CommitAsync(Commit(selected, inputs.Reverse().ToArray()), CancellationToken.None);
+        foreach (var processor in new[] { previous, selected })
+        {
+            var checkpoint = await restartedProcessing.ReadCheckpointAsync(processor, stream, CancellationToken.None);
+            Assert.NotNull(checkpoint);
+            Assert.Equal(2UL, checkpoint.Position.Value);
+        }
 
         var after = await restarted.ReadAsync(request, CancellationToken.None);
         Assert.Equal(6, after.Facts.Count);
@@ -248,8 +266,10 @@ public sealed class SqlServerMetricInputStoreIntegrationTests :
         var first = inputs[0];
         var conflict = new DurableMetricInputAppend(first.StreamId,
             first.Fact with { Value = 119m }, first.ShiftOccurrenceId, first.ProductionDayId);
-        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await restarted.AppendAsync(conflict, CancellationToken.None));
+        var failing = new ObservationProcessorId("conflicting-quantity");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            restartedProcessing.CommitAsync(Commit(failing, [conflict]), CancellationToken.None));
+        Assert.Null(await restartedProcessing.ReadCheckpointAsync(failing, stream, CancellationToken.None));
         var final = await restarted.ReadAsync(request, CancellationToken.None);
         Assert.Equal(after.Facts.ToArray(), final.Facts.ToArray());
     }
