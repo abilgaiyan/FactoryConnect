@@ -7,6 +7,86 @@ namespace FactoryConnect.Integration.Tests;
 public sealed class SqlServerSupervisorQualificationWriterTests
 {
     [Theory]
+    [InlineData("MachineId")]
+    [InlineData("ShiftScheduleAssignmentId")]
+    [InlineData("ShiftId")]
+    [InlineData("ShiftStartsAtUtc")]
+    [InlineData("ShiftEndsAtUtc")]
+    [InlineData("ProductionOrder")]
+    [InlineData("PartNumber")]
+    [InlineData("Operation")]
+    public async Task AuthoritativeSourceRejectsCorruptedReceiptScope(string field)
+    {
+        await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
+        await using var connection = new SqlConnection(database.ConnectionString);
+        await connection.OpenAsync();
+        await SqlServerMigrationEngine.CreateDefault().ApplyAsync(
+            connection, TimeSpan.FromMinutes(2), CancellationToken.None);
+        var completion = Guid.NewGuid();
+        await using (var setup = new SqlCommand("""
+            DECLARE @entry uniqueidentifier = NEWID(), @machine uniqueidentifier = NEWID(), @decision uniqueidentifier = NEWID();
+            INSERT dbo.SupervisorProductionEntry
+                (EntryId, MachineId, ShiftScheduleAssignmentId, ShiftId, ShiftStartsAtUtc,
+                 ShiftEndsAtUtc, ProductionOrder, PartNumber, Operation, EnteredBy, RecordedAtUtc,
+                 GoodQuantity, RejectedQuantity)
+            VALUES (@entry, @machine, N'assignment', N'shift', '2026-01-01T00:00:00+00:00',
+                    '2026-01-01T08:00:00+00:00', N'WO', N'PART', N'OP', N'operator',
+                    '2026-01-01T08:01:00+00:00', 10, 2);
+            INSERT dbo.SupervisorProductionEntryReview
+                (EntryId, DecisionId, Decision, Reason, ReviewedBy, ReviewedAtUtc)
+            VALUES (@entry, @decision, N'Approved', N'Review', N'reviewer', '2026-01-01T08:03:00+00:00');
+            INSERT dbo.SupervisorShiftCompletion
+                (CompletionRevisionId, MachineId, ShiftScheduleAssignmentId, ShiftId, ShiftStartsAtUtc,
+                 ShiftEndsAtUtc, RevisionNumber, IsCompleted, RecordedBy, RecordedAtUtc, Reason)
+            VALUES (@completion, @machine, N'assignment', N'shift', '2026-01-01T00:00:00+00:00',
+                    '2026-01-01T08:00:00+00:00', 1, 1, N'operator', '2026-01-01T08:04:00+00:00', NULL);
+            INSERT dbo.SupervisorCompletionEvidence
+                (CompletionRevisionId, EntryId, EvidenceId, DecisionId, GoodQuantity, RejectedQuantity, IdealCycleSeconds)
+            VALUES (@completion, @entry, @entry, @decision, 10, 2, 50);
+            IF @reopened = 1
+                INSERT dbo.SupervisorShiftCompletion
+                    (CompletionRevisionId, MachineId, ShiftScheduleAssignmentId, ShiftId, ShiftStartsAtUtc,
+                     ShiftEndsAtUtc, RevisionNumber, IsCompleted, RecordedBy, RecordedAtUtc, Reason)
+                VALUES (NEWID(), @machine, N'assignment', N'shift', '2026-01-01T00:00:00+00:00',
+                        '2026-01-01T08:00:00+00:00', 2, 0, N'operator', '2026-01-01T08:05:00+00:00', N'Correction');
+            """, connection))
+        {
+            setup.Parameters.Add("@completion", System.Data.SqlDbType.UniqueIdentifier).Value = completion;
+            setup.Parameters.Add("@reopened", System.Data.SqlDbType.Bit).Value = false;
+            await setup.ExecuteNonQueryAsync();
+        }
+
+        Assert.True(await new SqlServerSupervisorAuthoritativePublicationWriter(database.ConnectionString)
+            .PublishAsync(completion));
+        await using var machineQuery = new SqlCommand(
+            "SELECT MachineId FROM dbo.SupervisorShiftCompletion WHERE CompletionRevisionId = @id", connection);
+        machineQuery.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = completion;
+        var machine = new FactoryConnect.Abstractions.MachineId((Guid)(await machineQuery.ExecuteScalarAsync())!);
+        var reader = new SqlServerSupervisorPublicationSourceReader(database.ConnectionString);
+        var valid = Assert.Single(await reader.ReadAsync(machine, null, 10));
+        Assert.Equal(completion, valid.PublicationId);
+        Assert.Equal(10, valid.GoodQuantity);
+        Assert.Equal(2, valid.RejectedQuantity);
+        var statement = field switch
+        {
+            "MachineId" => "UPDATE dbo.SupervisorProductionQualificationReceipt SET MachineId = NEWID() WHERE ReceiptId = @id",
+            "ShiftScheduleAssignmentId" => "UPDATE dbo.SupervisorProductionQualificationReceipt SET ShiftScheduleAssignmentId = N'other' WHERE ReceiptId = @id",
+            "ShiftId" => "UPDATE dbo.SupervisorProductionQualificationReceipt SET ShiftId = N'other' WHERE ReceiptId = @id",
+            "ShiftStartsAtUtc" => "UPDATE dbo.SupervisorProductionQualificationReceipt SET ShiftStartsAtUtc = DATEADD(minute, 1, ShiftStartsAtUtc) WHERE ReceiptId = @id",
+            "ShiftEndsAtUtc" => "UPDATE dbo.SupervisorProductionQualificationReceipt SET ShiftEndsAtUtc = DATEADD(minute, 1, ShiftEndsAtUtc) WHERE ReceiptId = @id",
+            "ProductionOrder" => "UPDATE dbo.SupervisorProductionQualificationReceipt SET ProductionOrder = N'other' WHERE ReceiptId = @id",
+            "PartNumber" => "UPDATE dbo.SupervisorProductionQualificationReceipt SET PartNumber = N'other' WHERE ReceiptId = @id",
+            "Operation" => "UPDATE dbo.SupervisorProductionQualificationReceipt SET Operation = N'other' WHERE ReceiptId = @id",
+            _ => throw new ArgumentOutOfRangeException(nameof(field)),
+        };
+        await using var corrupt = new SqlCommand(statement, connection);
+        corrupt.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = completion;
+        Assert.Equal(1, await corrupt.ExecuteNonQueryAsync());
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => reader.ReadAsync(machine, null, 10));
+        Assert.Equal("Supervisor publication has no valid frozen completion.", error.Message);
+    }
+
+    [Theory]
     [InlineData("Approved", false, true, false)]
     [InlineData("Approved", false, true, true)]
     [InlineData("Rejected", false, false, false)]

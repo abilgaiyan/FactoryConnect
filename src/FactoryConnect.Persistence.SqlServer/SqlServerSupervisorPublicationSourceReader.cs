@@ -35,6 +35,10 @@ public sealed class SqlServerSupervisorPublicationSourceReader(string connection
             LEFT JOIN dbo.SupervisorProductionQualificationReceipt q ON q.ReceiptId = ps.ReceiptId
                 AND q.AuthorityReference = p.AuthorityReference AND q.QualificationDecision = N'Qualified'
                 AND q.QuantityUnit = N'pieces' AND q.ProducedQuantity = p.AcceptedProducedQuantity
+                AND q.MachineId = p.MachineId
+                AND q.ShiftScheduleAssignmentId = p.ShiftScheduleAssignmentId AND q.ShiftId = p.ShiftId
+                AND q.ShiftStartsAtUtc = p.ShiftStartsAtUtc AND q.ShiftEndsAtUtc = p.ShiftEndsAtUtc
+                AND q.ProductionOrder = p.ProductionOrder AND q.PartNumber = p.PartNumber AND q.Operation = p.Operation
             LEFT JOIN dbo.SupervisorShiftCompletion h ON h.CompletionRevisionId = p.PublicationId
                 AND h.IsCompleted = 1 AND h.MachineId = p.MachineId
                 AND h.ShiftScheduleAssignmentId = p.ShiftScheduleAssignmentId AND h.ShiftId = p.ShiftId
