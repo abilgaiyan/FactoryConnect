@@ -274,6 +274,33 @@ public sealed class SqlServerPlanningScheduleStore(string connectionString)
             reader.GetInt64(2), snapshot);
     }
 
+    // Automatic startup is deliberately limited to a single commissioned revision.
+    // Multiple saved revisions require an explicit date until activation is qualified.
+    public async Task<PlanningRuntimeRevision> ResolveSingleRuntimeAsync(Guid siteId,
+        CancellationToken cancellationToken)
+    {
+        if (siteId == Guid.Empty)
+            throw new ArgumentException("Site is required.", nameof(siteId));
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT TOP (2) RevisionId, EffectiveFrom, RevisionNumber, RuntimeSnapshotPayload
+            FROM dbo.PlanningScheduleRevision WHERE SiteId = @site
+            ORDER BY EffectiveFrom DESC, RevisionNumber DESC;
+            """;
+        command.Parameters.Add("@site", SqlDbType.UniqueIdentifier).Value = siteId;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken) || reader.IsDBNull(3))
+            throw new InvalidOperationException("A commissioned runtime planning snapshot is required.");
+        var snapshot = PlanningRuntimeSnapshotPayload.Deserialize(reader.GetString(3));
+        var revision = new PlanningRuntimeRevision(reader.GetGuid(0), siteId,
+            DateOnly.FromDateTime(reader.GetDateTime(1)), reader.GetInt64(2), snapshot);
+        if (snapshot.OrganizationSiteId != siteId || await reader.ReadAsync(cancellationToken))
+            throw new InvalidOperationException("Automatic planning requires one matching site revision; specify a business date for multiple revisions.");
+        return revision;
+    }
+
     // All schedule writers must acquire the same site lock before checking or inserting revisions.
     // Transaction ownership releases the lock on commit or rollback.
     private static async Task LockSiteAsync(SqlConnection connection, SqlTransaction transaction,
