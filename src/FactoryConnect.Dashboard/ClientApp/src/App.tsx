@@ -58,7 +58,7 @@ export function App({ runtime }: AppProps) {
         <p>FactoryConnect</p>
         <div className="dashboard-site-heading" aria-label="Configured reporting groups and sites">
           {[...new Set(runtime.configuration.sources.map(source =>
-            `${source.groupName ?? 'Group not configured'} · ${source.siteId}`,
+            source.groupName ?? 'Group not configured',
           ))].map(label => <span key={label}>{label}</span>)}
         </div>
         <nav aria-label="Dashboard">
@@ -283,7 +283,7 @@ function MachineDetail({ machineId, navigate, runtime, view = "status" }: Machin
           </nav>
           {view === "status" ? <ConfiguredMachineDetail source={source} runtime={runtime} />
             : <>
-              <p>{source.displayName} · {source.siteId} / {source.productionLineId}</p>
+              <p>{source.displayName} · {source.groupName ?? 'Group not configured'}</p>
               {view === "activity"
                 ? <MachineActivityReportPage machineId={source.machineId} timeoutMilliseconds={runtime.configuration.requestTimeoutMilliseconds} />
                 : <MachineCounterReportPage machineId={source.machineId} timeoutMilliseconds={runtime.configuration.requestTimeoutMilliseconds} />}
