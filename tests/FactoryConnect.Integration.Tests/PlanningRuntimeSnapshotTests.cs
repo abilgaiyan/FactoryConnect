@@ -142,6 +142,12 @@ public sealed class PlanningRuntimeSnapshotTests
         var payload = new PlanningRuntimeSnapshotPayload(1, site, company, domainSite, domainCompany,
             [new(line, gg), new(line, moxa)], new(shifts, planned));
         var restored = PlanningRuntimeSnapshotPayload.Deserialize(payload.Serialize());
+        Assert.Equal(new DateOnly(2026, 12, 13),
+            FactoryConnect.Edge.EdgePlanningSnapshotLoader.ResolveBusinessDate(restored.Snapshot,
+                new DateTimeOffset(2026, 12, 14, 1, 59, 59, TimeSpan.Zero)));
+        Assert.Equal(new DateOnly(2026, 12, 14),
+            FactoryConnect.Edge.EdgePlanningSnapshotLoader.ResolveBusinessDate(restored.Snapshot,
+                new DateTimeOffset(2026, 12, 14, 2, 0, 0, TimeSpan.Zero)));
         Assert.Equal(9, restored.Snapshot.Shifts.Length);
         Assert.Equal(restored.Lines[0].OrganizationLineId, restored.Lines[1].OrganizationLineId);
         Assert.Equal(shifts.Select(item => item.AssignmentId), restored.Snapshot.Shifts.Select(item => item.AssignmentId));
