@@ -476,7 +476,13 @@ app.MapGet("/dashboard/config", async (IOptions<DashboardOptions> options, HttpC
             .ThenBy(source => source.MachineId)
             .Select((source, index) => new DashboardRuntimeSource(source.MachineId, source.ProcessorId,
                 source.SiteId, source.ProductionLineId, metadata[source.MachineId].DisplayName,
-                metadata[source.MachineId].LineName, index))
+                metadata[source.MachineId].LineName, index,
+                metadata[source.MachineId] is { CompanyName: { } company, SiteName: { } site, DepartmentName: { } department } item &&
+                item.CompanyId != Guid.Empty && item.SiteId != Guid.Empty && item.DepartmentId != Guid.Empty &&
+                !string.IsNullOrWhiteSpace(company) && !string.IsNullOrWhiteSpace(site) && !string.IsNullOrWhiteSpace(department)
+                    ? new DashboardRuntimeOrganization(item.CompanyId, item.SiteId, item.DepartmentId,
+                        item.ProductionLineId, company, site, department, item.LineName)
+                    : null))
             .ToArray();
     }
 
