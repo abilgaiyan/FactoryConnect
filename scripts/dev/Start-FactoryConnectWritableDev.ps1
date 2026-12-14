@@ -280,8 +280,16 @@ if ($DevUi) { Assert-PortAvailable $UiPort }
 Write-Host "Target: $actualServer / $actualDb ($updateability)"
 Write-Host "Current-state inventory: GG-003 ($Gg003DeviceKey), MOXA-001 ($MoxaDeviceKey); no polling enabled."
 Write-Host 'Building writable local development API (no Edge acquisition host)...'
-& dotnet build $apiProject --nologo
-if ($LASTEXITCODE -ne 0) { throw 'API build failed.' }
+# OpenAPI generation executes API startup during build; keep SQL inventory activation runtime-only.
+$inventoryFlag = 'Api__SqlAcquisitionInventoryEnabled'
+$previousInventoryFlag = [Environment]::GetEnvironmentVariable($inventoryFlag, 'Process')
+try {
+    [Environment]::SetEnvironmentVariable($inventoryFlag, 'false', 'Process')
+    & dotnet build $apiProject --nologo
+    if ($LASTEXITCODE -ne 0) { throw 'API build failed.' }
+} finally {
+    [Environment]::SetEnvironmentVariable($inventoryFlag, $previousInventoryFlag, 'Process')
+}
 if ($startDashboard) {
     Write-Host 'Building Dashboard and React UI (npm ci + npm run build)...'
     & dotnet build $dashboardProject --nologo
@@ -310,6 +318,12 @@ try {
         'MTConnect__Machines__1__BaseUri' = 'http://127.0.0.1:5000'
         'MTConnect__Machines__1__FromSequence' = '1'
         'MTConnect__Machines__1__PollingInterval' = '00:00:01'
+    }
+    if ($SqlOeeProcessing) {
+        $apiEnvironment['Api__SqlAcquisitionInventoryEnabled'] = 'true'
+        $apiEnvironment['Api__OrganizationSiteId'] = $OrganizationSiteId.ToString()
+        $apiEnvironment['MTConnect__PollingInterval'] = '00:00:01'
+        $apiEnvironment['Administration__EnforceMachineAccess'] = 'true'
     }
     $apiEnvironment['SupervisorAuthoritativeProduction__EnableWrites'] = if ($EnableSupervisorAuthoritativeProduction) { 'true' } else { 'false' }
     if ($EnableSupervisorAuthoritativeProduction) {
