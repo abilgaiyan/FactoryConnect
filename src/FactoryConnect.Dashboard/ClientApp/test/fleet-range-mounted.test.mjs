@@ -119,7 +119,7 @@ test('organization filters cascade and preserve operational reporting keys', asy
         siteId:'legacy-site-b', productionLineId:'legacy-line-b', organization:{...org, siteId:'plant-b', siteName:'Plant B',
         departmentId:'dept-b', departmentName:'Department B', productionLineId:'admin-line-b', lineName:'Line B'}};
     const r = runtime([a,b]); const calls = [];
-    r.reportingClient.queryProductionDayMetrics = async req => { calls.push(req); return {items:[], continuationToken:null}; };
+    r.reportingClient.queryProductionDayMetrics = async req => { calls.push(req); return {items:[{...item, machineId:b.machineId, productionDay:{...item.productionDay, siteId:b.siteId}, sourceRevision:{...item.sourceRevision, machineId:b.machineId}}], continuationToken:null}; };
     const h = await mountInDom(React.createElement(App,{runtime:r}), 'http://factory-dashboard/reports/range?from=2026-10-09&through=2026-10-09');
     t.after(() => h.dispose());
     const selects = [...h.document.querySelectorAll('fieldset select')];
@@ -136,7 +136,10 @@ test('organization filters cascade and preserve operational reporting keys', asy
     assert.match(h.document.querySelector('fieldset input[type=checkbox]').parentElement.textContent,/Machine B/);
     await h.submit(h.document.querySelector('form'));
     assert.ok(calls.length > 0);
-    assert.ok(calls.every(req=>req.sources.every(s=>s.machineId===b.machineId && s.siteId===b.siteId && s.processorId===b.processorId)));
+    assert.ok(calls.every(req=>req.sources.length===1 && req.sources[0].machineId===b.machineId && req.sources[0].processorId===b.processorId));
+    assert.ok(h.document.querySelector('[aria-label="Historical weighted OEE"]'));
+    assert.equal(h.document.querySelector('[role=alert]'),null);
+    assert.match(h.document.body.textContent,/legacy-site-b/);
     await choose(selects[1],'plant-a');
     assert.equal(selects[2].value,'');
     assert.equal(selects[3].value,'');
