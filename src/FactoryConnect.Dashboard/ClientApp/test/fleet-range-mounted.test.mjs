@@ -110,3 +110,36 @@ test('range formatting shows percentages with exact API values and keeps missing
     assert.equal(h.document.querySelector('[aria-label="Daily reporting results"]').tabIndex, 0);
     assert.equal(h.document.querySelector('svg').getAttribute('viewBox'), '0 0 600 210');
 });
+
+test('organization filters cascade and preserve operational reporting keys', async t => {
+    const org = {companyId:'company-a', companyName:'Company A', siteId:'plant-a', siteName:'Plant A',
+        departmentId:'dept-a', departmentName:'Department A', productionLineId:'admin-line-a', lineName:'Line A'};
+    const a = {...source, organization:org};
+    const b = {...source, machineId:'22222222-2222-2222-2222-222222222222', displayName:'Machine B',
+        siteId:'legacy-site-b', productionLineId:'legacy-line-b', organization:{...org, siteId:'plant-b', siteName:'Plant B',
+        departmentId:'dept-b', departmentName:'Department B', productionLineId:'admin-line-b', lineName:'Line B'}};
+    const r = runtime([a,b]); const calls = [];
+    r.reportingClient.queryProductionDayMetrics = async req => { calls.push(req); return {items:[], continuationToken:null}; };
+    const h = await mountInDom(React.createElement(App,{runtime:r}), 'http://factory-dashboard/reports/range?from=2026-10-09&through=2026-10-09');
+    t.after(() => h.dispose());
+    const selects = [...h.document.querySelectorAll('fieldset select')];
+    assert.equal(selects.length,4);
+    async function choose(select,value) {
+        await act(async () => { select.value=value; select.dispatchEvent(new h.window.Event('change',{bubbles:true})); });
+    }
+    await choose(selects[0],'company-a');
+    await choose(selects[1],'plant-b');
+    assert.deepEqual([...selects[2].options].map(o=>o.value),['','dept-b']);
+    await choose(selects[2],'dept-b');
+    await choose(selects[3],'admin-line-b');
+    assert.equal(h.document.querySelectorAll('fieldset input[type=checkbox]').length,1);
+    assert.match(h.document.querySelector('fieldset input[type=checkbox]').parentElement.textContent,/Machine B/);
+    await h.submit(h.document.querySelector('form'));
+    assert.ok(calls.length > 0);
+    assert.ok(calls.every(req=>req.sources.every(s=>s.machineId===b.machineId && s.siteId===b.siteId && s.processorId===b.processorId)));
+    await choose(selects[1],'plant-a');
+    assert.equal(selects[2].value,'');
+    assert.equal(selects[3].value,'');
+    assert.equal(h.document.querySelector('[aria-label="Historical weighted OEE"]'),null);
+    assert.match(h.document.querySelector('fieldset input[type=checkbox]').parentElement.textContent,/Machine A/);
+});
