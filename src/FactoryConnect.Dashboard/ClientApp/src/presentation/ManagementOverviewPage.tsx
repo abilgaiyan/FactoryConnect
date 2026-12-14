@@ -28,7 +28,7 @@ function Overview({ runtime, selection, navigate }: { runtime: DashboardApplicat
         <div className="overview-controls">
             {hasOrganization && levels.map(([label,key,idKey,nameKey], index) => {
                 const parents: OverviewSelection = {day:'',site:'',line:'',machine:''};
-                for (const [,parent] of levels.slice(0,index)) parents[parent] = selection[parent];
+                for (const [,parent] of levels.slice(0,index)) parents[parent] = selection[parent] ?? '';
                 const options = new Map<string,string>();
                 for (const source of runtime.configuration.sources)
                     if (source.organization && matchesOrganization(parents,source))
