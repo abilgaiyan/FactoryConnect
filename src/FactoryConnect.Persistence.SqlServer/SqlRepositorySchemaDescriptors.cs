@@ -81,13 +81,25 @@ internal static class SqlRepositorySchemaDescriptors
                     ["InstanceId", "Quality"])] }
             : table).ToImmutableArray());
 
-    public static SqlSchemaDescriptor Current { get; } = new([.. Post041.Tables.Select(table =>
+    private static SqlSchemaDescriptor Post062 { get; } = new([.. Post041.Tables.Select(table =>
         table.Name == new SqlObjectName("dbo", "MachineObservation")
             ? table with { Indexes = [.. table.Indexes,
                 Index("IX_MachineObservation_CounterPeriod",
                     ["MachineId", "StreamKeyBinary", "ObservedAt", "Position"],
                     ["Source", "Address"])] }
             : table), LocalUser(), PartMaster(), OperationMaster(), SupervisorCycleReview(), SupervisorCycleDefaultSnapshot(), SupervisorCompletionEvidence(), AdministrationRole(), AdministrationPermission(), AdministrationRolePermission(), AdministrationUserRole(), AdministrationAudit(), AdministrationUserMachine(), OrganizationCompany(), OrganizationSite(), OrganizationDepartment(), OrganizationProductionLine(), OrganizationMachine(), OrganizationAudit(), AdministrationMachineAudit(), PlanningScheduleRevision()]);
+
+    public static SqlSchemaDescriptor Current { get; } = new(
+        Post062.Tables.Select(table => (table.Name == new SqlObjectName("dbo", "OperationalMetricProjection") || table.Name == new SqlObjectName("dbo", "OperationalMetricPublicationResultArchive"))
+            ? table with { CheckConstraints = [.. table.CheckConstraints.Select(check => check.Name switch
+                {
+                    "CK_OMP_FormatPolicy" => check with { CanonicalDefinition = check.CanonicalDefinition.Replace("([ReasonCode]=(5)", "([ReasonCode]=(7) OR [ReasonCode]=(5)", StringComparison.Ordinal) },
+                    "CK_OperationalMetricProjection_ReasonCode" => check with { CanonicalDefinition = check.CanonicalDefinition.Replace("([ReasonCode]=(6)", "([ReasonCode]=(7) OR [ReasonCode]=(6)", StringComparison.Ordinal) },
+                    "CK_OperationalMetricProjection_StatusShape" => check with { CanonicalDefinition = "([Status]=(0) AND [MetricValue] IS NOT NULL AND datalength([MetricValue])>(0) AND [ReasonCode] IS NULL AND [ReasonOperandName] IS NULL OR ([Status]=(2) OR [Status]=(1)) AND [MetricValue] IS NULL AND [ReasonCode] IS NOT NULL AND ([ReasonCode]=(7) OR [ReasonCode]=(6) OR [ReasonCode]=(5) OR [ReasonCode]=(4) OR [ReasonCode]=(3) OR [ReasonCode]=(2) OR [ReasonCode]=(1) OR [ReasonCode]=(0)) AND ([ReasonOperandName] IS NULL OR datalength([ReasonOperandName])>(0)) AND ([ReasonCode]<>(7) OR [Status]=(1) AND [MetricKey]=N'oee' AND [ReasonOperandName] IS NULL))" },
+                    "CK_OMPRA_StatusReason" => check with { CanonicalDefinition = check.CanonicalDefinition.Replace("([ReasonCode]=(6)", "([ReasonCode]=(7) OR [ReasonCode]=(6)", StringComparison.Ordinal) },
+                    _ => check
+                })] }
+            : table).ToImmutableArray());
 
     private static SqlTableDescriptor PlanningScheduleRevision() => Table("PlanningScheduleRevision",
         columns: [Column("RevisionId", "uniqueidentifier"),
