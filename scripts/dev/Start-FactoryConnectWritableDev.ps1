@@ -346,22 +346,24 @@ try {
         'PersistenceProviders__SqlServer__ConnectionString' = $connectionString
         'Commissioning__Enabled' = 'true' # Local loopback-only API; CommissioningAccess still rejects remote/forwarded requests.
         'Commissioning__ReadOnlyConnectionString' = $connectionString
-        'MTConnect__Machines__0__MachineId' = '677b030b-1ede-4a67-82ae-6a494791357f'
-        'MTConnect__Machines__0__DeviceKey' = $Gg003DeviceKey
-        'MTConnect__Machines__0__BaseUri' = 'http://127.0.0.1:5000'
-        'MTConnect__Machines__0__FromSequence' = '1'
-        'MTConnect__Machines__0__PollingInterval' = '00:00:01'
-        'MTConnect__Machines__1__MachineId' = 'bfa0dc97-9a68-45ed-b189-1dacb7d863f0'
-        'MTConnect__Machines__1__DeviceKey' = $MoxaDeviceKey
-        'MTConnect__Machines__1__BaseUri' = 'http://127.0.0.1:5000'
-        'MTConnect__Machines__1__FromSequence' = '1'
-        'MTConnect__Machines__1__PollingInterval' = '00:00:01'
+
     }
     if ($SqlOeeProcessing) {
         $apiEnvironment['Api__SqlAcquisitionInventoryEnabled'] = 'true'
         $apiEnvironment['Api__OrganizationSiteId'] = $OrganizationSiteId.ToString()
         $apiEnvironment['MTConnect__PollingInterval'] = '00:00:01'
         $apiEnvironment['Administration__EnforceMachineAccess'] = 'true'
+    } else {
+        $apiEnvironment['MTConnect__Machines__0__MachineId'] = '677b030b-1ede-4a67-82ae-6a494791357f'
+        $apiEnvironment['MTConnect__Machines__0__DeviceKey'] = $Gg003DeviceKey
+        $apiEnvironment['MTConnect__Machines__0__BaseUri'] = 'http://127.0.0.1:5000'
+        $apiEnvironment['MTConnect__Machines__0__FromSequence'] = '1'
+        $apiEnvironment['MTConnect__Machines__0__PollingInterval'] = '00:00:01'
+        $apiEnvironment['MTConnect__Machines__1__MachineId'] = 'bfa0dc97-9a68-45ed-b189-1dacb7d863f0'
+        $apiEnvironment['MTConnect__Machines__1__DeviceKey'] = $MoxaDeviceKey
+        $apiEnvironment['MTConnect__Machines__1__BaseUri'] = 'http://127.0.0.1:5000'
+        $apiEnvironment['MTConnect__Machines__1__FromSequence'] = '1'
+        $apiEnvironment['MTConnect__Machines__1__PollingInterval'] = '00:00:01'
     }
     $apiEnvironment['SupervisorAuthoritativeProduction__EnableWrites'] = if ($EnableSupervisorAuthoritativeProduction) { 'true' } else { 'false' }
     if ($EnableSupervisorAuthoritativeProduction) {
