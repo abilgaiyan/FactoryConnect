@@ -39,7 +39,8 @@ test("status links to separate reports and navigation mounts only the selected r
   assert.deepEqual(headings(h), ["Machine activity history"]);
   assert.equal(h.document.querySelector('section[aria-labelledby="counter-title"]'), null);
   assert.equal(link(h, "Activity history").getAttribute("aria-current"), "page");
-  assert.match(h.document.body.textContent, /M01 · CAMPUS-1 \/ LINE-1/);
+  assert.match(h.document.body.textContent, /M01 · Sanwariyanath/);
+  assert.doesNotMatch(h.document.body.textContent, /CAMPUS-1|LINE-1/);
   await h.click(link(h, "Counter inspection"));
   assert.equal(h.window.location.pathname, `${basePath}/counter`);
   assert.deepEqual(headings(h), ["Raw counter inspection"]);
@@ -60,7 +61,8 @@ test("direct report URLs do not retrieve current state and retain the common sit
       assert.equal(r.calls.length, 0);
       assert.equal(headings(h).length, 1);
       assert.equal(h.document.querySelectorAll('input[type="date"]').length, 2);
-      assert.match(h.document.querySelector("header").textContent, /Sanwariyanath · CAMPUS-1/);
+      assert.equal(h.document.querySelector(".dashboard-site-heading").textContent, "Sanwariyanath");
+      assert.doesNotMatch(h.document.querySelector("header").textContent, /CAMPUS-1|LINE-1/);
       assert.equal(link(h, "Machine status").getAttribute("href"), basePath);
     } finally { await h.dispose(); }
   }
