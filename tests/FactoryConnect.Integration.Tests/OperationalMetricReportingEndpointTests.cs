@@ -320,7 +320,7 @@ public sealed class OperationalMetricReportingEndpointTests
             .Where(endpoint => endpoint.RoutePattern.RawText?.Contains("operational-metrics", StringComparison.Ordinal) == true)
             .ToArray();
 
-        Assert.Equal(15, endpoints.Length);
+        Assert.Equal(16, endpoints.Length);
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/shifts/query" &&
             endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryShiftOperationalMetrics");
@@ -338,6 +338,10 @@ public sealed class OperationalMetricReportingEndpointTests
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/factories/query" &&
             endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryFactoryOee");
+
+        Assert.Contains(endpoints, endpoint =>
+            endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-selected/query" &&
+            endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryHistoricalSelectedOee");
 
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-factories/query" &&
@@ -386,6 +390,7 @@ public sealed class OperationalMetricReportingEndpointTests
                 "/api/reporting/v1/operational-metrics/production-day-shifts/query" => typeof(ProductionDayShiftOperationalMetricPageResponse),
                 "/api/reporting/v1/operational-metrics/production-lines/query" => typeof(ProductionLineOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/factories/query" => typeof(FactoryOeeResponse[]),
+                "/api/reporting/v1/operational-metrics/historical-selected/query" => typeof(HistoricalSelectedOeeResponse),
                 "/api/reporting/v1/operational-metrics/historical-factories/query" => typeof(HistoricalFactoryOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-machines/query" => typeof(HistoricalMachineOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-lines/query" => typeof(HistoricalLineOeeResponse[]),
@@ -407,6 +412,7 @@ public sealed class OperationalMetricReportingEndpointTests
             if (expectedResponseType == typeof(ProductionDayShiftOperationalMetricPageResponse) ||
                 expectedResponseType == typeof(ProductionLineOeeResponse[]) ||
                 expectedResponseType == typeof(FactoryOeeResponse[]) ||
+                expectedResponseType == typeof(HistoricalSelectedOeeResponse) ||
                 expectedResponseType == typeof(HistoricalFactoryOeeResponse[]) ||
                 expectedResponseType == typeof(HistoricalMachineOeeResponse[]) ||
                 expectedResponseType == typeof(HistoricalLineOeeResponse[]) ||
