@@ -10,7 +10,7 @@ const fields = ["totalQuantity","goodQuantity","rejectedQuantity","quality","rej
 export function HistoricalQualityPanel({rows,from,through}: {rows:readonly RangeRow[];from:string;through:string}) {
   const [attempt,setAttempt] = useState(0);
   const [page,setPage] = useState(0);
-  const [state,setState] = useState<{attempt:number;reports?:Report[];error?:string}>();
+  const [state,setState] = useState<{attempt:number;rows:readonly RangeRow[];from:string;through:string;reports?:Report[];error?:string}>();
   const machines = new Map(rows.map(r=>[identity(r.source.siteId,r.source.machineId),r.source.displayName]));
   const eligible = rows.length>0 && rows.length<=3100 && selectedDays(from,through).length<=31 &&
     machines.size<=100;
@@ -39,15 +39,16 @@ export function HistoricalQualityPanel({rows,from,through}: {rows:readonly Range
             if(t===0) return g!==0||b!==0||q!==null||j!==null;
             return q===null||j===null||q>1||j>1||Math.abs(q-g/t)>1e-8||Math.abs(j-b/t)>1e-8;
           })) throw new Error("Quality response does not match selection or qualified quantities");
-        if(!controller.signal.aborted) setState({attempt,reports});
+        if(!controller.signal.aborted) setState({attempt,rows,from,through,reports});
       } catch(error) {
-        if(!controller.signal.aborted) setState({attempt,error:error instanceof Error?error.message:"Request failed"});
+        if(!controller.signal.aborted) setState({attempt,rows,from,through,error:error instanceof Error?error.message:"Request failed"});
       }
     })();
     return ()=>controller.abort();
   },[attempt,eligible,rows,from,through]);
-  const current=state?.attempt===attempt?state:undefined;
+  const current=eligible&&state?.attempt===attempt&&state.rows===rows&&state.from===from&&state.through===through?state:undefined;
   const reports=current?.reports??[];
+  const currentPage=Math.min(page,Math.max(0,Math.ceil(reports.length/10)-1));
   const count=(v:number|null)=>v===null?"Unavailable":v.toLocaleString(undefined,{maximumFractionDigits:8});
   const ratio=(v:number|null)=>v===null?"Unavailable":(v*100).toFixed(2)+"%";
   return <section aria-label="Historical machine quality">
@@ -55,20 +56,20 @@ export function HistoricalQualityPanel({rows,from,through}: {rows:readonly Range
     <p>Non-good quantity is total minus good quantity, not necessarily scrap. Counts are not unique finished parts and are not summed across machines.</p>
     {!eligible&&<p>Select at most 31 days and 100 machines.</p>}
     <button type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh quality report":"Load quality report"}</button>
-    {!!attempt&&!current&&<p role="status">Loading quality report…</p>}
+    {eligible&&!!attempt&&!current&&<p role="status">Loading quality report…</p>}
     {current?.error&&<p role="alert">Quality report unavailable: {current.error}</p>}
     {reports.length>0&&<>
       <div className="report-table-scroll"><table><caption>Machine quality comparison</caption>
       <thead><tr><th>Machine</th><th>Coverage</th><th>Total</th><th>Good</th><th>Non-good</th><th>Quality</th><th>Rejection</th></tr></thead>
-      <tbody>{reports.slice(page*10,(page+1)*10).map(r=><tr key={identity(r.siteId,r.machineId)}>
+      <tbody>{reports.slice(currentPage*10,(currentPage+1)*10).map(r=><tr key={identity(r.siteId,r.machineId)}>
         <td>{machines.get(identity(r.siteId,r.machineId))} · {r.siteId}</td><td>{r.qualifiedOccurrences}/{r.expectedOccurrences}</td>
         <td>{count(r.totalQuantity)}</td><td>{count(r.goodQuantity)}</td><td>{count(r.rejectedQuantity)}</td>
         <td>{ratio(r.quality)}{r.quality!==null&&<meter min={0} max={1} value={r.quality} aria-label="Quality"/>}</td>
         <td>{ratio(r.rejectionRate)}{r.rejectionRate!==null&&<meter min={0} max={1} value={r.rejectionRate} aria-label="Rejection rate"/>}</td>
       </tr>)}</tbody></table></div>
-      <p>Page {page+1} of {Math.ceil(reports.length/10)}</p>
-      <button type="button" disabled={page===0} onClick={()=>setPage(n=>n-1)}>Previous quality page</button>
-      <button type="button" disabled={(page+1)*10>=reports.length} onClick={()=>setPage(n=>n+1)}>Next quality page</button>
+      <p>Page {currentPage+1} of {Math.ceil(reports.length/10)}</p>
+      <button type="button" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous quality page</button>
+      <button type="button" disabled={(currentPage+1)*10>=reports.length} onClick={()=>setPage(currentPage+1)}>Next quality page</button>
     </>}
   </section>;
 }
