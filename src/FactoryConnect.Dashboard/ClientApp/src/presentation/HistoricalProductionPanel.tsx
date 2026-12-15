@@ -12,17 +12,18 @@ export function HistoricalProductionPanel({rows,from,through,client}: {
   const sources = [...new Map(rows.map(r=>[JSON.stringify([r.source.machineId,r.source.processorId,r.source.siteId]),r.source])).values()];
   const eligible = sources.length > 0 && selectedDays(from,through).length <= 31 && rows.length <= 300 &&
     new Set(sources.map(s=>s.machineId.toLowerCase())).size === sources.length;
+  const key = JSON.stringify([from,through,sources]);
   const [attempt,setAttempt] = useState(0);
-  const [state,setState] = useState<{attempt:number;report?:Report;error?:string}>();
+  const [state,setState] = useState<{attempt:number;key:string;report?:Report;error?:string}>();
   useEffect(()=>{
     if (!attempt || !eligible) return;
     const controller = new AbortController();
     void readHistoricalProduction(from,through,sources,client,readShiftTargetAchievement,controller.signal)
-      .then(report=>{if(!controller.signal.aborted) setState({attempt,report});})
-      .catch(error=>{if(!controller.signal.aborted) setState({attempt,error:error instanceof Error?error.message:"Request failed"});});
+      .then(report=>{if(!controller.signal.aborted) setState({attempt,key,report});})
+      .catch(error=>{if(!controller.signal.aborted) setState({attempt,key,error:error instanceof Error?error.message:"Request failed"});});
     return ()=>controller.abort();
-  },[attempt,rows,from,through,client,eligible]);
-  const current = state?.attempt===attempt?state:undefined;
+  },[attempt,key,client,eligible]);
+  const current = eligible && state?.attempt===attempt && state.key===key?state:undefined;
   const report = current?.report;
   const calculated = report?.daily.flatMap(d=>d.result.state==="calculated"?[d.result]:[])??[];
   const comparable = calculated.length>0 && new Set(calculated.map(d=>d.quantityUnit)).size===1;
@@ -43,6 +44,14 @@ export function HistoricalProductionPanel({rows,from,through,client}: {
         <dt>Shortfall</dt><dd>{report.total.shortfall} {report.total.quantityUnit}</dd>
         <dt>Achievement</dt><dd>{report.total.percent.toFixed(2)}%</dd>
       </dl>:<p>Period totals unavailable: {report.total.reason}</p>}
+      <section aria-label="Historical production achievement chart">
+        <h3>Daily production achievement</h3>
+        <p>Accepted quantity divided by planned quantity. 100% represents target attainment; over-target results are not capped.</p>
+        <ul>{report.daily.map(({day,result})=><li key={day}>
+          <span>{formatReportDate(day)}: {result.state==="calculated"?result.percent.toFixed(2)+"%":"Unavailable: "+result.reason}</span>
+          {result.state==="calculated"&&<div><meter min={0} max={Math.max(100,...calculated.map(d=>d.percent))} value={result.percent} aria-label={day+" achievement"}/></div>}
+        </li>)}</ul>
+      </section>
       <table><caption>Daily planned versus accepted production</caption><thead><tr><th>Day</th><th>Planned</th><th>Accepted</th><th>Shortfall</th><th>Achievement</th></tr></thead>
       <tbody>{report.daily.map(({day,result})=><tr key={day}><td>{formatReportDate(day)}</td>
         {result.state==="calculated"?<>
