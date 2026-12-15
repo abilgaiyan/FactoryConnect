@@ -118,6 +118,47 @@ public sealed class ProductionLineOeeReaderTests
         Assert.Empty(await incomplete.ReadHistoricalLinesAsync(selection, default));
     }
 
+    [Fact]
+    public async Task SelectedScopeCombinesHistoricalSitesAndLinesWithoutInventingEvidence()
+    {
+        var (query, row) = Fixture();
+        var site = new SiteId("other-site");
+        var day = new ProductionDayId(site, row.ProductionDayId.BusinessDate);
+        var source = new OperationalMetricReportingSource(MachineId.New(), row.Source.ProcessorId);
+        var start = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var shift = new ShiftOccurrenceId(site, new ShiftScheduleAssignmentId("other-assignment"),
+            new ShiftId("shift"), start, start.AddHours(4));
+        var other = new ProductionDayShiftOperationalMetricReport(source, day,
+            new ProductionLineId("other-line"), shift, row.ContextKey, null, []);
+        var selection = new ProductionDayShiftOperationalMetricQuery(
+            [.. query.Sources, new ProductionDayShiftReportingSource(source, day)], query.ContextKey);
+        var reader = new ProductionLineOeeReader(new Rows([row, other]), new AggregateOeeEvidenceReader(null!));
+        var result = await reader.ReadHistoricalSelectedAsync(selection, default);
+        Assert.NotNull(result);
+        Assert.Equal(day.BusinessDate, result.From);
+        Assert.Equal(day.BusinessDate, result.Through);
+        Assert.Equal(2, result.ExpectedOccurrences);
+        Assert.Equal(0, result.QualifiedOccurrences);
+        Assert.Null(result.Metrics.Oee);
+        Assert.Equal(2, (await reader.ReadHistoricalFactoryAsync(selection, default)).Count);
+        var incomplete = new ProductionLineOeeReader(new Rows([row]), new AggregateOeeEvidenceReader(null!));
+        Assert.Null(await incomplete.ReadHistoricalSelectedAsync(selection, default));
+        var duplicate = new ProductionLineOeeReader(new Rows([row, other, other]), new AggregateOeeEvidenceReader(null!));
+        await Assert.ThrowsAsync<InvalidDataException>(() => duplicate.ReadHistoricalSelectedAsync(selection, default).AsTask());
+    }
+
+    [Fact]
+    public async Task SelectedScopeRejectsDifferentDateWindowsAcrossSites()
+    {
+        var (query, row) = Fixture();
+        var day = new ProductionDayId(new SiteId("other-site"), row.ProductionDayId.BusinessDate.AddDays(1));
+        var source = new OperationalMetricReportingSource(MachineId.New(), row.Source.ProcessorId);
+        var selection = new ProductionDayShiftOperationalMetricQuery(
+            [.. query.Sources, new ProductionDayShiftReportingSource(source, day)], query.ContextKey);
+        var reader = new ProductionLineOeeReader(new Rows([]), new AggregateOeeEvidenceReader(null!));
+        await Assert.ThrowsAsync<ArgumentException>(() => reader.ReadHistoricalSelectedAsync(selection, default).AsTask());
+    }
+
     private static (ProductionDayShiftOperationalMetricQuery, ProductionDayShiftOperationalMetricReport) Fixture()
     {
         var site = new SiteId("site");

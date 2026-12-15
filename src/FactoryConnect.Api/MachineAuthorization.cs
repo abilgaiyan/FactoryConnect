@@ -49,7 +49,7 @@ internal static class MachineAuthorization
                 Reporting.HistoricalFactoryOeeRequest r when http.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.IEndpointNameMetadata>()?.EndpointName is
                     "QueryHistoricalMachineOee" or "QueryHistoricalMachineQuality" or
                     "QueryHistoricalMachineAvailabilityLoss" or "QueryHistoricalMachineDowntime" or
-                    "QueryHistoricalFactoryOee" or "QueryHistoricalLineOee" or
+                    "QueryHistoricalFactoryOee" or "QueryHistoricalLineOee" or "QueryHistoricalSelectedOee" or
                     "QueryHistoricalLineAvailabilityLoss" or "QueryHistoricalFactoryAvailabilityLoss" or
                     "QueryHistoricalLineDowntime" or "QueryHistoricalFactoryDowntime"
                     => r.Sources?.Select(s => s?.MachineId ?? Guid.Empty),
