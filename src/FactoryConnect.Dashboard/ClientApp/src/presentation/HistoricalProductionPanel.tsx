@@ -93,6 +93,9 @@ export function HistoricalOrganizationProduction({sources,report,from,through}:{
       return {day,rosterCovered:entries.every(e=>e?.rosterCovered===true),occurrences:entries.flatMap(e=>e?.occurrences??[])};
     })).total}));
   const scale = Math.max(100,...results.flatMap(r=>r.result.state==="calculated"?[r.result.percent]:[]));
+  const qualified = results.flatMap(r=>r.result.state==="calculated"?[r.result]:[]);
+  const comparable = qualified.length>0 && new Set(qualified.map(r=>r.quantityUnit)).size===1;
+  const shortfallScale = Math.max(1,...qualified.map(r=>r.shortfall));
   return <section aria-label="Historical organization production comparison">
     <h3>Production achievement by equipment and organization</h3>
     <p>Selected machines grouped by current assignments, not historical membership or complete organization inventory.</p>
@@ -101,6 +104,15 @@ export function HistoricalOrganizationProduction({sources,report,from,through}:{
       <option value="departmentId">Current departments</option><option value="siteId">Current plants</option><option value="companyId">Current companies</option>
     </select></label>
     {!eligible&&<p>Organization metadata is required for every selected machine.</p>}
+    <section aria-label="Production shortfall comparison">
+      <h4>Production target shortfall</h4>
+      <p>Accepted quantity shortfall against planned quantity; not scrap or downtime. Missing evidence is not zero.</p>
+      {qualified.length>0&&!comparable&&<p>Shortfall bars unavailable: quantity units differ.</p>}
+      <ul>{results.map(({id,label,result})=><li key={id}>
+        <span>{label} · {id}: {result.state==="calculated"?result.shortfall+" "+result.quantityUnit:"Unavailable: "+result.reason}</span>
+        {comparable&&result.state==="calculated"&&<div><meter min={0} max={shortfallScale} value={result.shortfall} aria-label={label+" shortfall"}/></div>}
+      </li>)}</ul>
+    </section>
     <table><caption>Selected production achievement</caption><thead><tr><th>Equipment</th><th>Planned</th><th>Accepted</th><th>Shortfall</th><th>Achievement</th></tr></thead>
       <tbody>{results.map(({id,label,result})=><tr key={id}><td>{label} · {id}</td>{result.state==="calculated"?<>
         <td>{result.planned} {result.quantityUnit}</td><td>{result.accepted} {result.quantityUnit}</td><td>{result.shortfall} {result.quantityUnit}</td>
