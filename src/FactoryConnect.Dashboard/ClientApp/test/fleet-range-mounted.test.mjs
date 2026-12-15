@@ -184,3 +184,54 @@ test('combined weighted OEE sends selected legacy sources and withholds incomple
         globalThis.fetch = originalFetch;
     }
 });
+
+test('weighted comparison chart shares scales, switches metrics and preserves missing evidence across pages', async t => {
+    const sources = Array.from({length:11}, (_,i)=>({...source,
+        machineId: '11111111-1111-1111-1111-'+String(i+1).padStart(12,'0'),
+        displayName:'Chart machine '+(i+1)}));
+    const r = runtime(sources);
+    r.reportingClient.queryProductionDayMetrics = async () => ({items:[], continuationToken:null});
+    const h = await mountInDom(React.createElement(App,{runtime:r}), 'http://factory-dashboard/reports/range?from=2026-10-09&through=2026-10-09');
+    t.after(()=>h.dispose());
+    await h.submit(h.document.querySelector('form'));
+    const panel = h.document.querySelector('[aria-label="Historical OEE comparison"]');
+    assert.ok(panel);
+    const originalFetch = globalThis.fetch;
+    const calls = [];
+    const reports = sources.map((s,i)=>({siteId:s.siteId,machineId:s.machineId,
+        from:'2026-10-09',through:'2026-10-09',scope:'selected-machines',
+        expectedOccurrences:1,qualifiedOccurrences:i===2?0:1,
+        availability:i===2?null:0.5,performance:i===2?null:i===0?1.5:0.8,
+        quality:i===2?null:1,oee:i===2?null:i===0?0.75:0.4}));
+    globalThis.fetch = async (url,options)=>{
+        calls.push({url,body:JSON.parse(options.body)});
+        return {ok:true,json:async()=>reports};
+    };
+    try {
+        await h.click(panel.querySelector('button'));
+        assert.equal(calls.length,1);
+        assert.equal(calls[0].url,'/api/reporting/v1/operational-metrics/historical-machines/query');
+        assert.equal(calls[0].body.sources.length,11);
+        const chart = panel.querySelector('[aria-label="Weighted OEE comparison chart"]');
+        assert.ok(chart);
+        assert.equal(chart.querySelectorAll('li').length,10);
+        assert.equal(chart.querySelectorAll('meter').length,9);
+        assert.ok([...chart.querySelectorAll('meter')].every(m=>m.getAttribute('max')==='1'));
+        assert.match(chart.querySelectorAll('li')[2].textContent,/Unavailable/);
+        assert.equal(chart.querySelectorAll('li')[2].querySelector('meter'),null);
+        const select = chart.querySelector('select');
+        await act(async()=>{select.value='performance';select.dispatchEvent(new h.window.Event('change',{bubbles:true}));});
+        assert.match(chart.textContent,/150.00%/);
+        assert.ok([...chart.querySelectorAll('meter')].every(m=>m.getAttribute('max')==='1.5'));
+        assert.equal(calls.length,1);
+        await h.click([...panel.querySelectorAll('button')].find(b=>b.textContent==='Next comparison page'));
+        assert.equal(chart.querySelectorAll('li').length,1);
+        assert.match(chart.textContent,/Chart machine 11/);
+        assert.match(panel.textContent,/Page 2 of 2/);
+        await h.click([...panel.querySelectorAll('button')].find(b=>b.textContent==='Previous comparison page'));
+        assert.equal(chart.querySelectorAll('li').length,10);
+        assert.equal(calls.length,1);
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+});
