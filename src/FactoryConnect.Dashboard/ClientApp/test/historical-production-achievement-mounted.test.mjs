@@ -132,3 +132,32 @@ test('mixed quantity units withhold organization totals while preserving machine
     assert.equal(panel.querySelectorAll('meter').length,0);
   }
 });
+
+test('date changes abort historical reads and ignore late errors from old selection',async t=>{
+  const first='2026-11-01', second='2026-11-02';
+  const source={machineId:'a',processorId:'processor',siteId:'legacy-site',displayName:'Machine A'};
+  const calls=[];
+  const client={queryProductionDayShiftMetrics:(request,options)=>new Promise((resolve,reject)=>{
+    calls.push({request,options,resolve,reject});
+  })};
+  let change;
+  function Host(){
+    const [day,setDay]=React.useState(first);
+    change=setDay;
+    return React.createElement(HistoricalProductionPanel,{rows:[{source,day}],from:day,through:day,client});
+  }
+  const h=await mountInDom(React.createElement(Host));
+  t.after(()=>h.dispose());
+  const panel=h.document.querySelector('[aria-label="Historical production report"]');
+  await h.click(panel.querySelector('button'));
+  assert.equal(calls.length,1);
+  await act(async()=>change(second));
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].options.signal.aborted,true);
+  await act(async()=>calls[1].resolve({items:[],continuationToken:null}));
+  assert.match(panel.textContent,/Roster coverage:/);
+  const current=panel.textContent;
+  await act(async()=>calls[0].reject(new Error('Obsolete request')));
+  assert.equal(panel.textContent,current);
+  assert.equal(panel.querySelector('[role=alert]'),null);
+});
