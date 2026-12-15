@@ -317,3 +317,37 @@ test('daily weighted trend requests each business date and rejects mismatched da
         assert.equal(panel.querySelector('[aria-label="Weighted OEE comparison chart"]'),null);
     } finally {globalThis.fetch=originalFetch;}
 });
+
+test('changing daily trend dates aborts obsolete reads and prevents further old-day requests', async t=>{
+    const {HistoricalOeeComparison}=await vite.ssrLoadModule('/src/presentation/HistoricalOeeComparison.tsx');
+    let change;
+    function Host(){
+        const [days,setDays]=React.useState(['2026-10-09','2026-10-10']);
+        change=setDays;
+        return React.createElement(HistoricalOeeComparison,{rows:days.map(day=>({source,day})),from:days[0],through:days.at(-1)});
+    }
+    const h=await mountInDom(React.createElement(Host));
+    t.after(()=>h.dispose());
+    const panel=h.document.querySelector('[aria-label="Historical OEE comparison"]');
+    const select=panel.querySelector('select');
+    await act(async()=>{select.value='days';select.dispatchEvent(new h.window.Event('change',{bubbles:true}));});
+    const originalFetch=globalThis.fetch;
+    const calls=[];
+    globalThis.fetch=(url,options)=>new Promise(resolve=>calls.push({options,resolve}));
+    const response=day=>({ok:true,json:async()=>({from:day,through:day,scope:'selected-machines',
+        expectedOccurrences:1,qualifiedOccurrences:1,availability:0.8,performance:0.5,quality:1,oee:0.4})});
+    try {
+        await h.click(panel.querySelector('button'));
+        assert.equal(calls.length,1);
+        await act(async()=>change(['2026-10-11']));
+        assert.equal(calls[0].options.signal.aborted,true);
+        assert.equal(calls.length,2);
+        await act(async()=>calls[1].resolve(response('2026-10-11')));
+        assert.match(panel.textContent,/2026-10-11: 40.00%/);
+        const current=panel.textContent;
+        await act(async()=>calls[0].resolve(response('2026-10-09')));
+        assert.equal(calls.length,2);
+        assert.equal(panel.textContent,current);
+        assert.equal(panel.querySelector('[role=alert]'),null);
+    } finally {globalThis.fetch=originalFetch;}
+});
