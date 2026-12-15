@@ -21,6 +21,7 @@ export async function readHistoricalProduction(from:string, through:string,
   if (expected.size !== sources.length || new Set(sources.map(s=>s.machineId.toLowerCase())).size !== sources.length)
     throw new Error("Select one reporting source per machine");
   const days: HistoricalProductionDay[] = [];
+  const machineDays = new Map(sources.map(s=>[s.machineId.toLowerCase(), [] as HistoricalProductionDay[]]));
   let occurrences = 0;
   const seen = new Set<string>();
   for (const day of selectedDays(from,through)) {
@@ -28,6 +29,7 @@ export async function readHistoricalProduction(from:string, through:string,
     const {items} = await queryAuthoritativeProductionDayShifts(day,sources,client,{signal});
     const covered = new Set<string>();
     const rows: HistoricalProductionDay["occurrences"][number][] = [];
+    const byMachine = new Map<string, HistoricalProductionDay["occurrences"][number][]>();
     for (const item of items) {
       const key = identity(item.machineId,item.processorId,item.productionDay.siteId);
       if (!expected.has(key) || item.productionDay.businessDate !== day ||
@@ -40,15 +42,23 @@ export async function readHistoricalProduction(from:string, through:string,
       seen.add(occurrenceKey); covered.add(key);
       if (++occurrences > 900) throw new Error("Select at most 900 shift occurrences");
       signal.throwIfAborted();
+      const machineRows = byMachine.get(item.machineId.toLowerCase()) ?? [];
+      byMachine.set(item.machineId.toLowerCase(),machineRows);
       try {
         const result = await readTarget({machineId:item.machineId},{shift:item.shift},signal);
-        rows.push({occurrenceKey,...result});
+        const row = {occurrenceKey,...result};
+        rows.push(row); machineRows.push(row);
       } catch {
         signal.throwIfAborted();
-        rows.push({occurrenceKey,quantityUnit:"",result:{state:"unavailable",reason:"ReadFailed"}});
+        const row = {occurrenceKey,quantityUnit:"",result:{state:"unavailable" as const,reason:"ReadFailed"}};
+        rows.push(row); machineRows.push(row);
       }
     }
     days.push({day,rosterCovered:covered.size===expected.size,occurrences:rows});
+    for(const [machineId,entries] of machineDays) {
+      const occurrences = byMachine.get(machineId) ?? [];
+      entries.push({day,rosterCovered:occurrences.length>0,occurrences});
+    }
   }
-  return aggregateHistoricalProduction(from,through,days);
+  return {...aggregateHistoricalProduction(from,through,days),machineDays};
 }
