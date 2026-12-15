@@ -280,3 +280,40 @@ test('current organization comparisons preserve legacy source keys and reject in
         assert.equal(panel.querySelector('[aria-label="Weighted OEE comparison chart"]'),null);
     } finally { globalThis.fetch=originalFetch; }
 });
+
+test('daily weighted trend requests each business date and rejects mismatched dates', async t => {
+    const r=runtime();
+    r.reportingClient.queryProductionDayMetrics=async()=>({items:[],continuationToken:null});
+    const h=await mountInDom(React.createElement(App,{runtime:r}),'http://factory-dashboard/reports/range?from=2026-10-09&through=2026-10-10');
+    t.after(()=>h.dispose());
+    await h.submit(h.document.querySelector('form'));
+    const panel=h.document.querySelector('[aria-label="Historical OEE comparison"]');
+    const select=panel.querySelector('select');
+    await act(async()=>{select.value='days';select.dispatchEvent(new h.window.Event('change',{bubbles:true}));});
+    const originalFetch=globalThis.fetch;
+    const calls=[];
+    let invalid=false;
+    globalThis.fetch=async(url,options)=>{
+        const sources=JSON.parse(options.body).sources;
+        const day=sources[0].businessDate;
+        calls.push({url,sources});
+        const missing=day==='2026-10-10';
+        return {ok:true,json:async()=>({from:invalid?'2026-10-08':day,through:day,scope:'selected-machines',
+            expectedOccurrences:1,qualifiedOccurrences:missing?0:1,
+            availability:missing?null:0.8,performance:missing?null:0.5,quality:missing?null:1,oee:missing?null:0.4})};
+    };
+    try {
+        await h.click(panel.querySelector('button'));
+        assert.equal(calls.length,2);
+        assert.ok(calls.every(c=>c.url==='/api/reporting/v1/operational-metrics/historical-selected/query'));
+        assert.deepEqual(calls.map(c=>c.sources.map(s=>s.businessDate)),[['2026-10-09'],['2026-10-10']]);
+        const chart=panel.querySelector('[aria-label="Weighted OEE comparison chart"]');
+        assert.match(chart.querySelectorAll('li')[0].textContent,/2026-10-09: 40.00%/);
+        assert.match(chart.querySelectorAll('li')[1].textContent,/2026-10-10: Unavailable/);
+        assert.equal(chart.querySelectorAll('li')[1].querySelector('meter'),null);
+        invalid=true;
+        await h.click(panel.querySelector('button'));
+        assert.match(panel.querySelector('[role=alert]').textContent,/Daily comparison does not match selection/);
+        assert.equal(panel.querySelector('[aria-label="Weighted OEE comparison chart"]'),null);
+    } finally {globalThis.fetch=originalFetch;}
+});
