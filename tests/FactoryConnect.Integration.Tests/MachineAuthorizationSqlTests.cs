@@ -1,5 +1,8 @@
 using System.Security.Claims;
 using FactoryConnect.Api;
+using FactoryConnect.Api.Reporting;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using FactoryConnect.Persistence.SqlServer;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
@@ -26,7 +29,8 @@ public sealed class MachineAuthorizationSqlTests
         var supervisor = (await users.VerifyAsync("supervisor", password, ct))!.Value;
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["PersistenceProviders:SqlServer:ConnectionString"] = database.ConnectionString
+            ["PersistenceProviders:SqlServer:ConnectionString"] = database.ConnectionString,
+            ["Administration:EnforceMachineAccess"] = "true"
         }).Build();
         var machine = Guid.NewGuid();
         var other = Guid.NewGuid();
@@ -74,7 +78,31 @@ public sealed class MachineAuthorizationSqlTests
         Assert.False(await MachineAuthorization.CanAccessAsync(other, config, supervisorContext));
         Assert.True(await MachineAuthorization.CanAccessAllAsync([machine, machine], config, supervisorContext));
         Assert.False(await MachineAuthorization.CanAccessAllAsync([machine, other], config, supervisorContext));
+        using var services = new ServiceCollection().AddSingleton<IConfiguration>(config).BuildServiceProvider();
+        async Task AssertSelectedScopeAsync(DefaultHttpContext context, bool allowed, string endpointName, params Guid[] ids)
+        {
+            context.RequestServices = services;
+            context.SetEndpoint(new Endpoint(_ => Task.CompletedTask,
+                new EndpointMetadataCollection(new EndpointNameMetadata(endpointName)), endpointName));
+            var request = new HistoricalFactoryOeeRequest(ids.Select(id =>
+                new ProductionDayShiftReportingSourceRequest(id, "projection", "site", new DateOnly(2026, 12, 1))).ToArray());
+            var invocation = new DefaultEndpointFilterInvocationContext(context, request);
+            var reached = false;
+            var result = await MachineAuthorization.HoldUnscopedReportingAsync(invocation, _ =>
+            {
+                reached = true;
+                return ValueTask.FromResult<object?>(Results.Ok());
+            });
+            Assert.Equal(allowed, reached);
+            if (!allowed)
+                Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        }
+        await AssertSelectedScopeAsync(adminContext, true, "QueryHistoricalSelectedOee", machine, other);
+        await AssertSelectedScopeAsync(supervisorContext, true, "QueryHistoricalSelectedOee", machine);
+        await AssertSelectedScopeAsync(supervisorContext, false, "QueryHistoricalSelectedOee", machine, other);
+        await AssertSelectedScopeAsync(adminContext, false, "UnrecognizedReportingEndpoint", machine);
         await ExecuteAsync("UPDATE dbo.OrganizationCompany SET IsActive=0;");
+        await AssertSelectedScopeAsync(adminContext, false, "QueryHistoricalSelectedOee", machine);
         Assert.False(await MachineAuthorization.CanAccessAllAsync([machine, other], config, adminContext));
         Assert.False(await MachineAuthorization.CanAccessAllAsync([machine], config, supervisorContext));
         Assert.False(await MachineAuthorization.CanAccessAsync(machine, config, supervisorContext));
