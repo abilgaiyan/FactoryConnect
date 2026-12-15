@@ -127,7 +127,8 @@ test('mixed quantity units withhold organization totals while preserving machine
   const select=panel.querySelector('select');
   for(const level of ['productionLineId','departmentId','siteId','companyId']){
     await act(async()=>{select.value=level;select.dispatchEvent(new h.window.Event('change',{bubbles:true}));});
-    assert.match(panel.querySelector('tbody').textContent,/QuantityUnitMismatch/);
+    // Mixed units within a day invalidate daily evidence before period aggregation.
+    assert.match(panel.querySelector('tbody').textContent,/IncompleteDayEvidence/);
     assert.equal(panel.querySelectorAll('meter').length,0);
   }
 });
