@@ -146,3 +146,41 @@ test('organization filters cascade and preserve operational reporting keys', asy
     assert.equal(h.document.querySelector('[aria-label="Historical weighted OEE"]'),null);
     assert.match(h.document.querySelector('fieldset input[type=checkbox]').parentElement.textContent,/Machine A/);
 });
+
+test('combined weighted OEE sends selected legacy sources and withholds incomplete evidence', async t => {
+    const b = {...source, machineId:'22222222-2222-2222-2222-222222222222', displayName:'Machine B', siteId:'legacy-site-b'};
+    const r = runtime([source,b]);
+    r.reportingClient.queryProductionDayMetrics = async req => ({items:[], continuationToken:null});
+    const h = await mountInDom(React.createElement(App,{runtime:r}), 'http://factory-dashboard/reports/range?from=2026-10-09&through=2026-10-09');
+    t.after(() => h.dispose());
+    await h.submit(h.document.querySelector('form'));
+    const panel = h.document.querySelector('[aria-label="Combined weighted OEE"]');
+    assert.ok(panel);
+    const originalFetch = globalThis.fetch;
+    const calls = [];
+    let report = {from:'2026-10-09',through:'2026-10-09',scope:'selected-machines',expectedOccurrences:2,qualifiedOccurrences:2,
+        availability:0.95,performance:0.51578947,quality:0.80909091,oee:0.39645454};
+    globalThis.fetch = async (url, options) => {
+        calls.push({url,body:JSON.parse(options.body)});
+        return {ok:true,json:async()=>report};
+    };
+    try {
+        await h.click(panel.querySelector('button'));
+        assert.equal(calls.length,1);
+        assert.equal(calls[0].url,'/api/reporting/v1/operational-metrics/historical-selected/query');
+        assert.deepEqual(calls[0].body.sources.map(x=>x.siteId).sort(),['legacy-site-b','site']);
+        assert.match(panel.textContent,/39.65%/);
+        assert.match(panel.textContent,/2 of 2 qualified/);
+        report = {...report,qualifiedOccurrences:1,availability:null,performance:null,quality:null,oee:null};
+        await h.click(panel.querySelector('button'));
+        assert.match(panel.textContent,/1 of 2 qualified/);
+        assert.equal(panel.querySelectorAll('dd').length,4);
+        assert.ok([...panel.querySelectorAll('dd')].every(x=>x.textContent==='Unavailable'));
+        report = {...report,oee:0.5};
+        await h.click(panel.querySelector('button'));
+        assert.match(panel.querySelector('[role=alert]').textContent,/does not match selection or coverage/);
+        assert.equal(panel.querySelector('dl'),null);
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+});
