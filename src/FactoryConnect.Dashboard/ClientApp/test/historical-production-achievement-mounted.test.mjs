@@ -86,3 +86,25 @@ test('historical panel invalidates previous results when selection becomes empty
   assert.doesNotMatch(panel.textContent,/Roster coverage:/);
   assert.equal(panel.querySelector('[role=alert]'),null);
 });
+
+test('missing organization metadata never hides machine comparison or invents groups',async t=>{
+  const day='2026-11-01';
+  const sources=[{machineId:'a',displayName:'Machine A'}];
+  const report={machineDays:new Map([['a',[{day,rosterCovered:true,occurrences:[
+    {occurrenceKey:'a',quantityUnit:'pieces',result:{state:'calculated',target:100,acceptedActual:75,percent:75}}
+  ]}]]])};
+  const h=await mountInDom(React.createElement(HistoricalOrganizationProduction,{sources,report,from:day,through:day}));
+  t.after(()=>h.dispose());
+  const panel=h.document.querySelector('[aria-label="Historical organization production comparison"]');
+  const select=panel.querySelector('select');
+  const choose=async level=>act(async()=>{select.value=level;select.dispatchEvent(new h.window.Event('change',{bubbles:true}));});
+  assert.match(panel.querySelector('tbody').textContent,/75.00%/);
+  for(const level of ['productionLineId','departmentId','siteId','companyId']){
+    await choose(level);
+    assert.match(panel.textContent,/Organization metadata is required/);
+    assert.equal(panel.querySelectorAll('tbody tr').length,0);
+    assert.equal(panel.querySelectorAll('meter').length,0);
+  }
+  await choose('machine');
+  assert.match(panel.querySelector('tbody').textContent,/75.00%/);
+});
