@@ -23,6 +23,7 @@ export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly Rang
         const reports:Report[]=[];
         const batches=daily?selectedDays(from,through).map(day=>rows.filter(r=>r.day===day)):[rows];
         for(const batch of batches){
+        if(controller.signal.aborted) return;
         const start=daily?batch[0]?.day??"":from;
         const end=daily?start:through;
         if(!batch.length) throw new Error("Missing daily selection");
@@ -61,6 +62,7 @@ export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly Rang
   },[attempt,level,eligible,rows,from,through,daily]);
   const current=eligible&&state?.attempt===attempt&&state.level===level&&state.rows===rows&&state.from===from&&state.through===through&&state.daily===daily?state:undefined;
   const reports=current?.reports??[];
+  const lossScale=Math.max(1,...reports.map(r=>r.totalSeconds??0));
   const hours=(v:number|null)=>v===null?"Unavailable":(v/3600).toFixed(2);
   return <section aria-label="Historical downtime Pareto">
     <h2>Downtime Pareto — selected machine-hours</h2>
@@ -89,6 +91,15 @@ export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly Rang
         <td>{hours(r.totalSeconds)}{r.totalSeconds!==null&&<meter min={0} max={Math.max(1,...reports.map(x=>x.totalSeconds??0))} value={r.totalSeconds} aria-label="Daily downtime relative to maximum"/>}</td>
         <td>{hours(r.classified===null?null:r.classified.reduce((sum,x)=>sum+x.seconds,0))}</td><td>{hours(r.unclassifiedSeconds)}</td>
       </tr>)}</tbody></table></div>}
+    {!daily&&reports.length>0&&<section aria-label="Downtime loss comparison">
+      <h3>Total downtime comparison</h3>
+      <p>Shared scale: 0 to {hours(lossScale)} machine-hours. Missing evidence is not zero.</p>
+      <ul>{reports.slice(page*10,(page+1)*10).map(r=><li key={identity(r)}>
+        <span>{level==="machines"?machines.get(identity(r)):level==="lines"?r.productionLineId:"Selected factory machines"} · {r.siteId}: {hours(r.totalSeconds)}{r.totalSeconds!==null?" h":""}</span>
+        {r.totalSeconds!==null&&<div><meter min={0} max={lossScale} value={r.totalSeconds} aria-label="Total downtime on shared scale"/></div>}
+        <small> Qualified shifts: {r.qualifiedOccurrences}/{r.expectedOccurrences}</small>
+      </li>)}</ul>
+    </section>}
     {!daily&&reports.slice(page*10,(page+1)*10).map(r=>{
       const reasons=[...(r.classified??[])].sort((a,b)=>b.seconds-a.seconds||a.reasonCode.localeCompare(b.reasonCode));
       const classified=reasons.reduce((sum,x)=>sum+x.seconds,0);
