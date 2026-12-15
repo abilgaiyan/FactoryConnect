@@ -227,6 +227,7 @@ test('weighted comparison chart shares scales, switches metrics and preserves mi
         await h.click([...panel.querySelectorAll('button')].find(b=>b.textContent==='Next comparison page'));
         assert.equal(chart.querySelectorAll('li').length,1);
         assert.match(chart.textContent,/Chart machine 11/);
+        assert.equal(chart.querySelector('meter').getAttribute('max'),'1.5');
         assert.match(panel.textContent,/Page 2 of 2/);
         await h.click([...panel.querySelectorAll('button')].find(b=>b.textContent==='Previous comparison page'));
         assert.equal(chart.querySelectorAll('li').length,10);
@@ -234,4 +235,48 @@ test('weighted comparison chart shares scales, switches metrics and preserves mi
     } finally {
         globalThis.fetch = originalFetch;
     }
+});
+
+test('current organization comparisons preserve legacy source keys and reject incomplete published ratios', async t => {
+    const org = {companyId:'company-a',companyName:'Company A',siteId:'plant-a',siteName:'Plant A',
+        departmentId:'dept-a',departmentName:'Department A',productionLineId:'line-a',lineName:'Line A'};
+    const a = {...source,organization:org};
+    const b = {...source,machineId:'22222222-2222-2222-2222-222222222222',siteId:'legacy-site-b',
+        displayName:'Machine B',organization:{...org,productionLineId:'line-b',lineName:'Line B'}};
+    const r = runtime([a,b]);
+    r.reportingClient.queryProductionDayMetrics = async()=>({items:[],continuationToken:null});
+    const h = await mountInDom(React.createElement(App,{runtime:r}),'http://factory-dashboard/reports/range?from=2026-10-09&through=2026-10-09');
+    t.after(()=>h.dispose());
+    await h.submit(h.document.querySelector('form'));
+    const panel = h.document.querySelector('[aria-label="Historical OEE comparison"]');
+    const select = panel.querySelector('select');
+    const originalFetch = globalThis.fetch;
+    const calls = [];
+    let invalid = false;
+    globalThis.fetch = async(url,options)=>{
+        const sources = JSON.parse(options.body).sources;
+        calls.push({url,sources});
+        return {ok:true,json:async()=>({from:'2026-10-09',through:'2026-10-09',scope:'selected-machines',
+            expectedOccurrences:sources.length,qualifiedOccurrences:invalid?0:sources.length,
+            availability:0.95,performance:0.5,quality:0.8,oee:0.38})};
+    };
+    try {
+        for(const [level,label,count] of [['productionLineId','Line A',2],['departmentId','Department A',1],['siteId','Plant A',1],['companyId','Company A',1]]) {
+            calls.length=0;
+            await act(async()=>{select.value=level;select.dispatchEvent(new h.window.Event('change',{bubbles:true}));});
+            await h.click(panel.querySelector('button'));
+            assert.equal(calls.length,count);
+            assert.ok(calls.every(c=>c.url==='/api/reporting/v1/operational-metrics/historical-selected/query'));
+            assert.deepEqual(calls.flatMap(c=>c.sources.map(s=>s.siteId)).sort(),['legacy-site-b',source.siteId].sort());
+            assert.ok(calls.flatMap(c=>c.sources).every(s=>s.processorId===source.processorId && s.businessDate==='2026-10-09'));
+            const chart=panel.querySelector('[aria-label="Weighted OEE comparison chart"]');
+            assert.ok(chart.textContent.includes(label));
+            assert.match(chart.textContent,/38.00%/);
+            assert.equal(chart.querySelectorAll('li').length,count);
+        }
+        invalid=true;
+        await h.click(panel.querySelector('button'));
+        assert.match(panel.querySelector('[role=alert]').textContent,/does not match selection or coverage/);
+        assert.equal(panel.querySelector('[aria-label="Weighted OEE comparison chart"]'),null);
+    } finally { globalThis.fetch=originalFetch; }
 });
