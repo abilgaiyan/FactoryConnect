@@ -108,3 +108,26 @@ test('missing organization metadata never hides machine comparison or invents gr
   await choose('machine');
   assert.match(panel.querySelector('tbody').textContent,/75.00%/);
 });
+
+test('mixed quantity units withhold organization totals while preserving machine results',async t=>{
+  const day='2026-11-01';
+  const org={companyId:'company',companyName:'Company',siteId:'plant',siteName:'Plant',
+    departmentId:'dept',departmentName:'Department',productionLineId:'line',lineName:'Line'};
+  const sources=['a','b'].map(machineId=>({machineId,displayName:machineId,organization:org}));
+  const entry=(key,quantityUnit)=>[{day,rosterCovered:true,occurrences:[
+    {occurrenceKey:key,quantityUnit,result:{state:'calculated',target:100,acceptedActual:50,percent:50}}
+  ]}];
+  const report={machineDays:new Map([['a',entry('a','pieces')],['b',entry('b','kg')]])};
+  const h=await mountInDom(React.createElement(HistoricalOrganizationProduction,{sources,report,from:day,through:day}));
+  t.after(()=>h.dispose());
+  const panel=h.document.querySelector('[aria-label="Historical organization production comparison"]');
+  assert.equal(panel.querySelectorAll('meter').length,2);
+  assert.match(panel.querySelector('tbody').textContent,/100 pieces/);
+  assert.match(panel.querySelector('tbody').textContent,/100 kg/);
+  const select=panel.querySelector('select');
+  for(const level of ['productionLineId','departmentId','siteId','companyId']){
+    await act(async()=>{select.value=level;select.dispatchEvent(new h.window.Event('change',{bubbles:true}));});
+    assert.match(panel.querySelector('tbody').textContent,/QuantityUnitMismatch/);
+    assert.equal(panel.querySelectorAll('meter').length,0);
+  }
+});
