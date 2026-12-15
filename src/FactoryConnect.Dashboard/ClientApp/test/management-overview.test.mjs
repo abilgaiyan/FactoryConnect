@@ -48,3 +48,18 @@ test('combined selected-day sources retain the 1000 source/day bound', () => {
     const sources = Array.from({length:1001},(_,i)=>({...source,processorId:`p${i}`}));
     assert.throws(()=>overviewSelection('?day=2026-10-16',sources),/1000/);
 });
+
+test('canonical organization line selects both machines without rewriting historical scopes', () => {
+    const organization = {companyId:'company-a', companyName:'Company A', siteId:'plant-a', siteName:'Plant A',
+        departmentId:'department-a', departmentName:'Production', productionLineId:'admin-line', lineName:'Line 1'};
+    const sources = [{...source, organization}, {...second, organization}];
+    const search = '?company=company-a&plant=plant-a&department=department-a&organizationLine=admin-line';
+    const selection = overviewSelection(search, sources);
+    assert.equal(overviewSearch(selection), search);
+    const machines = selectedMachines(selection, sources);
+    assert.equal(machines.length, 2);
+    assert.deepEqual(machines.flatMap(m=>m.sources.map(s=>s.productionLineId)).sort(), ['line','line2']);
+    assert.equal(selectedMachines(overviewSelection('?line=line2', sources), sources)[0].machineId, second.machineId);
+    for (const invalid of ['?plant=other', '?company=other&organizationLine=admin-line', '?organizationLine=admin-line&organizationLine=other'])
+        assert.throws(()=>overviewSelection(invalid,sources));
+});
