@@ -29,7 +29,7 @@ export function HistoricalProductionPanel({rows,from,through,client}: {
   const report = current?.report;
   const calculated = report?.daily.flatMap(d=>d.result.state==="calculated"?[d.result]:[])??[];
   const comparable = calculated.length>0 && new Set(calculated.map(d=>d.quantityUnit)).size===1;
-  const scale = Math.max(1,...calculated.flatMap(d=>[d.planned,d.accepted]));
+  const scale = Math.max(1,...calculated.flatMap(d=>[d.planned,d.accepted,d.shortfall]));
   return <section aria-label="Historical production report">
     <h2>Historical production — selected machines</h2>
     <p>Planned versus accepted production, not good quantity or OEE Performance. Missing evidence is not zero.</p>
@@ -48,12 +48,13 @@ export function HistoricalProductionPanel({rows,from,through,client}: {
       </dl>:<p>Period totals unavailable: {report.total.reason}</p>}
       <HistoricalProductionAchievementChart daily={report.daily}/>
       <HistoricalOrganizationProduction sources={sources} report={report} from={from} through={through}/>
+      {calculated.length>0&&!comparable&&<p>Quantity bars unavailable: daily quantity units differ.</p>}
       <table><caption>Daily planned versus accepted production</caption><thead><tr><th>Day</th><th>Planned</th><th>Accepted</th><th>Shortfall</th><th>Achievement</th></tr></thead>
       <tbody>{report.daily.map(({day,result})=><tr key={day}><td>{formatReportDate(day)}</td>
         {result.state==="calculated"?<>
           <td>{result.planned} {result.quantityUnit}{comparable&&<meter min={0} max={scale} value={result.planned} aria-label={day+" planned"}/>}</td>
           <td>{result.accepted} {result.quantityUnit}{comparable&&<meter min={0} max={scale} value={result.accepted} aria-label={day+" accepted"}/>}</td>
-          <td>{result.shortfall}</td><td>{result.percent.toFixed(2)}%</td>
+          <td>{result.shortfall} {result.quantityUnit}{comparable&&<meter min={0} max={scale} value={result.shortfall} aria-label={day+" shortfall"}/>}</td><td>{result.percent.toFixed(2)}%</td>
         </>:<td colSpan={4}>Unavailable: {result.reason}</td>}</tr>)}</tbody></table>
     </>}
   </section>;
