@@ -351,3 +351,35 @@ test('changing daily trend dates aborts obsolete reads and prevents further old-
         assert.equal(panel.querySelector('[role=alert]'),null);
     } finally {globalThis.fetch=originalFetch;}
 });
+
+test('downtime comparison uses shared scale and distinguishes zero from unavailable', async t=>{
+    const {HistoricalDowntimePanel}=await vite.ssrLoadModule('/src/presentation/HistoricalDowntimePanel.tsx');
+    const day='2026-10-09';
+    const sources=Array.from({length:11},(_,i)=>({...source,machineId:'11111111-1111-1111-1111-'+String(i+1).padStart(12,'0'),displayName:'Loss machine '+(i+1)}));
+    const h=await mountInDom(React.createElement(HistoricalDowntimePanel,{rows:sources.map(source=>({source,day})),from:day,through:day}));
+    t.after(()=>h.dispose());
+    const panel=h.document.querySelector('[aria-label="Historical downtime Pareto"]');
+    const originalFetch=globalThis.fetch;
+    globalThis.fetch=async()=>({ok:true,json:async()=>sources.map((s,i)=>{
+        const total=i===1?null:i===10?7200:i===0?0:3600;
+        return {siteId:s.siteId,machineId:s.machineId,productionLineId:null,from:day,through:day,
+            scope:'selected-machines',unit:'machine-seconds',expectedOccurrences:1,qualifiedOccurrences:total===null?0:1,
+            totalSeconds:total,classified:total===null?null:[],unclassifiedSeconds:total};
+    })});
+    try {
+        await h.click(panel.querySelector('button'));
+        const chart=panel.querySelector('[aria-label="Downtime loss comparison"]');
+        assert.ok(chart);
+        const items=chart.querySelectorAll('li');
+        assert.equal(items.length,10);
+        assert.match(items[0].textContent,/0.00 h/);
+        assert.equal(items[0].querySelector('meter').getAttribute('value'),'0');
+        assert.match(items[1].textContent,/Unavailable/);
+        assert.equal(items[1].querySelector('meter'),null);
+        assert.ok([...chart.querySelectorAll('meter')].every(m=>m.getAttribute('max')==='7200'));
+        await h.click([...panel.querySelectorAll('button')].find(b=>b.textContent==='Next downtime page'));
+        assert.equal(chart.querySelectorAll('li').length,1);
+        assert.match(chart.textContent,/Loss machine 11/);
+        assert.equal(chart.querySelector('meter').getAttribute('max'),'7200');
+    } finally {globalThis.fetch=originalFetch;}
+});
