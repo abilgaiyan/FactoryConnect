@@ -32,3 +32,11 @@ test("duplicate occurrence across days and duplicate day fail closed", () => {
   assert.throws(()=>aggregateHistoricalProduction(from,through,[day(from,[row("a",100,50)]),day(through,[row("a",100,50)])]),/Duplicate historical/);
   assert.throws(()=>aggregateHistoricalProduction(from,through,[day(from,[]),day(from,[])]),/Duplicate or unexpected/);
 });
+
+test("over-target production remains uncapped and zero actual is qualified", () => {
+  const r = aggregateHistoricalProduction(from,through,[day(from,[row("a",100,150)]),day(through,[row("b",100,0)])]);
+  assert.equal(r.daily[0].result.percent,150);
+  assert.equal(r.daily[0].result.shortfall,0);
+  assert.equal(r.daily[1].result.percent,0);
+  assert.equal(r.total.percent,75);
+});

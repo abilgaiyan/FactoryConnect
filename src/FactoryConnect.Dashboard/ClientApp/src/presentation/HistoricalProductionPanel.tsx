@@ -3,6 +3,8 @@ import { readHistoricalProduction } from "../application/historical-production-r
 import { readShiftTargetAchievement } from "./SupervisorTargetAchievement.tsx";
 import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
 import type { ReportingClient } from "../api/reporting/index.ts";
+import { aggregateHistoricalProduction } from "../application/historical-production-aggregation.ts";
+import type { DashboardRuntimeSource } from "../application/runtime-configuration.ts";
 import { formatReportDate } from "./date-formatting.ts";
 
 type Report = Awaited<ReturnType<typeof readHistoricalProduction>>;
@@ -12,28 +14,29 @@ export function HistoricalProductionPanel({rows,from,through,client}: {
   const sources = [...new Map(rows.map(r=>[JSON.stringify([r.source.machineId,r.source.processorId,r.source.siteId]),r.source])).values()];
   const eligible = sources.length > 0 && selectedDays(from,through).length <= 31 && rows.length <= 300 &&
     new Set(sources.map(s=>s.machineId.toLowerCase())).size === sources.length;
+  const key = JSON.stringify([from,through,sources]);
   const [attempt,setAttempt] = useState(0);
-  const [state,setState] = useState<{attempt:number;report?:Report;error?:string}>();
+  const [state,setState] = useState<{attempt:number;key:string;report?:Report;error?:string}>();
   useEffect(()=>{
     if (!attempt || !eligible) return;
     const controller = new AbortController();
     void readHistoricalProduction(from,through,sources,client,readShiftTargetAchievement,controller.signal)
-      .then(report=>{if(!controller.signal.aborted) setState({attempt,report});})
-      .catch(error=>{if(!controller.signal.aborted) setState({attempt,error:error instanceof Error?error.message:"Request failed"});});
+      .then(report=>{if(!controller.signal.aborted) setState({attempt,key,report});})
+      .catch(error=>{if(!controller.signal.aborted) setState({attempt,key,error:error instanceof Error?error.message:"Request failed"});});
     return ()=>controller.abort();
-  },[attempt,rows,from,through,client,eligible]);
-  const current = state?.attempt===attempt?state:undefined;
+  },[attempt,key,client,eligible]);
+  const current = eligible && state?.attempt===attempt && state.key===key?state:undefined;
   const report = current?.report;
   const calculated = report?.daily.flatMap(d=>d.result.state==="calculated"?[d.result]:[])??[];
   const comparable = calculated.length>0 && new Set(calculated.map(d=>d.quantityUnit)).size===1;
-  const scale = Math.max(1,...calculated.flatMap(d=>[d.planned,d.accepted]));
+  const scale = Math.max(1,...calculated.flatMap(d=>[d.planned,d.accepted,d.shortfall]));
   return <section aria-label="Historical production report">
     <h2>Historical production — selected machines</h2>
     <p>Planned versus accepted production, not good quantity or OEE Performance. Missing evidence is not zero.</p>
     {!eligible && <p>Select at most 31 days, 300 source/day combinations and one reporting source per machine.</p>}
     <button type="button" disabled={!eligible || (!!attempt&&!current)} onClick={()=>setAttempt(n=>n+1)}>
       {attempt?"Refresh historical production":"Load historical production"}</button>
-    {!!attempt&&!current&&<p role="status">Loading historical production…</p>}
+    {eligible&&!!attempt&&!current&&<p role="status">Loading historical production…</p>}
     {current?.error&&<p role="alert">Historical production unavailable: {current.error}</p>}
     {report&&<>
       <p>Roster coverage: {report.coveredDays} of {report.expectedDays} days; qualified production: {report.qualifiedDays} days.</p>
@@ -43,13 +46,66 @@ export function HistoricalProductionPanel({rows,from,through,client}: {
         <dt>Shortfall</dt><dd>{report.total.shortfall} {report.total.quantityUnit}</dd>
         <dt>Achievement</dt><dd>{report.total.percent.toFixed(2)}%</dd>
       </dl>:<p>Period totals unavailable: {report.total.reason}</p>}
+      <HistoricalProductionAchievementChart daily={report.daily}/>
+      <HistoricalOrganizationProduction sources={sources} report={report} from={from} through={through}/>
+      {calculated.length>0&&!comparable&&<p>Quantity bars unavailable: daily quantity units differ.</p>}
       <table><caption>Daily planned versus accepted production</caption><thead><tr><th>Day</th><th>Planned</th><th>Accepted</th><th>Shortfall</th><th>Achievement</th></tr></thead>
       <tbody>{report.daily.map(({day,result})=><tr key={day}><td>{formatReportDate(day)}</td>
         {result.state==="calculated"?<>
           <td>{result.planned} {result.quantityUnit}{comparable&&<meter min={0} max={scale} value={result.planned} aria-label={day+" planned"}/>}</td>
           <td>{result.accepted} {result.quantityUnit}{comparable&&<meter min={0} max={scale} value={result.accepted} aria-label={day+" accepted"}/>}</td>
-          <td>{result.shortfall}</td><td>{result.percent.toFixed(2)}%</td>
+          <td>{result.shortfall} {result.quantityUnit}{comparable&&<meter min={0} max={scale} value={result.shortfall} aria-label={day+" shortfall"}/>}</td><td>{result.percent.toFixed(2)}%</td>
         </>:<td colSpan={4}>Unavailable: {result.reason}</td>}</tr>)}</tbody></table>
     </>}
+  </section>;
+}
+
+export function HistoricalProductionAchievementChart({daily}:{daily:Report["daily"]}) {
+  const calculated = daily.flatMap(d=>d.result.state==="calculated"?[d.result]:[]);
+  return <section aria-label="Historical production achievement chart">
+        <h3>Daily production achievement</h3>
+        <p>Accepted quantity divided by planned quantity. 100% represents target attainment; over-target results are not capped.</p>
+        <ul>{daily.map(({day,result})=><li key={day}>
+          <span>{formatReportDate(day)}: {result.state==="calculated"?result.percent.toFixed(2)+"%":"Unavailable: "+result.reason}</span>
+          {result.state==="calculated"&&<div><meter min={0} max={Math.max(100,...calculated.map(d=>d.percent))} value={result.percent} aria-label={day+" achievement"}/></div>}
+        </li>)}</ul>
+      </section>;
+}
+
+const organizationLevels = {productionLineId:"lineName",departmentId:"departmentName",siteId:"siteName",companyId:"companyName"} as const;
+type GroupLevel = "machine" | keyof typeof organizationLevels;
+export function HistoricalOrganizationProduction({sources,report,from,through}:{
+  sources:readonly DashboardRuntimeSource[]; report:Report; from:string; through:string;
+}) {
+  const [level,setLevel] = useState<GroupLevel>("machine");
+  const groups = new Map<string,{label:string;machines:string[]}>();
+  const eligible = level==="machine" || sources.every(s=>!!s.organization);
+  if(eligible) for(const source of sources) {
+    const id = level==="machine"?source.machineId.toLowerCase():source.organization![level];
+    const label = level==="machine"?source.displayName:source.organization![organizationLevels[level]];
+    const group = groups.get(id) ?? {label,machines:[]};
+    group.machines.push(source.machineId.toLowerCase());
+    groups.set(id,group);
+  }
+  const results = [...groups].map(([id,group])=>({id,label:group.label,
+    result:aggregateHistoricalProduction(from,through,selectedDays(from,through).map(day=>{
+      const entries = group.machines.map(machine=>report.machineDays.get(machine)?.find(d=>d.day===day));
+      return {day,rosterCovered:entries.every(e=>e?.rosterCovered===true),occurrences:entries.flatMap(e=>e?.occurrences??[])};
+    })).total}));
+  const scale = Math.max(100,...results.flatMap(r=>r.result.state==="calculated"?[r.result.percent]:[]));
+  return <section aria-label="Historical organization production comparison">
+    <h3>Production achievement by equipment and organization</h3>
+    <p>Selected machines grouped by current assignments, not historical membership or complete organization inventory.</p>
+    <label>Production comparison level <select value={level} onChange={e=>setLevel(e.target.value as GroupLevel)}>
+      <option value="machine">Machines</option><option value="productionLineId">Current production lines</option>
+      <option value="departmentId">Current departments</option><option value="siteId">Current plants</option><option value="companyId">Current companies</option>
+    </select></label>
+    {!eligible&&<p>Organization metadata is required for every selected machine.</p>}
+    <table><caption>Selected production achievement</caption><thead><tr><th>Equipment</th><th>Planned</th><th>Accepted</th><th>Shortfall</th><th>Achievement</th></tr></thead>
+      <tbody>{results.map(({id,label,result})=><tr key={id}><td>{label} · {id}</td>{result.state==="calculated"?<>
+        <td>{result.planned} {result.quantityUnit}</td><td>{result.accepted} {result.quantityUnit}</td><td>{result.shortfall} {result.quantityUnit}</td>
+        <td>{result.percent.toFixed(2)}%<meter min={0} max={scale} value={result.percent} aria-label={label+" achievement"}/></td>
+      </>:<td colSpan={4}>Unavailable: {result.reason}</td>}</tr>)}</tbody>
+    </table>
   </section>;
 }
