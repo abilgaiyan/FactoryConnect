@@ -22,6 +22,10 @@ public sealed record HistoricalLineOeeReport(
     SiteId SiteId, ProductionLineId ProductionLineId, DateOnly From, DateOnly Through,
     int ExpectedOccurrences, int QualifiedOccurrences, AggregateOeeResult Metrics);
 
+public sealed record HistoricalSelectedOeeReport(
+    DateOnly From, DateOnly Through, int ExpectedOccurrences,
+    int QualifiedOccurrences, AggregateOeeResult Metrics);
+
 /// <summary>Aggregates the requested machine roster, not an inferred complete factory inventory.</summary>
 public sealed class ProductionLineOeeReader(
     IProductionDayShiftOperationalMetricReader shifts,
@@ -84,6 +88,22 @@ public sealed class ProductionLineOeeReader(
                 group.Max(x => x.Report.ProductionDayId.BusinessDate),
                 group.Count(), group.Count(x => x.Operands is not null),
                 AggregateOeeCalculator.Calculate(group.Select(x => x.Operands).ToArray()))).ToArray();
+    }
+
+    public async ValueTask<HistoricalSelectedOeeReport?> ReadHistoricalSelectedAsync(
+        ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken)
+    {
+        ValidateHistoricalSelection(query);
+        var dates = query.Sources.Select(x => x.ProductionDayId.BusinessDate).Distinct().OrderBy(x => x).ToArray();
+        if (dates.Length is < 1 or > 31 ||
+            dates[^1].DayNumber - dates[0].DayNumber + 1 != dates.Length ||
+            query.Sources.GroupBy(x => (x.Source, x.ProductionDayId.SiteId)).Any(g => g.Count() != dates.Length))
+            throw new ArgumentException("Selected reporting requires complete source/day coverage across sites.", nameof(query));
+        var rows = await ReadOperandsAsync(query, cancellationToken);
+        if (rows.Count == 0) return null;
+        return new HistoricalSelectedOeeReport(dates[0], dates[^1], rows.Count,
+            rows.Count(x => x.Operands is not null),
+            AggregateOeeCalculator.Calculate(rows.Select(x => x.Operands).ToArray()));
     }
 
     private static void ValidateHistoricalSelection(ProductionDayShiftOperationalMetricQuery query)
