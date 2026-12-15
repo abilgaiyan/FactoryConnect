@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import React from 'react';
+import React, { act } from 'react';
 import { createServer } from 'vite';
 import { mountInDom } from './dom-test-harness.mjs';
 const vite = await createServer({root:fileURLToPath(new URL('../',import.meta.url)),server:{middlewareMode:true},appType:'custom',logLevel:'silent'});
-const { HistoricalProductionAchievementChart } = await vite.ssrLoadModule('/src/presentation/HistoricalProductionPanel.tsx');
+const { HistoricalProductionAchievementChart, HistoricalOrganizationProduction } = await vite.ssrLoadModule('/src/presentation/HistoricalProductionPanel.tsx');
 after(()=>vite.close());
 test('achievement chart preserves over-target, zero and missing evidence on shared scale',async t=>{
   const daily = [
@@ -23,4 +23,39 @@ test('achievement chart preserves over-target, zero and missing evidence on shar
   assert.deepEqual(meters.map(m=>m.getAttribute('value')),['150','0']);
   assert.ok(meters.every(m=>m.getAttribute('max')==='150'));
   assert.equal(chart.querySelectorAll('li')[2].querySelector('meter'),null);
+});
+
+test('organization comparison weights quantities and isolates missing roster coverage',async t=>{
+  const org={companyId:'company',companyName:'Company',siteId:'plant',siteName:'Plant',
+    departmentId:'dept',departmentName:'Department',productionLineId:'line',lineName:'Line'};
+  const sources=[
+    {machineId:'a',displayName:'Machine A',organization:org},
+    {machineId:'b',displayName:'Machine B',organization:org},
+    {machineId:'c',displayName:'Machine C',organization:{...org,productionLineId:'line-c',lineName:'Line C'}}
+  ];
+  const day='2026-11-01';
+  const entry=(key,target,actual)=>[{day,rosterCovered:true,occurrences:[{occurrenceKey:key,quantityUnit:'pieces',
+    result:{state:'calculated',target,acceptedActual:actual,percent:actual/target*100}}]}];
+  const report={machineDays:new Map([['a',entry('a',100,100)],['b',entry('b',900,450)],['c',[{day,rosterCovered:false,occurrences:[]}]]])};
+  const h=await mountInDom(React.createElement(HistoricalOrganizationProduction,{sources,report,from:day,through:day}));
+  t.after(()=>h.dispose());
+  const panel=h.document.querySelector('[aria-label="Historical organization production comparison"]');
+  const select=panel.querySelector('select');
+  const choose=async level=>act(async()=>{select.value=level;select.dispatchEvent(new h.window.Event('change',{bubbles:true}));});
+  assert.equal(panel.querySelectorAll('tbody tr').length,3);
+  assert.equal(panel.querySelectorAll('meter').length,2);
+  await choose('productionLineId');
+  const rows=panel.querySelectorAll('tbody tr');
+  assert.equal(rows.length,2);
+  assert.match(rows[0].textContent,/1000 pieces/);
+  assert.match(rows[0].textContent,/550 pieces/);
+  assert.match(rows[0].textContent,/55.00%/);
+  assert.match(rows[1].textContent,/MissingRosterCoverage/);
+  assert.equal(rows[1].querySelector('meter'),null);
+  for(const level of ['departmentId','siteId','companyId']){
+    await choose(level);
+    assert.equal(panel.querySelectorAll('tbody tr').length,1);
+    assert.match(panel.querySelector('tbody').textContent,/MissingRosterCoverage/);
+    assert.equal(panel.querySelectorAll('meter').length,0);
+  }
 });
