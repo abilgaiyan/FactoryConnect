@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FactoryConnect.Abstractions;
 using FactoryConnect.Api.Reporting;
+using FactoryConnect.Core.Metrics;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -533,7 +534,55 @@ public sealed class OperationalMetricReportingEndpointTests
                 new MetricInputStreamId(machineId, "metric-inputs"),
                 new MetricInputPosition(position)));
 
-    private static async Task<WebApplication> CreateAppAsync(IOperationalMetricQueryReader reader)
+    [Fact]
+    public async Task HistoricalSelectedEndpointPreservesCrossSiteCoverageAndRejectsInvalidWindows()
+    {
+        var date = new DateOnly(2026, 12, 1);
+        var start = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        ProductionDayShiftOperationalMetricReport Row(string siteName, int hours)
+        {
+            var site = new SiteId(siteName);
+            var source = new OperationalMetricReportingSource(MachineId.New(), new OperationalMetricProjectionProcessorId("projection"));
+            return new(source, new ProductionDayId(site, date), new ProductionLineId("line"),
+                new ShiftOccurrenceId(site, new ShiftScheduleAssignmentId("assignment"), new ShiftId("shift"), start, start.AddHours(hours)),
+                OperationalMetricEvaluationContextKey.Unpartitioned, null, []);
+        }
+        var rows = new[] { Row("site-a", 8), Row("site-b", 4) };
+        var sources = rows.Select(r => new { machineId = r.Source.MachineId.Value,
+            processorId = r.Source.ProcessorId.Value, siteId = r.ProductionDayId.SiteId.Value, businessDate = date }).ToArray();
+        var roster = new SelectedRoster(rows);
+        var reader = new StubQueryReader((_, _) => new ReportingPage<OperationalMetricQueryItem>([], null));
+        await using var app = await CreateAppAsync(reader, new ProductionLineOeeReader(roster, new AggregateOeeEvidenceReader(null!)));
+        using var client = app.GetTestClient();
+        const string route = "/api/reporting/v1/operational-metrics/historical-selected/query";
+        using var response = await client.PostAsJsonAsync(route, new { sources });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var report = await response.Content.ReadFromJsonAsync<HistoricalSelectedOeeResponse>();
+        Assert.NotNull(report);
+        Assert.Equal("selected-machines", report.Scope);
+        Assert.Equal(date, report.From);
+        Assert.Equal(date, report.Through);
+        Assert.Equal(2, report.ExpectedOccurrences);
+        Assert.Equal(0, report.QualifiedOccurrences);
+        Assert.Null(report.Oee);
+        Assert.Null(report.Availability);
+        Assert.Null(report.Performance);
+        Assert.Null(report.Quality);
+        using var invalid = await client.PostAsJsonAsync(route, new { sources = new[] { sources[0], sources[1] with { businessDate = date.AddDays(1) } } });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        roster.Rows = [rows[0]];
+        using var missing = await client.PostAsJsonAsync(route, new { sources });
+        Assert.Equal(HttpStatusCode.Conflict, missing.StatusCode);
+    }
+
+    private sealed class SelectedRoster(IReadOnlyList<ProductionDayShiftOperationalMetricReport> rows) : IProductionDayShiftOperationalMetricReader
+    {
+        public IReadOnlyList<ProductionDayShiftOperationalMetricReport> Rows { get; set; } = rows;
+        public ValueTask<IReadOnlyList<ProductionDayShiftOperationalMetricReport>> ReadAsync(
+            ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken) => ValueTask.FromResult(Rows);
+    }
+
+    private static async Task<WebApplication> CreateAppAsync(IOperationalMetricQueryReader reader, ProductionLineOeeReader? selectedReader = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -542,6 +591,7 @@ public sealed class OperationalMetricReportingEndpointTests
             new StubProductionDayShiftQueryReader((_, _) =>
                 new ReportingPage<ProductionDayShiftOperationalMetricReport>([], null)));
         builder.Services.AddFactoryConnectOperationalMetricReporting();
+        if (selectedReader is not null) builder.Services.AddSingleton(selectedReader);
         builder.Services.AddOpenApi("v1", options =>
             options.AddSchemaTransformer<OperationalMetricStatusOpenApiTransformer>());
         var app = builder.Build();
