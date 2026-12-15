@@ -5,6 +5,10 @@ type Report = { siteId: string; from: string; through: string; expectedOccurrenc
   qualifiedOccurrences: number; availability: number | null; performance: number | null;
   quality: number | null; oee: number | null; scope: string };
 export function HistoricalOeePanel({ rows, from, through }: { rows: readonly RangeRow[]; from: string; through: string }) {
+  return <><SelectedWeightedOee rows={rows} from={from} through={through}/><HistoricalSiteOee rows={rows} from={from} through={through}/></>;
+}
+
+function HistoricalSiteOee({ rows, from, through }: { rows: readonly RangeRow[]; from: string; through: string }) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{ attempt: number; key: string; reports?: Report[]; error?: string }>();
   const key = JSON.stringify([from, through, rows.map(r => ({machineId:r.source.machineId,
@@ -56,5 +60,56 @@ export function HistoricalOeePanel({ rows, from, through }: { rows: readonly Ran
         <div key={label}><dt>{label}</dt><dd>{value === null ? "Unavailable" : (value*100).toFixed(2)+"%"}
           {value !== null && <progress max={100} value={Math.min(100,value*100)} aria-label={label}/>}</dd></div>)}</dl>
     </article>)}
+  </section>;
+}
+
+function SelectedWeightedOee({ rows, from, through }: { rows: readonly RangeRow[]; from: string; through: string }) {
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<{ attempt: number; key: string; report?: Omit<Report,"siteId">; error?: string }>();
+  const sources = rows.map(r => ({machineId:r.source.machineId, processorId:r.source.processorId,
+    siteId:r.source.siteId, businessDate:r.day}));
+  const key = JSON.stringify([from, through, sources]);
+  const eligible = selectedDays(from, through).length <= 31 && rows.length > 0 &&
+    rows.length <= 3100 && new Set(rows.map(r => r.source.machineId.toLowerCase())).size <= 100;
+  useEffect(() => {
+    if (!attempt || !eligible) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch("/api/reporting/v1/operational-metrics/historical-selected/query", {
+          method:"POST", headers:{"Content-Type":"application/json"}, signal:controller.signal,
+          body:JSON.stringify({sources})
+        });
+        if (!response.ok) throw new Error(response.status === 409 ? "Required shift roster coverage unavailable" : "Request failed (" + response.status + ")");
+        const r: Omit<Report,"siteId"> = await response.json();
+        if (!r || r.from !== from || r.through !== through || r.scope !== "selected-machines" ||
+            !Number.isSafeInteger(r.expectedOccurrences) || !Number.isSafeInteger(r.qualifiedOccurrences) ||
+            r.expectedOccurrences <= 0 || r.qualifiedOccurrences < 0 || r.qualifiedOccurrences > r.expectedOccurrences ||
+            [r.availability,r.performance,r.quality,r.oee].some(v => v !== null && (typeof v !== "number" || !Number.isFinite(v) || v < 0)) ||
+            [r.availability,r.quality,r.oee].some(v => v !== null && v > 1) ||
+            (r.qualifiedOccurrences !== r.expectedOccurrences && [r.availability,r.performance,r.quality,r.oee].some(v => v !== null)))
+          throw new Error("Historical response does not match selection or coverage");
+        if (!controller.signal.aborted) setState({attempt,key,report:r});
+      } catch (error) {
+        if (!controller.signal.aborted) setState({attempt,key,error:error instanceof Error ? error.message : "Request failed"});
+      }
+    })();
+    return () => controller.abort();
+  }, [attempt,eligible,key]);
+  const current = eligible && state?.attempt === attempt && state.key === key ? state : undefined;
+  const r = current?.report;
+  return <section aria-label="Combined weighted OEE">
+    <h2>Combined weighted OEE — selected machines</h2>
+    <p>Across the current organization and machine selection, using qualified shift operands. Not a complete organization inventory unless all its machines are selected.</p>
+    {!eligible && <p>Weighted totals require at most 31 days and 100 machines.</p>}
+    <button type="button" disabled={!eligible || (!!attempt && !current)} onClick={() => setAttempt(n => n + 1)}>
+      {attempt ? "Refresh combined OEE" : "Load combined OEE"}</button>
+    {eligible && !!attempt && !current && <p role="status">Loading combined OEE…</p>}
+    {current?.error && <p role="alert">Combined OEE unavailable: {current.error}</p>}
+    {r && <article><h3>Selected machine total</h3>
+      <p>{r.from} through {r.through}: {r.qualifiedOccurrences} of {r.expectedOccurrences} qualified shift occurrences.</p>
+      <dl>{([["Availability",r.availability],["Performance",r.performance],["Quality",r.quality],["OEE",r.oee]] as const).map(([label,value]) =>
+        <div key={label}><dt>{label}</dt><dd>{value === null ? "Unavailable" : (value*100).toFixed(2)+"%"}</dd></div>)}</dl>
+    </article>}
   </section>;
 }
