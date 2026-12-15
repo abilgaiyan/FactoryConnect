@@ -5,7 +5,7 @@ import React, { act } from 'react';
 import { createServer } from 'vite';
 import { mountInDom } from './dom-test-harness.mjs';
 const vite = await createServer({root:fileURLToPath(new URL('../',import.meta.url)),server:{middlewareMode:true},appType:'custom',logLevel:'silent'});
-const { HistoricalProductionAchievementChart, HistoricalOrganizationProduction } = await vite.ssrLoadModule('/src/presentation/HistoricalProductionPanel.tsx');
+const { HistoricalProductionAchievementChart, HistoricalOrganizationProduction, HistoricalProductionPanel } = await vite.ssrLoadModule('/src/presentation/HistoricalProductionPanel.tsx');
 after(()=>vite.close());
 test('achievement chart preserves over-target, zero and missing evidence on shared scale',async t=>{
   const daily = [
@@ -58,4 +58,31 @@ test('organization comparison weights quantities and isolates missing roster cov
     assert.match(panel.querySelector('tbody').textContent,/MissingRosterCoverage/);
     assert.equal(panel.querySelectorAll('meter').length,0);
   }
+});
+
+test('historical panel invalidates previous results when selection becomes empty',async t=>{
+  const day='2026-11-01';
+  const source={machineId:'a',processorId:'processor',siteId:'legacy-site',displayName:'Machine A'};
+  const calls=[];
+  const client={queryProductionDayShiftMetrics:async(request,options)=>{
+    calls.push({request,options});
+    return {items:[],continuationToken:null};
+  }};
+  let change;
+  function Host(){
+    const [rows,setRows]=React.useState([{source,day}]);
+    change=setRows;
+    return React.createElement(HistoricalProductionPanel,{rows,from:day,through:day,client});
+  }
+  const h=await mountInDom(React.createElement(Host));
+  t.after(()=>h.dispose());
+  const panel=h.document.querySelector('[aria-label="Historical production report"]');
+  await h.click(panel.querySelector('button'));
+  assert.ok(calls.length>0);
+  await act(async()=>change([]));
+  assert.equal(panel.querySelector('button').disabled,true);
+  assert.equal(panel.querySelector('[aria-label="Historical production achievement chart"]'),null);
+  assert.doesNotMatch(panel.textContent,/Loading historical production/);
+  assert.doesNotMatch(panel.textContent,/Roster coverage:/);
+  assert.equal(panel.querySelector('[role=alert]'),null);
 });
