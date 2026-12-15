@@ -6,3 +6,9 @@ public sealed record HistoricalFactoryOeeResponse(
     int ExpectedOccurrences, int QualifiedOccurrences,
     decimal? Availability, decimal? Performance, decimal? Quality, decimal? Oee,
     string Scope);
+
+public sealed record HistoricalSelectedOeeResponse(
+    DateOnly From, DateOnly Through,
+    int ExpectedOccurrences, int QualifiedOccurrences,
+    decimal? Availability, decimal? Performance, decimal? Quality, decimal? Oee,
+    string Scope);
