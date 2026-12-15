@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
 
 type OrganizationLevel = "productionLineId" | "departmentId" | "siteId" | "companyId";
-type Level = "machines" | "lines" | OrganizationLevel;
+type Level = "machines" | "lines" | "days" | OrganizationLevel;
 const organizationNames = {productionLineId:"lineName",departmentId:"departmentName",siteId:"siteName",companyId:"companyName"} as const;
-const isOrganization = (level:Level): level is OrganizationLevel => level !== "machines" && level !== "lines";
+const isOrganization = (level:Level): level is OrganizationLevel => level !== "machines" && level !== "lines" && level !== "days";
 type Report = {organizationLabel?:string;siteId:string; machineId?:string; productionLineId?:string; from:string; through:string;
   expectedOccurrences:number; qualifiedOccurrences:number; scope:string;
   availability:number|null; performance:number|null; quality:number|null; oee:number|null};
@@ -53,12 +53,23 @@ export function HistoricalOeeComparison({rows,from,through}: {rows:readonly Rang
               throw new Error("Organization comparison does not match selection");
             reports.push({...report,siteId:id,organizationLabel:group.label,productionLineId:id});
           }
+         } else if(level==="days") {
+          reports=[];
+          for(const day of selectedDays(from,through)) {
+            if(controller.signal.aborted) return;
+            const selected=rows.filter(r=>r.day===day);
+            if(!selected.length) throw new Error("Missing daily roster coverage");
+            const report=await request("selected",selected);
+            if(!report || Array.isArray(report) || report.from!==day || report.through!==day)
+              throw new Error("Daily comparison does not match selection");
+            reports.push({...report,siteId:day,productionLineId:day,organizationLabel:day});
+          }
         } else reports = await request(level,rows);
         const sites = new Set(rows.map(r=>r.source.siteId));
         const id = (r:Report)=>JSON.stringify([r.siteId,level==="machines"?r.machineId?.toLowerCase():r.productionLineId]);
         if(!Array.isArray(reports)||!reports.length||new Set(reports.map(id)).size!==reports.length||
           (level==="machines"&&reports.length!==machines.size)||
-          reports.some(r=>(!organization&&!sites.has(r.siteId))||r.scope!=="selected-machines"||
+          reports.some(r=>(!organization&&level!=="days"&&!sites.has(r.siteId))||r.scope!=="selected-machines"||
             (level==="machines"?(!machines.has(id(r))||r.from!==from||r.through!==through):
               (typeof r.productionLineId!=="string"||!r.productionLineId.trim()||!selectedDays(from,through).includes(r.from)||!selectedDays(from,through).includes(r.through)||r.from>r.through))||
             !Number.isSafeInteger(r.expectedOccurrences)||r.expectedOccurrences<=0||
@@ -73,20 +84,21 @@ export function HistoricalOeeComparison({rows,from,through}: {rows:readonly Rang
     })();
     return ()=>controller.abort();
   },[key,eligible]);
-  const current=state?.key===key?state:undefined;
+  const current=eligible&&state?.key===key?state:undefined;
   const reports=current?.reports??[];
   const size=10;
-  const visible = reports.slice(page*size,(page+1)*size);
+  const currentPage = Math.min(page,Math.max(0,Math.ceil(reports.length/size)-1));
+  const visible = reports.slice(currentPage*size,(currentPage+1)*size);
   const chartMax = Math.max(1,...reports.map(r=>r[chartMetric]??0));
   const equipmentLabel = (r:Report) => r.organizationLabel ?? (level==="machines"?machines.get(JSON.stringify([r.siteId,r.machineId?.toLowerCase()])):r.productionLineId) + " · " + r.siteId;
   return <section aria-label="Historical OEE comparison">
     <h2>Historical OEE comparison — selected machines</h2>
     <p>Weighted shift evidence. Historical line dates reflect historical membership. Current organization comparisons group selected machines by current assignments, not historical membership or complete organization inventory.</p>
     <label>Comparison level <select value={level} onChange={e=>{setLevel(e.target.value as Level);setAttempt(0);setState(undefined);setPage(0);}}>
-      <option value="machines">Machines</option><option value="lines">Production lines</option><option value="productionLineId">Current production lines</option><option value="departmentId">Current departments</option><option value="siteId">Current plants</option><option value="companyId">Current companies</option></select></label>
+      <option value="days">Daily trend</option><option value="machines">Machines</option><option value="lines">Production lines</option><option value="productionLineId">Current production lines</option><option value="departmentId">Current departments</option><option value="siteId">Current plants</option><option value="companyId">Current companies</option></select></label>
     {!eligible&&<p>Select at most 31 days and 100 machines. Current organization comparisons require organization metadata for every selected source.</p>}
     <button type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh comparison":"Load OEE comparison"}</button>
-    {!!attempt&&!current&&<p role="status">Loading OEE comparison…</p>}
+    {eligible&&!!attempt&&!current&&<p role="status">Loading OEE comparison…</p>}
     {current?.error&&<p role="alert">Comparison unavailable: {current.error}</p>}
     {reports.length>0&&<>
       <section aria-label="Weighted OEE comparison chart">
@@ -112,9 +124,9 @@ export function HistoricalOeeComparison({rows,from,through}: {rows:readonly Rang
         return <tr key={id}><td>{equipmentLabel(r)}</td><td>{r.from} — {r.through}</td><td>{r.qualifiedOccurrences}/{r.expectedOccurrences}</td>
           {metrics.map(m=><td key={m}>{r[m]===null?"Unavailable":(r[m]!*100).toFixed(2)+"%"}{r[m]!==null&&<meter min={0} max={Math.max(100,r[m]!*100)} value={r[m]!*100} aria-label={m}/>}</td>)}</tr>;
       })}</tbody></table>
-      <p>Page {page+1} of {Math.ceil(reports.length/size)}</p>
-      <button type="button" disabled={page===0} onClick={()=>setPage(n=>n-1)}>Previous comparison page</button>
-      <button type="button" disabled={(page+1)*size>=reports.length} onClick={()=>setPage(n=>n+1)}>Next comparison page</button>
+      <p>Page {currentPage+1} of {Math.ceil(reports.length/size)}</p>
+      <button type="button" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous comparison page</button>
+      <button type="button" disabled={(currentPage+1)*size>=reports.length} onClick={()=>setPage(currentPage+1)}>Next comparison page</button>
     </>}
   </section>;
 }
