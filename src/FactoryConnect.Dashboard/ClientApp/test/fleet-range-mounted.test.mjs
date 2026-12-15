@@ -351,3 +351,71 @@ test('changing daily trend dates aborts obsolete reads and prevents further old-
         assert.equal(panel.querySelector('[role=alert]'),null);
     } finally {globalThis.fetch=originalFetch;}
 });
+
+test('downtime comparison uses shared scale and distinguishes zero from unavailable', async t=>{
+    const {HistoricalDowntimePanel}=await vite.ssrLoadModule('/src/presentation/HistoricalDowntimePanel.tsx');
+    const day='2026-10-09';
+    const sources=Array.from({length:11},(_,i)=>({...source,machineId:'11111111-1111-1111-1111-'+String(i+1).padStart(12,'0'),displayName:'Loss machine '+(i+1)}));
+    const h=await mountInDom(React.createElement(HistoricalDowntimePanel,{rows:sources.map(source=>({source,day})),from:day,through:day}));
+    t.after(()=>h.dispose());
+    const panel=h.document.querySelector('[aria-label="Historical downtime Pareto"]');
+    const originalFetch=globalThis.fetch;
+    globalThis.fetch=async()=>({ok:true,json:async()=>sources.map((s,i)=>{
+        const total=i===1?null:i===10?7200:i===0?0:3600;
+        return {siteId:s.siteId,machineId:s.machineId,productionLineId:null,from:day,through:day,
+            scope:'selected-machines',unit:'machine-seconds',expectedOccurrences:1,qualifiedOccurrences:total===null?0:1,
+            totalSeconds:total,classified:total===null?null:[],unclassifiedSeconds:total};
+    })});
+    try {
+        await h.click(panel.querySelector('button'));
+        const chart=panel.querySelector('[aria-label="Downtime loss comparison"]');
+        assert.ok(chart);
+        const items=chart.querySelectorAll('li');
+        assert.equal(items.length,10);
+        assert.match(items[0].textContent,/0.00 h/);
+        assert.equal(items[0].querySelector('meter').getAttribute('value'),'0');
+        assert.match(items[1].textContent,/Unavailable/);
+        assert.equal(items[1].querySelector('meter'),null);
+        assert.ok([...chart.querySelectorAll('meter')].every(m=>m.getAttribute('max')==='7200'));
+        await h.click([...panel.querySelectorAll('button')].find(b=>b.textContent==='Next downtime page'));
+        assert.equal(chart.querySelectorAll('li').length,1);
+        assert.match(chart.textContent,/Loss machine 11/);
+        assert.equal(chart.querySelector('meter').getAttribute('max'),'7200');
+    } finally {globalThis.fetch=originalFetch;}
+});
+
+test('daily downtime cancels obsolete batches and ignores late responses', async t=>{
+    const {HistoricalDowntimePanel}=await vite.ssrLoadModule('/src/presentation/HistoricalDowntimePanel.tsx');
+    let change;
+    function Host(){
+        const [days,setDays]=React.useState(['2026-10-09','2026-10-10']);
+        change=setDays;
+        const rows=React.useMemo(()=>days.map(day=>({source,day})),[days]);
+        return React.createElement(HistoricalDowntimePanel,{rows,from:days[0],through:days.at(-1)});
+    }
+    const h=await mountInDom(React.createElement(Host));
+    t.after(()=>h.dispose());
+    const panel=h.document.querySelector('[aria-label="Historical downtime Pareto"]');
+    const select=panel.querySelectorAll('select')[1];
+    await act(async()=>{select.value='daily';select.dispatchEvent(new h.window.Event('change',{bubbles:true}));});
+    const originalFetch=globalThis.fetch;
+    const calls=[];
+    globalThis.fetch=(url,options)=>new Promise(resolve=>calls.push({options,resolve}));
+    const response=day=>({ok:true,json:async()=>[{siteId:source.siteId,machineId:source.machineId,productionLineId:null,
+        from:day,through:day,scope:'selected-machines',unit:'machine-seconds',expectedOccurrences:1,qualifiedOccurrences:1,
+        totalSeconds:3600,classified:[],unclassifiedSeconds:3600}]});
+    try {
+        await h.click(panel.querySelector('button'));
+        assert.equal(calls.length,1);
+        await act(async()=>change(['2026-10-11']));
+        assert.equal(calls[0].options.signal.aborted,true);
+        assert.equal(calls.length,2);
+        await act(async()=>calls[1].resolve(response('2026-10-11')));
+        assert.match(panel.querySelector('tbody').textContent,/2026-10-11/);
+        const current=panel.textContent;
+        await act(async()=>calls[0].resolve(response('2026-10-09')));
+        assert.equal(calls.length,2);
+        assert.equal(panel.textContent,current);
+        assert.equal(panel.querySelector('[role=alert]'),null);
+    } finally {globalThis.fetch=originalFetch;}
+});
