@@ -44,14 +44,7 @@ export function HistoricalProductionPanel({rows,from,through,client}: {
         <dt>Shortfall</dt><dd>{report.total.shortfall} {report.total.quantityUnit}</dd>
         <dt>Achievement</dt><dd>{report.total.percent.toFixed(2)}%</dd>
       </dl>:<p>Period totals unavailable: {report.total.reason}</p>}
-      <section aria-label="Historical production achievement chart">
-        <h3>Daily production achievement</h3>
-        <p>Accepted quantity divided by planned quantity. 100% represents target attainment; over-target results are not capped.</p>
-        <ul>{report.daily.map(({day,result})=><li key={day}>
-          <span>{formatReportDate(day)}: {result.state==="calculated"?result.percent.toFixed(2)+"%":"Unavailable: "+result.reason}</span>
-          {result.state==="calculated"&&<div><meter min={0} max={Math.max(100,...calculated.map(d=>d.percent))} value={result.percent} aria-label={day+" achievement"}/></div>}
-        </li>)}</ul>
-      </section>
+      <HistoricalProductionAchievementChart daily={report.daily}/>
       <table><caption>Daily planned versus accepted production</caption><thead><tr><th>Day</th><th>Planned</th><th>Accepted</th><th>Shortfall</th><th>Achievement</th></tr></thead>
       <tbody>{report.daily.map(({day,result})=><tr key={day}><td>{formatReportDate(day)}</td>
         {result.state==="calculated"?<>
@@ -61,4 +54,16 @@ export function HistoricalProductionPanel({rows,from,through,client}: {
         </>:<td colSpan={4}>Unavailable: {result.reason}</td>}</tr>)}</tbody></table>
     </>}
   </section>;
+}
+
+export function HistoricalProductionAchievementChart({daily}:{daily:Report["daily"]}) {
+  const calculated = daily.flatMap(d=>d.result.state==="calculated"?[d.result]:[]);
+  return <section aria-label="Historical production achievement chart">
+        <h3>Daily production achievement</h3>
+        <p>Accepted quantity divided by planned quantity. 100% represents target attainment; over-target results are not capped.</p>
+        <ul>{daily.map(({day,result})=><li key={day}>
+          <span>{formatReportDate(day)}: {result.state==="calculated"?result.percent.toFixed(2)+"%":"Unavailable: "+result.reason}</span>
+          {result.state==="calculated"&&<div><meter min={0} max={Math.max(100,...calculated.map(d=>d.percent))} value={result.percent} aria-label={day+" achievement"}/></div>}
+        </li>)}</ul>
+      </section>;
 }
