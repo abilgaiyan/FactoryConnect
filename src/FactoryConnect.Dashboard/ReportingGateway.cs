@@ -85,7 +85,8 @@ public sealed class ReportingGateway(
     }
 
     internal sealed record OrganizationMachine(Guid MachineId, Guid CompanyId, Guid SiteId,
-        Guid DepartmentId, Guid ProductionLineId, string DisplayName, string LineName);
+        Guid DepartmentId, Guid ProductionLineId, string DisplayName, string LineName,
+        string? CompanyName = null, string? SiteName = null, string? DepartmentName = null);
     internal sealed record DiscoveredReportingSource(Guid MachineId, string ProcessorId, string SiteId,
         string ProductionLineId, string DisplayName, string GroupName);
     internal sealed record VisibleMachineScope(bool? Enforced, Guid[]? MachineIds,

@@ -14,4 +14,9 @@ public sealed record DashboardRuntimeSource(
     string ProductionLineId,
     string DisplayName,
     string? GroupName,
-    int DisplayOrder);
+    int DisplayOrder,
+    DashboardRuntimeOrganization? Organization = null);
+
+public sealed record DashboardRuntimeOrganization(
+    Guid CompanyId, Guid SiteId, Guid DepartmentId, Guid ProductionLineId,
+    string CompanyName, string SiteName, string DepartmentName, string LineName);

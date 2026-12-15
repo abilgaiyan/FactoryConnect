@@ -94,3 +94,23 @@ test('approved fault label renders Alarm; unknown signal is not relabeled OFF', 
         finally {await h.dispose();}
     }
 });
+
+test('overview organization controls use names, cascade and preserve navigation context', async t=>{
+    const r=runtime();
+    const org={companyId:'company-a',companyName:'Company A',siteId:'plant-a',siteName:'Plant A',
+        departmentId:'dept-a',departmentName:'Production',productionLineId:'admin-line',lineName:'Line 1'};
+    r.configuration.sources=[{...cnc,organization:org},{...digital,organization:{...org,siteId:'plant-b',siteName:'Plant B',departmentId:'dept-b',productionLineId:'admin-line-b',lineName:'Line 2'}}];
+    const h=await mountInDom(React.createElement(App,{runtime:r}),'http://factory-dashboard/overview?company=company-a&plant=plant-b&department=dept-b&organizationLine=admin-line-b');
+    t.after(()=>h.dispose());
+    assert.match(h.document.body.textContent,/1 selected machines/);
+    assert.match(h.document.querySelector('.overview-machines article').textContent,/Plant B \/ Line 2/);
+    const plant=h.document.querySelectorAll('.overview-controls select')[1];
+    await act(async()=>{plant.value='plant-a';plant.dispatchEvent(new h.window.Event('change',{bubbles:true}));});
+    const query=new URLSearchParams(h.window.location.search);
+    assert.equal(query.get('plant'),'plant-a');
+    assert.equal(query.has('department'),false);
+    assert.equal(query.has('organizationLine'),false);
+    assert.match(h.document.querySelector('.overview-machines article').textContent,/Plant A \/ Line 1/);
+    assert.deepEqual([...h.document.querySelectorAll('.overview-controls select')[2].options].map(o=>o.value),['','dept-a']);
+    assert.equal(h.document.querySelectorAll('.overview-machines article').length,1);
+});

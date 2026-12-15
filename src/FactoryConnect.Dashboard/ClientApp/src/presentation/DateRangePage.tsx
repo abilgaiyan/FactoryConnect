@@ -9,6 +9,7 @@ import { exportRangeCsv } from '../application/range-csv-export.ts';
 import { formatRatioAsPercentage } from '../application/production-day-metric-formatting.ts';
 import { formatReportDate } from "./date-formatting.ts";
 import { useEffect, useRef, useState } from 'react';
+import type { DashboardRuntimeOrganization } from '../application/runtime-configuration.ts';
 import type { DashboardApplicationRuntime } from '../application/application-runtime.ts';
 import { loadRange, trendSegments, reportingIdentity, plottedValue, rangeMetrics, maximumRangeDays, maximumSourceDays, type RangeRow } from '../application/date-range-reporting.ts';
 export function DateRangePage({ runtime }: {
@@ -23,6 +24,24 @@ export function DateRangePage({ runtime }: {
     const [from, setFrom] = useState(initialQuery.get('from') ?? defaultDate);
     const [through, setThrough] = useState(initialQuery.get('through') ?? defaultDate);
     const [machines, setMachines] = useState<string[]>(initialQuery.has('machine') ? [initialQuery.get('machine')!.toLowerCase()] : [...new Set(runtime.configuration.sources.map(s => s.machineId.toLowerCase()))]);
+    const levels = [
+        ['Company', 'companyId', 'companyName'],
+        ['Plant', 'siteId', 'siteName'],
+        ['Department', 'departmentId', 'departmentName'],
+        ['Production line', 'productionLineId', 'lineName'],
+    ] as const;
+    const [scope, setScope] = useState<string[]>(['', '', '', '']);
+    function scopedSources(selection: readonly string[]) {
+        return runtime.configuration.sources.filter(source => levels.every((level, index) =>
+            !selection[index] || source.organization?.[level[1]] === selection[index]));
+    }
+    const visibleSources = scopedSources(scope);
+    function changeScope(index: number, value: string) {
+        const next = scope.map((old, i) => i < index ? old : i === index ? value : '');
+        invalidate();
+        setScope(next);
+        setMachines([...new Set(scopedSources(next).map(source => source.machineId.toLowerCase()))]);
+    }
     const [trendFocus, setTrendFocus] = useState<'oee' | 'all'>('oee');
     const [state, setState] = useState<{
         kind: 'idle' | 'loading' | 'success' | 'failure';
@@ -44,7 +63,7 @@ export function DateRangePage({ runtime }: {
         const own = ++generation.current;
         setState({ kind: 'loading' });
         try {
-            const sources = runtime.configuration.sources.filter(s => machines.includes(s.machineId.toLowerCase()));
+            const sources = visibleSources.filter(s => machines.includes(s.machineId.toLowerCase()));
             if (!sources.length)
                 throw new Error('Select at least one machine.');
             const rows = await loadRange(from, through, sources, runtime.reportingClient, controller.signal);
@@ -84,7 +103,17 @@ export function DateRangePage({ runtime }: {
     <div aria-label="Reporting period presets"><button type="button" onClick={() => selectPeriod("week")}>This calendar week</button> <button type="button" onClick={() => selectPeriod("month")}>This calendar month</button><p>Presets select civil dates only (Monday–Sunday for weeks). Edit dates for a custom period; existing source/day limits apply.</p></div>
     <form onSubmit={e => { e.preventDefault(); void submit(); }}><label>From <input type="date" required value={from} onChange={e => { invalidate(); setFrom(e.target.value); }}/></label>
     <label>Through (inclusive) <input type="date" required value={through} onChange={e => { invalidate(); setThrough(e.target.value); }}/></label>
-    <fieldset><legend>Machines</legend>{[...new Set(runtime.configuration.sources.map(s => s.machineId.toLowerCase()))].map(id => <label key={id}><input type="checkbox" checked={machines.includes(id)} onChange={e => { invalidate(); setMachines(old => e.target.checked ? [...old, id] : old.filter(x => x !== id)); }}/>{id}</label>)}</fieldset>
+    {runtime.configuration.sources.some(source => source.organization) && <fieldset><legend>Organization</legend>{levels.map(([label, idKey, nameKey], index) => {
+        const options = new Map<string, string>();
+        for (const source of scopedSources(scope.slice(0, index))) {
+            const organization: DashboardRuntimeOrganization | null | undefined = source.organization;
+            if (organization) options.set(organization[idKey], organization[nameKey]);
+        }
+        return <label key={idKey}>{label} <select value={scope[index]} onChange={e => changeScope(index, e.target.value)}>
+            <option value="">All</option>{[...options].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select></label>;
+    })}</fieldset>}
+    <fieldset><legend>Machines</legend>{[...new Set(visibleSources.map(s => s.machineId.toLowerCase()))].map(id => <label key={id}><input type="checkbox" checked={machines.includes(id)} onChange={e => { invalidate(); setMachines(old => e.target.checked ? [...old, id] : old.filter(x => x !== id)); }}/>{visibleSources.find(s => s.machineId.toLowerCase() === id)?.displayName ?? id}</label>)}</fieldset>
     <button type="submit">Load range</button></form>
     {state.kind === 'loading' && <p role="status">Loading all selected reporting pages…</p>}{state.kind === 'failure' && <p role="alert">Request failed: {state.error}. Presence or absence has not been established for this selection.</p>}
     {state.kind === 'success' && <button type="button" onClick={downloadCsv}>Export exact reporting CSV</button>}

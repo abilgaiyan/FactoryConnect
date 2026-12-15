@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { DashboardApplicationRuntime } from '../application/application-runtime.ts';
-import { overviewCounts, overviewSearch, overviewSelection, selectedMachines, usableState, type OverviewSelection } from '../application/management-overview-model.ts';
+import { matchesOrganization, overviewCounts, overviewSearch, overviewSelection, selectedMachines, usableState, type OverviewSelection } from '../application/management-overview-model.ts';
 import { useManagementOverview } from '../application/use-management-overview.ts';
 import { profileFor } from '../application/machine-capabilities.ts';
 import { formatRatioAsPercentage } from '../application/production-day-metric-formatting.ts';
@@ -19,12 +19,28 @@ function Overview({ runtime, selection, navigate }: { runtime: DashboardApplicat
     const counts = overviewCounts(machines, attempts);
     const context = overviewSearch(selection);
     const change = (next: Partial<OverviewSelection>) => navigate(`/overview${overviewSearch({ ...selection, ...next })}`);
+    const levels = [['Company','company','companyId','companyName'], ['Plant','plant','siteId','siteName'],
+        ['Department','department','departmentId','departmentName'], ['Production line','organizationLine','productionLineId','lineName']] as const;
+    const hasOrganization = runtime.configuration.sources.some(s => s.organization);
     return <section className="management-overview" aria-labelledby="overview-title">
         <p className="overview-eyebrow">FactoryConnect · Management BI</p><h1 id="overview-title">Management Overview</h1>
         <p>Live evidence and selected production-day results. Independent machine reads do not represent a simultaneous factory snapshot.</p>
         <div className="overview-controls">
-            <label>Site <select value={selection.site} onChange={e => change({ site: e.target.value, line: '', machine: '' })}><option value="">All sites</option>{[...new Set(runtime.configuration.sources.map(s => s.siteId))].map(site => <option key={site}>{site}</option>)}</select></label>
-            <label>Line <select value={selection.line} onChange={e => change({ line: e.target.value, machine: '' })}><option value="">All lines</option>{[...new Set(runtime.configuration.sources.filter(s => !selection.site || s.siteId === selection.site).map(s => s.productionLineId))].map(line => <option key={line}>{line}</option>)}</select></label>
+            {hasOrganization && levels.map(([label,key,idKey,nameKey], index) => {
+                const parents: OverviewSelection = {day:'',site:'',line:'',machine:''};
+                for (const [,parent] of levels.slice(0,index)) parents[parent] = selection[parent] ?? '';
+                const options = new Map<string,string>();
+                for (const source of runtime.configuration.sources)
+                    if (source.organization && matchesOrganization(parents,source))
+                        options.set(source.organization[idKey],source.organization[nameKey]);
+                return <label key={key}>{label} <select value={selection[key] ?? ''} onChange={e => {
+                    const next: Partial<OverviewSelection> = {site:'',line:'',machine:'',[key]:e.target.value};
+                    for (const [,child] of levels.slice(index+1)) next[child]='';
+                    change(next);
+                }}><option value="">All</option>{[...options].map(([id,name]) => <option key={id} value={id}>{name}</option>)}</select></label>;
+            })}
+            {(!hasOrganization || !!selection.site || !!selection.line) && <><label>Site <select value={selection.site} onChange={e => change({ site: e.target.value, line: '', machine: '' })}><option value="">All sites</option>{[...new Set(runtime.configuration.sources.map(s => s.siteId))].map(site => <option key={site}>{site}</option>)}</select></label>
+            <label>Line <select value={selection.line} onChange={e => change({ line: e.target.value, machine: '' })}><option value="">All lines</option>{[...new Set(runtime.configuration.sources.filter(s => !selection.site || s.siteId === selection.site).map(s => s.productionLineId))].map(line => <option key={line}>{line}</option>)}</select></label></>}
             <label>Machine <select value={selection.machine} onChange={e => change({ machine: e.target.value })}><option value="">All machines</option>{selectedMachines({ ...selection, machine: '' }, runtime.configuration.sources).map(m => <option key={m.machineId} value={m.machineId}>{m.sources[0]!.displayName}</option>)}</select></label>
             <label>Production day <input type="date" value={selection.day} onChange={e => change({ day: e.target.value })} /></label>
             <button onClick={refresh}>Refresh overview</button>
@@ -43,7 +59,7 @@ function Overview({ runtime, selection, navigate }: { runtime: DashboardApplicat
             const returnContext = new URLSearchParams({ overview: context });
             const reportQuery = new URLSearchParams({ from: selection.day, through: selection.day, machine: machine.machineId, overview: context });
             return <article key={machine.machineId} aria-label={source.displayName}>
-                <h2>{source.displayName}</h2><p>{source.siteId} / {source.productionLineId}</p>
+                <h2>{source.displayName}</h2><p>{source.organization ? `${source.organization.siteName} / ${source.organization.lineName}` : `${source.siteId} / ${source.productionLineId}`}</p>
                 {machine.conflict && <p role="alert">Configuration conflict</p>}
                 <p className="overview-state">{state === 'stopped' && profile?.stoppedLabel ? profile.stoppedLabel : state === 'fault' && profile?.faultLabel ? profile.faultLabel : state ?? 'No usable current state'}</p>
                 <p>Request: {attempt?.request ?? 'loading'}</p>{attempt?.error && <p role="alert">{attempt.error}</p>}
