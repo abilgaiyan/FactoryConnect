@@ -174,3 +174,21 @@ test('date changes abort historical reads and ignore late errors from old select
   assert.equal(panel.textContent,current);
   assert.equal(panel.querySelector('[role=alert]'),null);
 });
+
+test('production CSV preserves exact achievement, units and unavailable reasons',async()=>{
+  const {exportProductionCsv}=await vite.ssrLoadModule('/src/presentation/HistoricalProductionPanel.tsx');
+  const rows=[
+    {id:'a',label:'=unsafe,"quoted"',result:{state:'calculated',quantityUnit:'pieces',planned:3,accepted:4,shortfall:0,percent:4/3*100}},
+    {id:'b',label:'Machine B',result:{state:'calculated',quantityUnit:'kg',planned:10,accepted:0,shortfall:10,percent:0}},
+    {id:'c',label:'Machine C',result:{state:'unavailable',reason:'MissingRosterCoverage'}}
+  ];
+  const csv=exportProductionCsv(rows,'machine','2026-11-01','2026-11-03');
+  assert.equal(csv.charCodeAt(0),0xfeff);
+  const lines=csv.trimEnd().split('\r\n');
+  assert.equal(lines.length,4);
+  assert.ok(lines[1].includes('"\'=unsafe,""quoted"""'));
+  assert.ok(lines[1].endsWith('"calculated","","pieces","3","4","0","'+String(4/3*100)+'"'));
+  assert.ok(lines[2].endsWith('"calculated","","kg","10","0","10","0"'));
+  assert.ok(lines[3].endsWith('"unavailable","MissingRosterCoverage","","","","",""'));
+  assert.ok(lines.slice(1).every(line=>line.includes('"2026-11-01","2026-11-03","selected-machines"')));
+});
