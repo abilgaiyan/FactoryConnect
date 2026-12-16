@@ -55,6 +55,92 @@ public sealed class SqlServerProductionDayShiftOperationalMetricConformanceInteg
             report => report.ShiftOccurrenceId == scenario.OffRosterOccurrence);
     }
 
+    [Fact]
+    public async Task PublishedZeroProductionShiftContributesDurationsWithoutInventingItsOwnOee()
+    {
+        var source = await CreateSourceAsync();
+        var processor = new OperationalMetricProjectionProcessorId($"zero-production-{Guid.NewGuid():N}");
+        var site = new SiteId("SITE-1");
+        var line = new ProductionLineId("LINE-1");
+        var start = new DateTimeOffset(2026, 9, 7, 6, 0, 0, TimeSpan.Zero);
+        var day = new ProductionDayId(site, new DateOnly(2026, 9, 7));
+        var first = new ShiftOccurrenceId(site, new ShiftScheduleAssignmentId("SCHEDULE-A"),
+            new ShiftId("SHIFT-A"), start, start.AddHours(8));
+        var second = new ShiftOccurrenceId(site, new ShiftScheduleAssignmentId("SCHEDULE-B"),
+            new ShiftId("SHIFT-B"), first.EndsAtUtc, first.EndsAtUtc.AddHours(8));
+        var context = OperationalMetricEvaluationContextKey.Unpartitioned;
+
+        OperationalMetricProjection[] Build(ShiftOccurrenceId shift, bool zero)
+        {
+            var period = new OperationalMetricPeriodId.Shift(shift);
+            var revision = source.Checkpoint;
+            OperationalMetricComponentProjectionEvidence Operand(string name, string key, decimal value, bool quantity = false) =>
+                new(name, new OperationalMetricAggregateSourceIdentity(revision.ProcessorId, source.MachineId, period, key),
+                    revision, quantity ? MetricDimension.Quantity : MetricDimension.Duration, value,
+                    quantity ? MetricInputFactUnits.Count : MetricInputFactUnits.Seconds, 1,
+                    shift.StartsAtUtc, shift.StartsAtUtc);
+            OperationalMetricProjection Ratio(OperationalMetricDefinitionId id, decimal? value, string? denominator,
+                params OperationalMetricComponentProjectionEvidence[] operands) =>
+                new(processor, new OperationalMetricEvaluationKey(source.MachineId, period, id, context),
+                    value is null ? OperationalMetricEvaluationStatus.Unavailable : OperationalMetricEvaluationStatus.Calculated,
+                    value, OperationalMetricUnits.Ratio,
+                    value is null ? OperationalMetricEvaluationReasonCode.ZeroDenominator : null,
+                    denominator, revision, operands);
+
+            var availability = Ratio(BuiltInOperationalMetricDefinitions.AvailabilityId, zero ? 0m : 0.8m, null,
+                Operand("ActualProductionTime", MetricInputKeys.ActualProductionTime, zero ? 0 : 80),
+                Operand("PlannedOperatingTime", MetricInputKeys.PlannedOperatingTime, 100));
+            var performance = Ratio(BuiltInOperationalMetricDefinitions.PerformanceId, zero ? null : 0.75m,
+                zero ? "ActualProductionTime" : null,
+                Operand("ActualProductionTime", MetricInputKeys.ActualProductionTime, zero ? 0 : 80),
+                Operand("IdealProductionDuration", MetricInputKeys.ProductionReferenceTime, zero ? 0 : 60));
+            var quality = Ratio(BuiltInOperationalMetricDefinitions.QualityId, zero ? null : 0.9m,
+                zero ? "TotalQuantity" : null,
+                Operand("GoodQuantity", MetricInputKeys.GoodQuantity, zero ? 0 : 9, true),
+                Operand("TotalQuantity", MetricInputKeys.ProducedQuantity, zero ? 0 : 10, true));
+            var oee = new OperationalMetricProjection(processor,
+                new OperationalMetricEvaluationKey(source.MachineId, period, BuiltInOperationalMetricDefinitions.OeeId, context),
+                zero ? OperationalMetricEvaluationStatus.Unavailable : OperationalMetricEvaluationStatus.Calculated,
+                zero ? null : 0.54m, OperationalMetricUnits.Ratio,
+                zero ? OperationalMetricEvaluationReasonCode.DependencyUnavailable : null,
+                zero ? "Performance" : null, revision, dependencyEvidence:
+                [
+                    new("Availability", availability.Key.DefinitionId, availability),
+                    new("Performance", performance.Key.DefinitionId, performance),
+                    new("Quality", quality.Key.DefinitionId, quality)
+                ]);
+            return [availability, performance, quality, oee];
+        }
+
+        OperationalMetricProjection[] projections = [..Build(first, false), ..Build(second, true)];
+        await PublishAsync(new OperationalMetricProjectionCommit(processor, null,
+            new OperationalMetricProjectionCheckpoint(processor, source.Checkpoint,
+                new OperationalMetricProjectionBatchManifest(projections.Select(p => p.Key))), projections));
+        var rosterStore = new SqlServerMachineShiftOccurrenceRosterStore(_fixture.ConnectionString);
+        await rosterStore.CommitAsync(new MachineShiftOccurrenceRosterCommit(null,
+            new MachineShiftOccurrenceRoster(source.MachineId, line, day, new MachineShiftOccurrenceRosterRevision(1),
+                [new(source.MachineId, line, first, day), new(source.MachineId, line, second, day)])),
+            CancellationToken.None);
+        var metricReader = new OperationalMetricReportReader(new SqlServerOperationalMetricProjectionQueryReader(_fixture.ConnectionString));
+        var evidence = new AggregateOeeEvidenceReader(metricReader);
+        var secondReport = await metricReader.ReadShiftAsync(processor, source.MachineId, second, context, CancellationToken.None);
+        Assert.NotNull(secondReport);
+        var zeroOee = Assert.Single(secondReport.Metrics, item => item.DefinitionId == BuiltInOperationalMetricDefinitions.OeeId);
+        Assert.Equal(OperationalMetricEvaluationStatus.Unavailable, zeroOee.Status);
+        Assert.Null(zeroOee.Value);
+        Assert.Equal(new AggregateOeeOperands(0, 100, 0, 0, 0), await evidence.ReadAsync(secondReport, CancellationToken.None));
+        var reader = new ProductionLineOeeReader(new ProductionDayShiftOperationalMetricReader(rosterStore, metricReader), evidence);
+        var query = new ProductionDayShiftOperationalMetricQuery(
+            [new(new OperationalMetricReportingSource(source.MachineId, processor), day)], context);
+        var report = Assert.Single(await reader.ReadHistoricalMachinesAsync(query, CancellationToken.None));
+        Assert.Equal(2, report.ExpectedOccurrences);
+        Assert.Equal(2, report.QualifiedOccurrences);
+        Assert.Equal(0.4m, report.Metrics.Availability);
+        Assert.Equal(0.75m, report.Metrics.Performance);
+        Assert.Equal(0.9m, report.Metrics.Quality);
+        Assert.Equal(0.27m, report.Metrics.Oee);
+    }
+
     private async Task<ScenarioFixture> CreateScenarioAsync()
     {
         var source = await CreateSourceAsync();
