@@ -147,6 +147,38 @@ app.MapMethods("/api/admin/v1/users/{userId:guid}/machines", administrationGetMe
     return gateway.ForwardAsync(context, $"api/admin/v1/users/{userId:D}/machines" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
 });
 
+// Planning revisions and machine masters use the same explicit administrator
+// transport as organization administration. The API retains authorization and write-intent checks.
+app.MapMethods("/api/admin/v1/sites/{siteId:guid}/planning-schedules", administrationGetPostMethods,
+    (HttpContext context, ReportingGateway gateway, Guid siteId) =>
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return gateway.ForwardAsync(context, $"api/admin/v1/sites/{siteId:D}/planning-schedules" +
+            context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+    });
+
+foreach (var master in new[] { "acquisition-master", "signal-master", "quantity-master", "production-context-master", "cnc-counter-binding" })
+{
+    app.MapMethods("/api/admin/v1/machines/{machineId:guid}/" + master, administrationGetPostMethods,
+        (HttpContext context, ReportingGateway gateway, Guid machineId) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return gateway.ForwardAsync(context, $"api/admin/v1/machines/{machineId:D}/{master}" +
+                context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
+        });
+}
+
+// Only the existing administrator bootstrap commands are forwarded.
+foreach (var command in new[] { "machines/preview", "machines/import", "organization/import", "planning/import" })
+{
+    app.MapPost("/api/admin/v1/bootstrap/" + command, (HttpContext context, ReportingGateway gateway) =>
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return gateway.ForwardAsync(context, "api/admin/v1/bootstrap/" + command +
+            context.Request.QueryString.Value, HttpMethod.Post);
+    });
+}
+
 app.MapGet("/api/auth/v1/visible-machines", (HttpContext context, ReportingGateway gateway) =>
 {
     context.Response.Headers.CacheControl = "no-store";
