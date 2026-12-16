@@ -46,22 +46,57 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
             JOIN dbo.SupervisorCompletionEvidence s ON s.CompletionRevisionId = h.CompletionRevisionId
                 AND s.EvidenceId = q.EvidenceId AND s.GoodQuantity = q.GoodQuantity
                 AND s.RejectedQuantity = q.RejectedQuantity
+            JOIN dbo.SupervisorProductionEntry e ON e.EntryId = s.EntryId
+                AND e.MachineId = h.MachineId AND e.ShiftScheduleAssignmentId = h.ShiftScheduleAssignmentId
+                AND e.ShiftId = h.ShiftId AND e.ShiftStartsAtUtc = h.ShiftStartsAtUtc
+                AND e.ShiftEndsAtUtc = h.ShiftEndsAtUtc
+            LEFT JOIN dbo.SupervisorProductionEntryRevision r ON r.EntryId = e.EntryId AND r.RevisionId = s.EvidenceId
+            LEFT JOIN dbo.SupervisorProductionEntryReview review ON review.EntryId = e.EntryId
+            LEFT JOIN dbo.SupervisorProductionEntryRevisionReview revisionReview ON revisionReview.RevisionId = r.RevisionId
             WHERE ((@publication IS NOT NULL AND p.PublicationId = @publication)
                 OR (@publication IS NULL AND p.MachineId = @machine AND p.ShiftScheduleAssignmentId = @assignment
                     AND p.ShiftId = @shift AND p.ShiftStartsAtUtc = @starts AND p.ShiftEndsAtUtc = @ends))
+                AND NOT EXISTS (SELECT 1 FROM dbo.SupervisorAcceptedShiftProductionSource otherSource
+                    WHERE otherSource.PublicationId = p.PublicationId AND otherSource.ReceiptId <> q.ReceiptId)
                 AND p.Coverage = N'Complete'
                 AND p.QuantityUnit = N'pieces' AND q.QuantityUnit = N'pieces'
                 AND q.QualificationDecision = N'Qualified'
-                AND q.EvidenceKind IN (N'SupervisorEntry', N'SupervisorRevision')
+                AND q.MachineId = p.MachineId AND q.ShiftScheduleAssignmentId = p.ShiftScheduleAssignmentId
+                AND q.ShiftId = p.ShiftId AND q.ShiftStartsAtUtc = p.ShiftStartsAtUtc
+                AND q.ShiftEndsAtUtc = p.ShiftEndsAtUtc
+                AND q.ProductionOrder = p.ProductionOrder AND q.PartNumber = p.PartNumber AND q.Operation = p.Operation
+                AND q.EvidenceKind = CASE WHEN r.RevisionId IS NULL THEN N'SupervisorEntry' ELSE N'SupervisorRevision' END
+                AND q.ProductionOrder = COALESCE(r.ProductionOrder, e.ProductionOrder)
+                AND q.PartNumber = COALESCE(r.PartNumber, e.PartNumber)
+                AND q.Operation = COALESCE(r.Operation, e.Operation)
+                AND ((r.RevisionId IS NULL AND s.EvidenceId = e.EntryId AND review.DecisionId = s.DecisionId
+                    AND review.Decision = N'Approved'
+                    AND e.RecordedAtUtc <= review.ReviewedAtUtc AND review.ReviewedAtUtc <= h.RecordedAtUtc
+                    AND e.GoodQuantity = s.GoodQuantity AND e.RejectedQuantity = s.RejectedQuantity)
+                    OR (r.RevisionId IS NOT NULL AND revisionReview.DecisionId = s.DecisionId
+                    AND revisionReview.Decision = N'Approved'
+                    AND r.RevisedAtUtc <= revisionReview.ReviewedAtUtc AND revisionReview.ReviewedAtUtc <= h.RecordedAtUtc
+                    AND r.GoodQuantity = s.GoodQuantity AND r.RejectedQuantity = s.RejectedQuantity))
+                AND ((p.AuthorityReference = @supervisorAuthority AND q.AuthorityReference = @supervisorAuthority
+                    AND p.PublicationId = q.ReceiptId AND p.PublicationId = h.CompletionRevisionId
+                    AND NOT EXISTS (SELECT 1 FROM dbo.SupervisorAcceptedProductionVerification v WHERE v.ReceiptId = q.ReceiptId))
+                    OR (p.AuthorityReference <> @supervisorAuthority
+                    AND EXISTS (SELECT 1 FROM dbo.SupervisorAcceptedProductionVerification v
+                        WHERE v.ReceiptId = q.ReceiptId AND v.Coverage = N'Complete'
+                            AND v.VerifiedProducedQuantity = q.ProducedQuantity
+                            AND v.AuthorityReference = p.AuthorityReference AND q.AuthorityReference <> v.AuthorityReference
+                            AND q.QualifiedAtUtc <= v.VerifiedAtUtc AND v.VerifiedAtUtc <= p.PublishedAtUtc)))
                 AND p.AcceptedProducedQuantity = q.ProducedQuantity
                 AND q.ProducedQuantity = s.GoodQuantity + s.RejectedQuantity
-                AND h.IsCompleted = 1 AND h.RecordedAtUtc <= q.QualifiedAtUtc
+                AND h.IsCompleted = 1 AND h.ShiftEndsAtUtc <= h.RecordedAtUtc
+                AND h.RecordedAtUtc <= q.QualifiedAtUtc
                 AND q.QualifiedAtUtc <= p.PublishedAtUtc
                 AND NOT EXISTS (SELECT 1 FROM dbo.SupervisorShiftCompletion newer
                     WHERE newer.MachineId = h.MachineId AND newer.ShiftScheduleAssignmentId = h.ShiftScheduleAssignmentId
                     AND newer.ShiftId = h.ShiftId AND newer.ShiftStartsAtUtc = h.ShiftStartsAtUtc
                     AND newer.ShiftEndsAtUtc = h.ShiftEndsAtUtc AND newer.RevisionNumber > h.RevisionNumber);
             """;
+        command.Parameters.Add("@supervisorAuthority", SqlDbType.NVarChar, 200).Value = SqlServerSupervisorAuthoritativePublicationWriter.Authority;
         command.Parameters.Add("@publication", SqlDbType.UniqueIdentifier).Value = (object?)publicationId ?? DBNull.Value;
         command.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = (object?)scope?.MachineId ?? DBNull.Value;
         command.Parameters.Add("@assignment", SqlDbType.NVarChar, 200).Value = (object?)scope?.AssignmentId ?? DBNull.Value;
