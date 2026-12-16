@@ -61,7 +61,7 @@ public sealed class AggregateOeeEvidenceReader(IOperationalMetricReportReader re
     }
 
     private static AggregateOeeOperands? Materialize(ShiftOperationalMetricReport report,
-        IReadOnlyDictionary<OperationalMetricEvaluationKey, OperationalMetricReportDetail> details)
+        Dictionary<OperationalMetricEvaluationKey, OperationalMetricReportDetail> details)
     {
         var period = new OperationalMetricPeriodId.Shift(report.ShiftOccurrenceId);
         OperationalMetricReportDetail? Read(OperationalMetricDefinitionId id)
