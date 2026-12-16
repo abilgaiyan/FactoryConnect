@@ -195,7 +195,7 @@ test("authoritative OEE is rendered and never recomputed from component metrics"
   const html = render(state.model);
   const oeeHeading = html.indexOf(">OEE</th>");
   assert.ok(oeeHeading >= 0);
-  assert.match(html.slice(oeeHeading), /37%/);
+  assert.match(html.slice(oeeHeading), /37% \(provisional\)/);
   assert.doesNotMatch(html.slice(oeeHeading), /36%/);
 });
 
