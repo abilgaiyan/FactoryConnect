@@ -74,7 +74,8 @@ export function HistoricalQualityPanel({rows,from,through}: {rows:readonly Range
       const url=URL.createObjectURL(new Blob([exportQualityCsv(reports)],{type:"text/csv;charset=utf-8"}));
       const link=document.createElement("a");
       link.href=url;link.download="quality-"+from+"-"+through+".csv";
-      try{link.click();}finally{URL.revokeObjectURL(url);}
+      document.body.appendChild(link);
+      try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),0);}
     }}>Export all quality rows (CSV)</button>}
     {reports.length>0&&<>
       <section aria-label="Historical quality comparison chart">
