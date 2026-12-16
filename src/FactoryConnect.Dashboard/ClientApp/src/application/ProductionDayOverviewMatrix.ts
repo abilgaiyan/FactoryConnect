@@ -24,7 +24,7 @@ export function ProductionDayOverviewMatrix({ model }: ProductionDayOverviewMatr
           const calculated = group.machines.filter(machine => machine.metrics.oee.kind === "calculated").length;
           const incomplete = group.machines.length - calculated;
           return "OEE reporting: " + calculated + " of " + group.machines.length +
-            " machines calculated; " + incomplete + " awaiting qualified reporting evidence.";
+            " machines with provisional OEE; " + incomplete + " without a numeric daily projection. Required shift qualification is not established here.";
         })()),
 
       createElement("p", { "aria-label": "OEE evidence gaps by component" },
@@ -35,8 +35,8 @@ export function ProductionDayOverviewMatrix({ model }: ProductionDayOverviewMatr
             "; Performance: " + count("performance") +
             "; Quality: " + count("quality") + ".";
         })()),
-      createElement("section", { "aria-label": "Machine OEE comparison" },
-        createElement("h3", null, "Machine OEE comparison"),
+      createElement("section", { "aria-label": "Provisional machine OEE comparison" },
+        createElement("h3", null, "Provisional machine OEE comparison"),
         ...group.machines.map(machine => {
           const metric = machine.metrics.oee;
           const ratio = metric.kind === "calculated" && metric.unit.toLowerCase() === "ratio"
@@ -48,10 +48,10 @@ export function ProductionDayOverviewMatrix({ model }: ProductionDayOverviewMatr
           },
             createElement("span", null, machine.displayName),
             valid
-              ? createElement("progress", { max: 1, value: ratio, "aria-label": "OEE for " + machine.displayName, style: { width: "100%" } })
-              : createElement("span", null, "No qualified numeric OEE"),
+              ? createElement("progress", { max: 1, value: ratio, "aria-label": "Provisional OEE for " + machine.displayName, style: { width: "100%" } })
+              : createElement("span", null, "No numeric daily projection"),
             createElement("span", null, valid && metric.kind === "calculated"
-              ? formatCalculatedMetric(metric) : "—"));
+              ? formatCalculatedMetric(metric) + " (provisional)" : "—"));
         })),
       createElement(
         "table",
@@ -102,7 +102,7 @@ function metricCell(metric: ProductionDayMetricDisplay): ReactElement {
 function metricContent(metric: ProductionDayMetricDisplay): ReactElement | string {
   switch (metric.kind) {
     case "calculated":
-      return formatCalculatedMetric(metric);
+      return formatCalculatedMetric(metric) + (metric.metricKey === "oee" ? " (provisional)" : "");
     case "unavailable":
       return stateWithReason("— Unavailable", metric.reasonCode, metric.reasonOperandName);
     case "insufficient-evidence":

@@ -17,6 +17,7 @@ import {
 import type { DashboardApplicationRuntime } from "./application/application-runtime.ts";
 import { dailyReportPath } from "./application/daily-report-navigation.ts";
 import { productionDayPath } from "./application/production-day-navigation.ts";
+import { ProductionDayShiftQualification } from "./presentation/ProductionDayShiftQualification.tsx";
 import { ProductionDayOverviewSurface } from "./application/ProductionDayOverviewSurface.ts";
 import { isProductionDaySelection } from "./application/production-day-reporting.ts";
 import {
@@ -355,11 +356,14 @@ function ProductionDayOverviewVertical({
   const overview = useProductionDayOverview(productionDay, runtime);
 
   return (
-    <ProductionDayOverviewSurface
-      productionDay={productionDay}
-      overview={overview}
-      onProductionDayChange={onProductionDayChange}
-    />
+    <>
+      <ProductionDayOverviewSurface
+        productionDay={productionDay}
+        overview={overview}
+        onProductionDayChange={onProductionDayChange}
+      />
+      <ProductionDayShiftQualification productionDay={productionDay} sources={runtime.configuration.sources} />
+    </>
   );
 }
 

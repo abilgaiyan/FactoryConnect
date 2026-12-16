@@ -74,7 +74,8 @@ export function ProductionDayMetricResults({
             item.productionDay?.businessDate ?? "—",
             item.metricKey,
             item.definitionVersion,
-            item.status,
+            item.scope === "production-day" && item.metricKey === "oee" && item.status === "calculated"
+              ? "calculated (provisional; shift coverage not verified)" : item.status,
             item.value === null ? "—" : String(item.value),
             item.unit,
             reason,

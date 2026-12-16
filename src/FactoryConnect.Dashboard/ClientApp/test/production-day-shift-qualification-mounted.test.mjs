@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import React, { act } from 'react';
+import { createServer } from 'vite';
+import { mountInDom } from './dom-test-harness.mjs';
+
+const vite = await createServer({root:fileURLToPath(new URL('../',import.meta.url)),server:{middlewareMode:true},appType:'custom',logLevel:'silent'});
+const { ProductionDayShiftQualification, validateQualifiedDays } = await vite.ssrLoadModule('/src/presentation/ProductionDayShiftQualification.tsx');
+after(()=>vite.close());
+
+const day = '2026-11-17';
+const source = {machineId:'moxa-001',siteId:'gajra',processorId:'projection',displayName:'MOXA-001'};
+const complete = {machineId:source.machineId,siteId:source.siteId,from:day,through:day,scope:'selected-machines',
+  expectedOccurrences:3,qualifiedOccurrences:3,availability:0.8,performance:0.5,quality:0.9,oee:0.36};
+const partial = {...complete,qualifiedOccurrences:1,availability:null,performance:null,quality:null,oee:null};
+
+test('rejects incomplete numeric OEE, foreign or duplicate identities, and wrong day',()=>{
+  for(const value of [[{...partial,oee:0.0339}],[{...complete,from:'2026-11-16'}],
+    [{...complete,machineId:'foreign'}],[complete,complete],[],[{...complete,expectedOccurrences:0}],
+    [{...complete,quality:null}]]) {
+    assert.throws(()=>validateQualifiedDays(value,day,[source]),/qualification/i);
+  }
+  assert.deepEqual(validateQualifiedDays([partial],day,[source]),[partial]);
+  assert.deepEqual(validateQualifiedDays([complete],day,[source]),[complete]);
+});
+
+test('mounted daily qualification withholds a partial shift day, then displays a complete weighted result',async t=>{
+  let rows=[partial];
+  const calls=[];
+  const fetchImplementation=async(url,options)=>{
+    calls.push({url,body:JSON.parse(options.body),signal:options.signal});
+    return {ok:true,json:async()=>rows};
+  };
+  let selectDay;
+  function Host(){
+    const [productionDay,setDay]=React.useState(day);
+    selectDay=setDay;
+    return React.createElement(ProductionDayShiftQualification,{productionDay,sources:[source],fetchImplementation});
+  }
+  const h=await mountInDom(React.createElement(Host));
+  t.after(()=>h.dispose());
+  const panel=h.container.querySelector('[aria-label="Production-day shift qualification"]');
+  assert.equal(calls.length,0);
+  await h.click(panel.querySelector('button'));
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].url,'/api/reporting/v1/operational-metrics/historical-machines/query');
+  assert.deepEqual(calls[0].body,{sources:[{machineId:source.machineId,processorId:source.processorId,siteId:source.siteId,businessDate:day}]});
+  assert.match(panel.querySelector('tbody').textContent,/1 \/ 3.*Unavailable/);
+  assert.doesNotMatch(panel.querySelector('tbody').textContent,/%/);
+  rows=[complete];
+  await h.click(panel.querySelector('button'));
+  assert.match(panel.querySelector('tbody').textContent,/3 \/ 3.*36\.00%/);
+  await act(async()=>selectDay('2026-11-18'));
+  assert.equal(panel.querySelector('tbody'),null);
+  assert.equal(calls[1].signal.aborted,true);
+  await act(async()=>selectDay(day));
+  assert.equal(panel.querySelector('tbody'),null);
+});
+
+test('missing roster is visible as unavailable, not zero or a complete day',async t=>{
+  const h=await mountInDom(React.createElement(ProductionDayShiftQualification,{
+    productionDay:day,sources:[source],fetchImplementation:async()=>({ok:false,status:409})
+  }));
+  t.after(()=>h.dispose());
+  await h.click(h.container.querySelector('button'));
+  assert.match(h.container.querySelector('[role=alert]').textContent,/OEE unavailable.*roster coverage/i);
+  assert.equal(h.container.querySelector('tbody'),null);
+});

@@ -45,7 +45,7 @@ export function OeeExplanation({ machine, productionDay }: {
         h("p", null, "Context: unpartitioned. These details belong to the displayed report, including while it is refreshing."),
         h("p", null, "Substituted operand values, underlying evidence references and independent formula-evaluation evidence are not supplied by this reporting response. Calculation agreement has not been checked."),
         h("strong", null, "Evidence verification not established"),
-        h("p", null, "A calculated status does not establish historical completeness."),
+        h("p", null, "A calculated status does not establish historical completeness. A numeric daily OEE projection is provisional until required shift evidence has been qualified."),
         ...(["availability", "performance", "quality", "oee"] as const).map(key =>
           metricProvenance(key, machine.metrics[key]))),
     ));
