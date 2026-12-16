@@ -373,6 +373,29 @@ public interface IOperationalMetricReportReader
         return results.ToArray();
     }
 
+    /// <summary>Returns details for exact keys across periods. Providers may batch one publication read.</summary>
+    async ValueTask<IReadOnlyList<OperationalMetricReportDetail>> ReadMetricDetailsAsync(
+        OperationalMetricProjectionProcessorId processorId,
+        IReadOnlyList<OperationalMetricEvaluationKey> keys, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        cancellationToken.ThrowIfCancellationRequested();
+        var results = new List<OperationalMetricReportDetail>();
+        foreach (var group in keys.Distinct().GroupBy(key => (key.MachineId, key.PeriodId, key.ContextKey)))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var requested = group.ToHashSet();
+            var details = await ReadMetricDetailsAsync(processorId, group.Key.MachineId,
+                group.Key.PeriodId, group.Key.ContextKey, group.Select(key => key.DefinitionId).ToArray(),
+                cancellationToken).ConfigureAwait(false);
+            if (details.Any(detail => detail.ProcessorId != processorId || !requested.Contains(detail.Key)) ||
+                details.Select(detail => detail.Key).Distinct().Count() != details.Count)
+                throw new InvalidDataException("Report detail reader returned foreign or duplicate metric identity.");
+            results.AddRange(details);
+        }
+        return results.ToArray();
+    }
+
     ValueTask<OperationalMetricReportDetail?> ReadMetricDetailAsync(
         OperationalMetricProjectionProcessorId processorId,
         MachineId machineId,

@@ -140,16 +140,10 @@ public sealed class ProductionLineOeeReader(
         if (!selected.SetEquals(reports.Select(x => (x.Source, x.ProductionDayId))))
             return [];
 
-        var results = new List<(ProductionDayShiftOperationalMetricReport, AggregateOeeOperands?)>();
-        foreach (var row in reports)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var operands = row.SourceRevision is null ? null : await evidence.ReadAsync(
-                new ShiftOperationalMetricReport(row.Source.ProcessorId, row.Source.MachineId,
-                    row.ShiftOccurrenceId, row.ContextKey, row.SourceRevision, row.Metrics),
-                cancellationToken);
-            results.Add((row, operands));
-        }
-        return results;
+        var occurrences = reports.Select(row => row.SourceRevision is null ? null :
+            new ShiftOperationalMetricReport(row.Source.ProcessorId, row.Source.MachineId,
+                row.ShiftOccurrenceId, row.ContextKey, row.SourceRevision, row.Metrics)).ToArray();
+        var operands = await evidence.ReadManyAsync(occurrences, cancellationToken);
+        return reports.Select((row, index) => (row, operands[index])).ToArray();
     }
 }
