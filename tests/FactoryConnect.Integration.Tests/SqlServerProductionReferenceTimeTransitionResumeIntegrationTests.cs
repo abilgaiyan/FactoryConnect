@@ -102,6 +102,69 @@ public sealed class SqlServerProductionReferenceTimeTransitionResumeIntegrationT
         Assert.Equal(0, await CreateRuntime().RunCycleAsync());
     }
 
+    [Fact]
+    public async Task QuantityInventoryPreservesExactOccurrenceDayAndHistoricalCut()
+    {
+        var machine = MachineId.New();
+        var processor = new MetricAggregationProcessorId($"quantity-inventory-{Guid.NewGuid():N}");
+        var inputs = new SqlServerMetricInputStore(fixture.ConnectionString);
+        var aggregation = new SqlServerMetricAggregationStore(fixture.ConnectionString);
+        var firstAppend = CreateAppend(machine, "inventory-first", 1);
+        var first = await inputs.AppendAsync(firstAppend, CancellationToken.None);
+
+        // Same shift and assignment IDs, but different occurrence bounds and business days.
+        DurableMetricInputAppend OtherOccurrence(string name, int hours, int days)
+        {
+            var append = CreateAppend(machine, name, 1);
+            var occurrence = append.ShiftOccurrenceId;
+            return new DurableMetricInputAppend(append.StreamId,
+                append.Fact with
+                {
+                    StartsAtUtc = append.Fact.StartsAtUtc.AddHours(hours),
+                    EndsAtUtc = append.Fact.EndsAtUtc.AddHours(hours),
+                },
+                new ShiftOccurrenceId(occurrence.SiteId, occurrence.ShiftScheduleAssignmentId,
+                    occurrence.ShiftId, occurrence.StartsAtUtc.AddHours(hours), occurrence.EndsAtUtc.AddHours(hours)),
+                new ProductionDayId(append.ProductionDayId.SiteId, append.ProductionDayId.BusinessDate.AddDays(days)));
+        }
+
+        var otherShift = await inputs.AppendAsync(OtherOccurrence("inventory-shift", 8, 0), CancellationToken.None);
+        var otherDay = await inputs.AppendAsync(OtherOccurrence("inventory-day", 24, 1), CancellationToken.None);
+        var a1 = new MetricAggregationCheckpoint(processor, first.StreamId, otherDay.Position);
+        await aggregation.CommitAsync(new MetricAggregationCommit(processor, null, a1,
+            [first, otherShift, otherDay]), CancellationToken.None);
+
+        var good = await inputs.AppendAsync(new DurableMetricInputAppend(first.StreamId,
+            first.Fact with { Id = new MetricInputFactId($"good-{Guid.NewGuid():N}"),
+                Key = MetricInputFactKeys.GoodQuantity, Value = 2 },
+            first.ShiftOccurrenceId, first.ProductionDayId), CancellationToken.None);
+        var a2 = new MetricAggregationCheckpoint(processor, first.StreamId, good.Position);
+        await aggregation.CommitAsync(new MetricAggregationCommit(processor, a1, a2, [good]), CancellationToken.None);
+
+        var inventory = new SqlServerProductionQuantitySourceInventoryReader(fixture.ConnectionString);
+        var older = Assert.Single((await inventory.ReadAsync(a1, machine, first.ShiftOccurrenceId)).Sources);
+        Assert.Equal(first.Fact.SourceQuantityEvidenceId, older.Evidence.Id);
+        Assert.Null(older.Evidence.GoodQuantity);
+        Assert.Equal(first.Position, Assert.Single(older.ContributingPositions));
+        var later = Assert.Single((await inventory.ReadAsync(a2, machine, first.ShiftOccurrenceId)).Sources);
+        Assert.Equal(first.Fact.SourceQuantityEvidenceId, later.Evidence.Id);
+        Assert.Equal(2, later.Evidence.GoodQuantity);
+        Assert.Equal(new[] { first.Position, good.Position }, later.ContributingPositions);
+        Assert.Equal(otherShift.Fact.SourceQuantityEvidenceId,
+            Assert.Single((await inventory.ReadAsync(a2, machine, otherShift.ShiftOccurrenceId)).Sources).Evidence.Id);
+        Assert.Equal(otherDay.Fact.SourceQuantityEvidenceId,
+            Assert.Single((await inventory.ReadAsync(a2, machine, otherDay.ShiftOccurrenceId)).Sources).Evidence.Id);
+
+        var day = await aggregation.ReadProductionQuantitySourceCutAsync(a2, machine,
+            new OperationalMetricPeriodId.ProductionDay(first.ProductionDayId));
+        Assert.Equal(2, day.Sources.Count);
+        Assert.Equal(first.Fact.SourceQuantityEvidenceId, day.Sources[0].Evidence.Id);
+        Assert.Equal(otherShift.Fact.SourceQuantityEvidenceId, day.Sources[1].Evidence.Id);
+        var nextDay = await aggregation.ReadProductionQuantitySourceCutAsync(a2, machine,
+            new OperationalMetricPeriodId.ProductionDay(otherDay.ProductionDayId));
+        Assert.Equal(otherDay.Fact.SourceQuantityEvidenceId, Assert.Single(nextDay.Sources).Evidence.Id);
+    }
+
     private static OperationalMetricComponentSnapshotRequest ReferenceTimeRequest(
         MachineId machine, MetricAggregationProcessorId processor, OperationalMetricPeriodId period) => new(
         new OperationalMetricEvaluationKey(machine, period,
