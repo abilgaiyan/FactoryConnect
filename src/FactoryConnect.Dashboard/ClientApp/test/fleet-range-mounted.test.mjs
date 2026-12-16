@@ -494,3 +494,43 @@ test('quality pagination clamps when selected equipment shrinks',async t=>{
         assert.ok([...panel.querySelectorAll('button')].filter(b=>b.textContent.endsWith('quality page')).every(b=>b.disabled));
     }finally{globalThis.fetch=originalFetch;}
 });
+
+test('quality comparison preserves zero, unavailable and shared scale across pages',async t=>{
+    const {HistoricalQualityPanel}=await vite.ssrLoadModule('/src/presentation/HistoricalQualityPanel.tsx');
+    const day='2026-10-09';
+    const sources=Array.from({length:11},(_,i)=>({...source,machineId:'33333333-3333-3333-3333-'+String(i+1).padStart(12,'0'),displayName:'Quality chart machine '+(i+1)}));
+    const h=await mountInDom(React.createElement(HistoricalQualityPanel,{rows:sources.map(source=>({source,day})),from:day,through:day}));
+    t.after(()=>h.dispose());
+    const panel=h.document.querySelector('[aria-label="Historical machine quality"]');
+    const originalFetch=globalThis.fetch;
+    globalThis.fetch=async()=>({ok:true,json:async()=>sources.map((s,i)=>{
+        const total=i===1?null:i===2?0:100;
+        const rejected=total===null?null:i===0||i===2?0:i===10?80:10;
+        const good=total===null?null:total-rejected;
+        return {siteId:s.siteId,machineId:s.machineId,from:day,through:day,scope:'machine-operation-counts',quantityUnit:'count',
+            expectedOccurrences:1,qualifiedOccurrences:total===null?0:1,totalQuantity:total,goodQuantity:good,rejectedQuantity:rejected,
+            quality:total?good/total:null,rejectionRate:total?rejected/total:null};
+    })});
+    try{
+        await h.click(panel.querySelector('button'));
+        const chart=panel.querySelector('[aria-label="Historical quality comparison chart"]');
+        const select=chart.querySelector('select');
+        const choose=async metric=>act(async()=>{select.value=metric;select.dispatchEvent(new h.window.Event('change',{bubbles:true}));});
+        const items=()=>chart.querySelectorAll('li');
+        assert.equal(items().length,10);
+        assert.equal(items()[0].querySelector('meter').getAttribute('value'),'0');
+        assert.match(items()[1].textContent,/Unavailable/);
+        assert.equal(items()[1].querySelector('meter'),null);
+        assert.equal(items()[2].querySelector('meter'),null);
+        await choose('quality');
+        assert.equal(items()[0].querySelector('meter').getAttribute('value'),'1');
+        await choose('rejectedQuantity');
+        assert.equal(items()[2].querySelector('meter').getAttribute('value'),'0');
+        assert.ok([...chart.querySelectorAll('meter')].every(m=>m.getAttribute('max')==='80'));
+        await h.click([...panel.querySelectorAll('button')].find(b=>b.textContent==='Next quality page'));
+        assert.equal(items().length,1);
+        assert.match(items()[0].textContent,/Quality chart machine 11/);
+        assert.equal(items()[0].querySelector('meter').getAttribute('max'),'80');
+        assert.equal(items()[0].querySelector('meter').getAttribute('value'),'80');
+    }finally{globalThis.fetch=originalFetch;}
+});
