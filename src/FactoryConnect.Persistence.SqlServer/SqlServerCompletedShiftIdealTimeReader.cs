@@ -1,4 +1,5 @@
 using System.Data;
+using FactoryConnect.Abstractions;
 using Microsoft.Data.SqlClient;
 
 namespace FactoryConnect.Persistence.SqlServer;
@@ -9,7 +10,12 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
 {
     public sealed record Evidence(Guid PublicationId, Guid CompletionRevisionId,
         long ProducedQuantity, decimal IdealCycleSeconds, decimal IdealProductionSeconds,
-        long GoodQuantity, long RejectedQuantity);
+        long GoodQuantity, long RejectedQuantity)
+    {
+        public string? ProductionOrder { get; init; }
+        public string? PartNumber { get; init; }
+        public string? Operation { get; init; }
+    }
 
     public async Task<Evidence?> ReadAsync(Guid publicationId, CancellationToken cancellationToken = default)
     {
@@ -27,6 +33,40 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         return await ReadCoreAsync(null, new ShiftScope(machineId, assignmentId, shiftId, startsAtUtc, endsAtUtc), cancellationToken);
     }
 
+    /// <summary>Bind a current frozen completion to its exact canonical quantity source at an
+    /// immutable aggregation cut. This is not proof of reference-time or full OEE qualification.</summary>
+    public async Task<Evidence?> ReadAtAggregationCutAsync(MetricAggregationCheckpoint checkpoint,
+        MachineId machineId, ShiftOccurrenceId occurrence, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        ArgumentNullException.ThrowIfNull(occurrence);
+        if (checkpoint.StreamId.MachineId != machineId)
+            throw new ArgumentException("Source-cut machine must match the aggregation checkpoint stream machine.", nameof(machineId));
+
+        var frozen = await ReadForShiftAsync(machineId.Value, occurrence.ShiftScheduleAssignmentId.Value,
+            occurrence.ShiftId.Value, occurrence.StartsAtUtc, occurrence.EndsAtUtc, cancellationToken);
+        if (frozen is null) return null;
+        var cut = await new SqlServerProductionQuantitySourceInventoryReader(connectionString)
+            .ReadAsync(checkpoint, machineId, occurrence, cancellationToken);
+        if (cut.Sources.Count != 1) return null;
+        var source = cut.Sources[0];
+        var quantity = source.Evidence;
+        if (source.ShiftOccurrenceId != occurrence ||
+            quantity.Id.Value != $"supervisor-publication:{frozen.PublicationId:D}" ||
+            quantity.MachineId != machineId || quantity.SiteId != occurrence.SiteId ||
+            quantity.OccurredAtUtc != occurrence.EndsAtUtc.AddTicks(-1) ||
+            quantity.ProductionOrderId?.Value != frozen.ProductionOrder ||
+            quantity.PartId?.Value != frozen.PartNumber || quantity.OperationId?.Value != frozen.Operation ||
+            quantity.PartCountIncrement != frozen.ProducedQuantity || quantity.GoodQuantity != frozen.GoodQuantity ||
+            quantity.RejectedQuantity != frozen.RejectedQuantity)
+            return null;
+        // The quantity cut is immutable, but a completion may have been reopened
+        // while it was read. Recheck the exact frozen head before returning it.
+        var current = await ReadForShiftAsync(machineId.Value, occurrence.ShiftScheduleAssignmentId.Value,
+            occurrence.ShiftId.Value, occurrence.StartsAtUtc, occurrence.EndsAtUtc, cancellationToken);
+        return current == frozen ? frozen : null;
+    }
+
     private sealed record ShiftScope(Guid MachineId, string AssignmentId, string ShiftId, DateTimeOffset Starts, DateTimeOffset Ends);
 
     private async Task<Evidence?> ReadCoreAsync(Guid? publicationId, ShiftScope? scope, CancellationToken cancellationToken)
@@ -35,7 +75,8 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT h.CompletionRevisionId, p.AcceptedProducedQuantity, s.IdealCycleSeconds, s.GoodQuantity, s.RejectedQuantity, p.PublicationId
+            SELECT h.CompletionRevisionId, p.AcceptedProducedQuantity, s.IdealCycleSeconds, s.GoodQuantity, s.RejectedQuantity, p.PublicationId,
+                p.ProductionOrder, p.PartNumber, p.Operation
             FROM dbo.SupervisorAcceptedShiftProduction p
             JOIN dbo.SupervisorAcceptedShiftProductionSource ps ON ps.PublicationId = p.PublicationId
             JOIN dbo.SupervisorProductionQualificationReceipt q ON q.ReceiptId = ps.ReceiptId
@@ -114,11 +155,21 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         var good = reader.GetInt64(3);
         var rejected = reader.GetInt64(4);
         var acceptedPublicationId = reader.GetGuid(5);
+        if (reader.IsDBNull(6) || reader.IsDBNull(7) || reader.IsDBNull(8)) return null;
+        var productionOrder = reader.GetString(6);
+        var partNumber = reader.GetString(7);
+        var operation = reader.GetString(8);
         if (await reader.ReadAsync(cancellationToken)) return null;
         if (quantity < 0 || cycle <= 0 || good < 0 || rejected < 0 || good > quantity || rejected != quantity - good) return null;
         // SQL decimal(38,12) and bigint can exceed the CLR decimal product range.
         if (quantity != 0 && cycle > decimal.MaxValue / quantity) return null;
-        try { return new Evidence(acceptedPublicationId, completion, quantity, cycle, quantity * cycle, good, rejected); }
+        try
+        {
+            return new Evidence(acceptedPublicationId, completion, quantity, cycle, quantity * cycle, good, rejected)
+            {
+                ProductionOrder = productionOrder, PartNumber = partNumber, Operation = operation,
+            };
+        }
         catch (OverflowException) { return null; }
     }
 }

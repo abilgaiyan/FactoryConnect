@@ -49,13 +49,17 @@ internal sealed partial class SqlServerMetricAggregationStore : IProductionQuant
             throw HistoricalRevisionUnavailable();
         }
 
+        // Push the requested period into the existing paged SQL read. Keep the
+        // identity check in BuildProductionQuantitySourceCut as a second boundary.
         var contributions = await ReadHistoricalContributionsAsync(
             connection,
             processor.Value.RowId,
             processor.Value.StreamRowId,
             aggregationCheckpoint.Position,
             cancellationToken,
-            quantityMachine: machineId);
+            quantityMachine: machineId,
+            exactShift: periodId is OperationalMetricPeriodId.Shift shift ? shift.ShiftOccurrenceId : null,
+            exactDay: periodId is OperationalMetricPeriodId.ProductionDay day ? day.ProductionDayId : null);
 
         return BuildProductionQuantitySourceCut(aggregationCheckpoint, machineId, periodId, contributions);
     }

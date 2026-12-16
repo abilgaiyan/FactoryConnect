@@ -1,3 +1,4 @@
+using FactoryConnect.Abstractions;
 using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Data.SqlClient;
 
@@ -505,6 +506,43 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             Assert.Equal(12L, quality.ProducedQuantity);
             Assert.Equal(10L, quality.GoodQuantity);
             Assert.Equal(2L, quality.RejectedQuantity);
+            var machine = new MachineId(machineId);
+            var occurrence = new ShiftOccurrenceId(new SiteId("site"), new ShiftScheduleAssignmentId("assignment"),
+                new ShiftId("shift"), from, from.AddHours(8));
+            var day = new ProductionDayId(occurrence.SiteId, new DateOnly(2026, 1, 1));
+            var stream = MetricInputStreamId.ForMachine(machine);
+            var processor = new MetricAggregationProcessorId($"completion-cut-{Guid.NewGuid():N}");
+            var inputs = new SqlServerMetricInputStore(database.ConnectionString);
+            var aggregation = new SqlServerMetricAggregationStore(database.ConnectionString);
+            var fact = new DurableMetricInputFact
+            {
+                Id = new MetricInputFactId(Guid.NewGuid().ToString("D")),
+                Key = MetricInputFactKeys.PartCountIncrement,
+                Value = 12, Unit = MetricInputFactUnits.Count,
+                StartsAtUtc = occurrence.EndsAtUtc.AddTicks(-1), EndsAtUtc = occurrence.EndsAtUtc,
+                CompanyId = new CompanyId("company"), SiteId = occurrence.SiteId, MachineId = machine,
+                ShiftId = occurrence.ShiftId, ShiftScheduleAssignmentId = occurrence.ShiftScheduleAssignmentId,
+                ProductionOrderId = new ProductionOrderId("WO"), PartId = new PartId("PART"),
+                OperationId = new OperationId("OP"),
+                SourceQuantityEvidenceId = new ProductionQuantityEvidenceId($"supervisor-publication:{publication:D}"),
+            };
+            var produced = await inputs.AppendAsync(new DurableMetricInputAppend(stream, fact, occurrence, day), CancellationToken.None);
+            var a1 = new MetricAggregationCheckpoint(processor, stream, produced.Position);
+            await aggregation.CommitAsync(new MetricAggregationCommit(processor, null, a1, [produced]), CancellationToken.None);
+            Assert.Null(await idealReader.ReadAtAggregationCutAsync(a1, machine, occurrence));
+            var good = await inputs.AppendAsync(new DurableMetricInputAppend(stream, fact with
+            {
+                Id = new MetricInputFactId(Guid.NewGuid().ToString("D")), Key = MetricInputFactKeys.GoodQuantity, Value = 10,
+            }, occurrence, day), CancellationToken.None);
+            var rejected = await inputs.AppendAsync(new DurableMetricInputAppend(stream, fact with
+            {
+                Id = new MetricInputFactId(Guid.NewGuid().ToString("D")), Key = MetricInputFactKeys.RejectedQuantity, Value = 2,
+            }, occurrence, day), CancellationToken.None);
+            var a2 = new MetricAggregationCheckpoint(processor, stream, rejected.Position);
+            await aggregation.CommitAsync(new MetricAggregationCommit(processor, a1, a2, [good, rejected]), CancellationToken.None);
+            Assert.Equal(ideal, await idealReader.ReadAtAggregationCutAsync(a2, machine, occurrence));
+            Assert.Null(await idealReader.ReadAtAggregationCutAsync(a1, machine, occurrence));
+
             // Independently verified publications must retain the verifier's authority binding.
             await using var corrupt = new SqlCommand("""
                 UPDATE dbo.SupervisorAcceptedProductionVerification SET AuthorityReference = N'other'
@@ -514,6 +552,7 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             Assert.Equal(1, await corrupt.ExecuteNonQueryAsync());
             Assert.Null(await idealReader.ReadAsync(publication));
             Assert.Null(await idealReader.ReadForShiftAsync(machineId, "assignment", "shift", from, from.AddHours(8)));
+            Assert.Null(await idealReader.ReadAtAggregationCutAsync(a2, machine, occurrence));
         }
     }
 }
