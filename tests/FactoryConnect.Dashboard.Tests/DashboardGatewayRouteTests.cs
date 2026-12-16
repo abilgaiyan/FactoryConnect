@@ -169,6 +169,22 @@ public sealed class DashboardGatewayRouteTests
     [InlineData("PUT", "/api/admin/v1/users/11111111-1111-1111-1111-111111111111/machines/11111111-1111-1111-1111-111111111111")]
     [InlineData("DELETE", "/api/admin/v1/users/11111111-1111-1111-1111-111111111111/machines/11111111-1111-1111-1111-111111111111")]
     [InlineData("GET", "/api/admin/v1/users/11111111-1111-1111-1111-111111111111/machines")]
+    [InlineData("GET", "/api/admin/v1/sites/11111111-1111-1111-1111-111111111111/planning-schedules")]
+    [InlineData("POST", "/api/admin/v1/sites/11111111-1111-1111-1111-111111111111/planning-schedules")]
+    [InlineData("GET", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/acquisition-master")]
+    [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/acquisition-master")]
+    [InlineData("GET", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/signal-master")]
+    [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/signal-master")]
+    [InlineData("GET", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/quantity-master")]
+    [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/quantity-master")]
+    [InlineData("GET", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/production-context-master")]
+    [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/production-context-master")]
+    [InlineData("GET", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/cnc-counter-binding")]
+    [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/cnc-counter-binding")]
+    [InlineData("POST", "/api/admin/v1/bootstrap/machines/preview")]
+    [InlineData("POST", "/api/admin/v1/bootstrap/machines/import")]
+    [InlineData("POST", "/api/admin/v1/bootstrap/organization/import")]
+    [InlineData("POST", "/api/admin/v1/bootstrap/planning/import")]
     public async Task AdministrationRoutePreservesRequestAndUpstreamDenial(string method, string path)
     {
         var target = path + "?page=2&pageSize=25";
@@ -195,6 +211,73 @@ public sealed class DashboardGatewayRouteTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);
         Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/admin/v1/sites/11111111-1111-1111-1111-111111111111/planning-schedules", 200)]
+    [InlineData("POST", "/api/admin/v1/sites/11111111-1111-1111-1111-111111111111/planning-schedules", 200)]
+    [InlineData("GET", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/acquisition-master", 200)]
+    [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/acquisition-master", 200)]
+    [InlineData("GET", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/signal-master", 200)]
+    [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/signal-master", 200)]
+    [InlineData("GET", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/quantity-master", 200)]
+    [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/quantity-master", 200)]
+    [InlineData("GET", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/production-context-master", 200)]
+    [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/production-context-master", 200)]
+    [InlineData("GET", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/cnc-counter-binding", 200)]
+    [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/cnc-counter-binding", 200)]
+    [InlineData("POST", "/api/admin/v1/bootstrap/machines/preview", 200)]
+    [InlineData("POST", "/api/admin/v1/bootstrap/machines/import", 200)]
+    [InlineData("POST", "/api/admin/v1/bootstrap/organization/import", 200)]
+    [InlineData("POST", "/api/admin/v1/bootstrap/planning/import", 200)]
+    [InlineData("POST", "/api/admin/v1/sites/11111111-1111-1111-1111-111111111111/planning-schedules", 400)]
+    [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/acquisition-master", 409)]
+    [InlineData("GET", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/signal-master", 401)]
+    [InlineData("GET", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/quantity-master", 404)]
+    public async Task PlanningAndMachineAdministrationPreservesUpstreamResponse(string method, string path, int status)
+    {
+        const string payload = "{\"reason\":\"upstream-response\"}";
+        var calls = 0;
+        using var upstream = new StubHttpClientFactory((request, _) =>
+        {
+            calls++;
+            Assert.Equal(method, request.Method.Method);
+            Assert.Equal("/factoryconnect" + path, request.RequestUri?.AbsolutePath);
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            });
+        });
+        await using var factory = CreateFactory(upstream);
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(new HttpMethod(method), path);
+        if (method == "POST")
+            request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        using var response = await client.SendAsync(request);
+        Assert.Equal((HttpStatusCode)status, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(payload, await response.Content.ReadAsStringAsync());
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData("DELETE", "/api/admin/v1/sites/11111111-1111-1111-1111-111111111111/planning-schedules")]
+    [InlineData("PUT", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/signal-master")]
+    [InlineData("GET", "/api/admin/v1/machines/not-a-guid/acquisition-master")]
+    [InlineData("GET", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/unknown-master")]
+    [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/quantity-master/extra")]
+    [InlineData("GET", "/api/admin/v1/bootstrap/machines/import")]
+    [InlineData("POST", "/api/admin/v1/bootstrap/unknown/import")]
+    public async Task UnlistedAdministrationRequestsNeverReachUpstream(string method, string path)
+    {
+        using var upstream = new StubHttpClientFactory((_, _) =>
+            throw new InvalidOperationException("Unlisted administration request must not reach upstream"));
+        await using var factory = CreateFactory(upstream);
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(new HttpMethod(method), path);
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     [Theory]
