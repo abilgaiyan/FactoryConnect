@@ -62,16 +62,10 @@ public sealed class QualityRejectionReportReader(
         if (!selected.SetEquals(reports.Select(x => (x.Source, x.ProductionDayId))))
             return [];
 
-        var results = new List<(ProductionDayShiftOperationalMetricReport, QualityQuantityOperands?)>();
-        foreach (var row in reports)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var operands = row.SourceRevision is null ? null : await evidence.ReadAsync(
-                new ShiftOperationalMetricReport(row.Source.ProcessorId, row.Source.MachineId,
-                    row.ShiftOccurrenceId, row.ContextKey, row.SourceRevision, row.Metrics),
-                cancellationToken);
-            results.Add((row, operands));
-        }
-        return results;
+        var evidenceReports = reports.Select(row => row.SourceRevision is null ? null :
+            new ShiftOperationalMetricReport(row.Source.ProcessorId, row.Source.MachineId,
+                row.ShiftOccurrenceId, row.ContextKey, row.SourceRevision, row.Metrics)).ToArray();
+        var operands = await evidence.ReadManyAsync(evidenceReports, cancellationToken).ConfigureAwait(false);
+        return reports.Select((row, index) => (row, operands[index])).ToArray();
     }
 }
