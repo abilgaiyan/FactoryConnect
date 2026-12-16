@@ -109,6 +109,88 @@ public sealed class AggregateOeeEvidenceReaderTests
         Assert.Equal(1, provider.Calls);
     }
 
+    [Theory]
+    [InlineData("zero-running", true)]
+    [InlineData("running", true)]
+    [InlineData("missing-quantity", false)]
+    [InlineData("nonzero-ideal", false)]
+    [InlineData("wrong-reason", false)]
+    [InlineData("missing-dependency", false)]
+    [InlineData("different-dependency", false)]
+    public async Task OnlyExplicitCoherentZeroProductionQualifiesForWeightedOee(string scenario, bool qualifies)
+    {
+        var machine = MachineId.New();
+        var site = new SiteId("site");
+        var start = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var shift = new ShiftOccurrenceId(site, new ShiftScheduleAssignmentId("assignment"),
+            new ShiftId("shift"), start, start.AddHours(8));
+        var period = new OperationalMetricPeriodId.Shift(shift);
+        var processor = new OperationalMetricProjectionProcessorId("projection");
+        var revision = new MetricAggregationCheckpoint(new MetricAggregationProcessorId("aggregation"),
+            new MetricInputStreamId(machine, "input"), new MetricInputPosition(1));
+        var context = OperationalMetricEvaluationContextKey.Unpartitioned;
+        var actual = scenario == "running" ? 20m : 0m;
+        OperationalMetricComponentProjectionEvidence Operand(string name, string key, decimal value, bool quantity = false) =>
+            new(name, new OperationalMetricAggregateSourceIdentity(revision.ProcessorId, machine, period, key),
+                revision, quantity ? MetricDimension.Quantity : MetricDimension.Duration, value,
+                quantity ? MetricInputFactUnits.Count : MetricInputFactUnits.Seconds, 1, start, start);
+        OperationalMetricProjection Ratio(OperationalMetricDefinitionId id, decimal? value,
+            string? denominator, params OperationalMetricComponentProjectionEvidence[] operands) =>
+            new(processor, new OperationalMetricEvaluationKey(machine, period, id, context),
+                value is null ? OperationalMetricEvaluationStatus.Unavailable : OperationalMetricEvaluationStatus.Calculated,
+                value, OperationalMetricUnits.Ratio,
+                value is null ? OperationalMetricEvaluationReasonCode.ZeroDenominator : null,
+                denominator, revision, operands);
+        var availability = Ratio(BuiltInOperationalMetricDefinitions.AvailabilityId, actual / 100, null,
+            Operand("ActualProductionTime", MetricInputKeys.ActualProductionTime, actual),
+            Operand("PlannedOperatingTime", MetricInputKeys.PlannedOperatingTime, 100));
+        var performance = Ratio(BuiltInOperationalMetricDefinitions.PerformanceId, actual == 0 ? null : 0m,
+            actual == 0 ? "ActualProductionTime" : null,
+            Operand("ActualProductionTime", MetricInputKeys.ActualProductionTime, actual),
+            Operand("IdealProductionDuration", MetricInputKeys.ProductionReferenceTime, scenario == "nonzero-ideal" ? 1 : 0));
+        var good = Operand("GoodQuantity", MetricInputKeys.GoodQuantity, 0, true);
+        var total = Operand("TotalQuantity", MetricInputKeys.ProducedQuantity, 0, true);
+        var quality = Ratio(BuiltInOperationalMetricDefinitions.QualityId, null,
+            scenario == "wrong-reason" ? "GoodQuantity" : "TotalQuantity",
+            scenario == "missing-quantity" ? [good] : [good, total]);
+        var qualityDependency = scenario == "different-dependency"
+            ? Ratio(BuiltInOperationalMetricDefinitions.QualityId, null, "TotalQuantity",
+                good, Operand("TotalQuantity", MetricInputKeys.ProducedQuantity, 1, true))
+            : quality;
+        var dependencies = new List<OperationalMetricDependencyProjectionEvidence>
+        {
+            new("Availability", availability.Key.DefinitionId, availability),
+            new("Performance", performance.Key.DefinitionId, performance),
+        };
+        if (scenario != "missing-dependency")
+            dependencies.Add(new("Quality", quality.Key.DefinitionId, qualityDependency));
+        var oee = new OperationalMetricProjection(processor,
+            new OperationalMetricEvaluationKey(machine, period, BuiltInOperationalMetricDefinitions.OeeId, context),
+            OperationalMetricEvaluationStatus.Unavailable, null, OperationalMetricUnits.Ratio,
+            OperationalMetricEvaluationReasonCode.DependencyUnavailable, actual == 0 ? "Performance" : "Quality",
+            revision, dependencyEvidence: dependencies);
+        OperationalMetricProjection[] projections = [availability, performance, quality, oee];
+        var report = new ShiftOperationalMetricReport(processor, machine, shift, context, revision,
+            projections.Select(p => new OperationalMetricReportItem(new OperationalMetricProjectionSummary(p))));
+        var provider = new BatchReader(projections);
+        var reader = new AggregateOeeEvidenceReader(new OperationalMetricReportReader(provider));
+        var result = await reader.ReadAsync(report, default);
+        Assert.Equal(1, provider.Calls);
+        if (qualifies)
+        {
+            Assert.Equal(new AggregateOeeOperands(actual, 100, 0, 0, 0), result);
+            Assert.Null(AggregateOeeCalculator.Calculate([result]).Oee);
+            var weighted = AggregateOeeCalculator.Calculate([new(80, 100, 60, 9, 10), result]);
+            Assert.Equal(actual == 0 ? 0.4m : 0.5m, weighted.Availability);
+            Assert.Equal(0.27m, weighted.Oee);
+        }
+        else
+        {
+            Assert.Null(result);
+            Assert.Null(AggregateOeeCalculator.Calculate([new(80, 100, 60, 9, 10), result]).Oee);
+        }
+    }
+
     private sealed class Rows(IReadOnlyList<ProductionDayShiftOperationalMetricReport> rows)
         : IProductionDayShiftOperationalMetricReader
     {
