@@ -321,7 +321,7 @@ public sealed class OperationalMetricReportingEndpointTests
             .Where(endpoint => endpoint.RoutePattern.RawText?.Contains("operational-metrics", StringComparison.Ordinal) == true)
             .ToArray();
 
-        Assert.Equal(16, endpoints.Length);
+        Assert.Equal(17, endpoints.Length);
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/shifts/query" &&
             endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryShiftOperationalMetrics");
@@ -351,6 +351,9 @@ public sealed class OperationalMetricReportingEndpointTests
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-machines/query" &&
             endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryHistoricalMachineOee");
+        Assert.Contains(endpoints, endpoint =>
+            endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/completion-qualified-machines/query" &&
+            endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryCompletionQualifiedMachineOee");
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-lines/query" &&
             endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryHistoricalLineOee");
@@ -394,6 +397,7 @@ public sealed class OperationalMetricReportingEndpointTests
                 "/api/reporting/v1/operational-metrics/historical-selected/query" => typeof(HistoricalSelectedOeeResponse),
                 "/api/reporting/v1/operational-metrics/historical-factories/query" => typeof(HistoricalFactoryOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-machines/query" => typeof(HistoricalMachineOeeResponse[]),
+                "/api/reporting/v1/operational-metrics/completion-qualified-machines/query" => typeof(HistoricalMachineOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-lines/query" => typeof(HistoricalLineOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-machine-quality/query" => typeof(HistoricalMachineQualityResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-machines-availability-loss/query" => typeof(HistoricalAvailabilityLossResponse[]),
@@ -570,7 +574,25 @@ public sealed class OperationalMetricReportingEndpointTests
         Assert.Null(report.Quality);
         using var invalid = await client.PostAsJsonAsync(route, new { sources = new[] { sources[0], sources[1] with { businessDate = date.AddDays(1) } } });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        const string completionRoute = "/api/reporting/v1/operational-metrics/completion-qualified-machines/query";
+        using var completionResponse = await client.PostAsJsonAsync(completionRoute, new { sources });
+        Assert.Equal(HttpStatusCode.OK, completionResponse.StatusCode);
+        var completed = await completionResponse.Content.ReadFromJsonAsync<HistoricalMachineOeeResponse[]>();
+        Assert.NotNull(completed);
+        Assert.Equal(2, completed.Length);
+        Assert.All(completed, item =>
+        {
+            Assert.Equal("selected-completed-machines", item.Scope);
+            Assert.Equal(1, item.ExpectedOccurrences);
+            Assert.Equal(0, item.QualifiedOccurrences);
+            Assert.Null(item.Oee);
+        });
+        using var invalidCompletion = await client.PostAsJsonAsync(completionRoute,
+            new { sources = new[] { sources[0], sources[1] with { businessDate = date.AddDays(1) } } });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCompletion.StatusCode);
         roster.Rows = [rows[0]];
+        using var missingCompletion = await client.PostAsJsonAsync(completionRoute, new { sources });
+        Assert.Equal(HttpStatusCode.Conflict, missingCompletion.StatusCode);
         using var missing = await client.PostAsJsonAsync(route, new { sources });
         Assert.Equal(HttpStatusCode.Conflict, missing.StatusCode);
     }

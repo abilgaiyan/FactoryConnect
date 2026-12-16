@@ -60,6 +60,14 @@ public sealed class AggregateOeeEvidenceReaderTests
                     Operand("TotalQuantity", MetricInputKeys.ProducedQuantity, 10, true)),
                 Metric(BuiltInOperationalMetricDefinitions.OeeId, 0.54m, revision)
             };
+            projections[3] = new OperationalMetricProjection(processor, projections[3].Key,
+                OperationalMetricEvaluationStatus.Calculated, 0.54m, OperationalMetricUnits.Ratio, null, null, revision,
+                dependencyEvidence:
+                [
+                    new("Availability", projections[0].Key.DefinitionId, projections[0]),
+                    new("Performance", projections[1].Key.DefinitionId, projections[1]),
+                    new("Quality", projections[2].Key.DefinitionId, projections[2]),
+                ]);
             var report = new ShiftOperationalMetricReport(processor, machine, occurrence,
                 OperationalMetricEvaluationContextKey.Unpartitioned, revision,
                 projections.Select(p => new OperationalMetricReportItem(new OperationalMetricProjectionSummary(p))));
@@ -99,6 +107,27 @@ public sealed class AggregateOeeEvidenceReaderTests
             if (stale) Assert.Null(aggregate.Metrics.Oee);
             else Assert.Equal(0.54m, aggregate.Metrics.Oee);
             Assert.Equal(1, factoryProvider.Calls);
+
+            foreach (var acceptSecond in new[] { false, true })
+            {
+                var completionProvider = new BatchReader([.. first.Projections, .. second.Projections]);
+                var qualifier = new CompletionQualifier(shift, acceptSecond);
+                var daily = new ProductionLineOeeReader(new Rows([Row(first.Report), Row(second.Report)]),
+                    new AggregateOeeEvidenceReader(new OperationalMetricReportReader(completionProvider)), qualifier);
+                var result = Assert.Single(await daily.ReadCompletionQualifiedMachinesAsync(query, default));
+                Assert.Equal(2, result.ExpectedOccurrences);
+                Assert.Equal(stale || !acceptSecond ? 1 : 2, result.QualifiedOccurrences);
+                if (stale || !acceptSecond) Assert.Null(result.Metrics.Oee);
+                else Assert.Equal(0.54m, result.Metrics.Oee);
+                Assert.Equal(1, completionProvider.Calls);
+            }
+
+            var noAuthority = new ProductionLineOeeReader(new Rows([Row(first.Report), Row(second.Report)]),
+                new AggregateOeeEvidenceReader(new OperationalMetricReportReader(
+                    new BatchReader([.. first.Projections, .. second.Projections]))));
+            var withheld = Assert.Single(await noAuthority.ReadCompletionQualifiedMachinesAsync(query, default));
+            Assert.Equal(0, withheld.QualifiedOccurrences);
+            Assert.Null(withheld.Metrics.Oee);
         }
         else
         {
@@ -188,6 +217,17 @@ public sealed class AggregateOeeEvidenceReaderTests
         {
             Assert.Null(result);
             Assert.Null(AggregateOeeCalculator.Calculate([new(80, 100, 60, 9, 10), result]).Oee);
+        }
+    }
+
+    private sealed class CompletionQualifier(ShiftOccurrenceId first, bool acceptSecond) : IShiftCompletionOeeQualifier
+    {
+        public ValueTask<bool> IsQualifiedAsync(ProductionDayShiftOperationalMetricReport report,
+            AggregateOeeOperands operands, CancellationToken cancellationToken)
+        {
+            Assert.NotNull(report.SourceRevision);
+            Assert.Equal(new AggregateOeeOperands(80, 100, 60, 9, 10), operands);
+            return ValueTask.FromResult(report.ShiftOccurrenceId == first || acceptSecond);
         }
     }
 

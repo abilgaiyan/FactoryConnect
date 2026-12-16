@@ -21,6 +21,10 @@ public static class SqlServerPersistenceServiceCollectionExtensions
             () => SqlServerPersistenceConfigurationSnapshot.Create(configuration),
             LazyThreadSafetyMode.ExecutionAndPublication);
 
+        services.AddSingleton<IShiftCompletionOeeQualifier>(provider => new SqlServerShiftCompletionOeeQualifier(
+            provider.GetService<PersistenceOptions>()?.Provider == PersistenceProviderKey.Normalize(ProviderKey)
+                ? configurationSnapshot.Value.ConnectionString : null));
+
         services.AddSingleton<IHistoricalShiftDowntimeReader>(provider => new SqlServerHistoricalShiftDowntimeReader(
             configurationSnapshot.Value.ConnectionString, provider.GetRequiredService<AvailabilityLossEvidenceReader>()));
 
