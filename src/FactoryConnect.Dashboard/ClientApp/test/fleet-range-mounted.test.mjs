@@ -554,3 +554,27 @@ test('quality CSV preserves all rows, exact ratios, missing evidence and safe te
     assert.ok(lines[3].endsWith('"unavailable","","","","",""'));
     assert.ok(lines[11].includes('"machine-10"'));
 });
+
+test('weighted OEE CSV preserves all rows, exact ratios, coverage and grouping identity',async()=>{
+    const {exportOeeCsv}=await vite.ssrLoadModule('/src/presentation/HistoricalOeeComparison.tsx');
+    const base={siteId:'site',machineId:'machine-0',from:'2026-10-09',through:'2026-10-09',
+        scope:'selected-machines',expectedOccurrences:2,qualifiedOccurrences:2,
+        availability:2/3,performance:1.25,quality:0,oee:0};
+    const reports=Array.from({length:11},(_,i)=>({...base,machineId:'machine-'+i}));
+    reports[1]={...reports[1],qualifiedOccurrences:1,availability:null,performance:null,quality:null,oee:null};
+    const csv=exportOeeCsv(reports,'machines',()=> '=unsafe,"quoted"');
+    assert.equal(csv.charCodeAt(0),0xfeff);
+    const lines=csv.trimEnd().split('\r\n');
+    assert.equal(lines.length,12);
+    assert.ok(lines[1].startsWith('"machines","machine-0","site","\'=unsafe,""quoted"""'));
+    assert.ok(lines[1].endsWith('"complete","'+String(2/3)+'","1.25","0","0"'));
+    assert.ok(lines[2].endsWith('"incomplete","","","",""'));
+    assert.ok(lines[11].includes('"machine-10"'));
+    for(const level of ['days','productionLineId','departmentId','siteId','companyId']){
+        const grouped={...base,siteId:'synthetic',productionLineId:'group-id',machineId:undefined};
+        const row=exportOeeCsv([grouped],level,()=> 'Group').trimEnd().split('\r\n')[1];
+        assert.ok(row.startsWith('"'+level+'","group-id","","Group"'));
+    }
+    const line=exportOeeCsv([{...base,productionLineId:'line-id'}],'lines',()=> 'Line').trimEnd().split('\r\n')[1];
+    assert.ok(line.startsWith('"lines","line-id","site","Line"'));
+});
