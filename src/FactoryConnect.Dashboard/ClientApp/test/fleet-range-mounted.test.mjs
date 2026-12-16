@@ -180,6 +180,24 @@ test('combined weighted OEE sends selected legacy sources and withholds incomple
         await h.click(panel.querySelector('button'));
         assert.match(panel.querySelector('[role=alert]').textContent,/does not match selection or coverage/);
         assert.equal(panel.querySelector('dl'),null);
+
+        const completionButton = () => [...panel.querySelectorAll('button')].find(b=>b.textContent.includes('completion-qualified total'));
+        report = {...report,qualifiedOccurrences:2,availability:0.95,performance:0.51578947,quality:0.80909091,oee:0.39645454};
+        await h.click(completionButton());
+        assert.equal(calls.at(-1).url,'/api/reporting/v1/operational-metrics/completion-qualified-selected/query');
+        assert.match(panel.querySelector('[role=alert]').textContent,/does not match selection or coverage/);
+        report = {...report,scope:'selected-completed-machines'};
+        await h.click(completionButton());
+        assert.match(panel.textContent,/Completion-qualified selected machine total/);
+        assert.match(panel.textContent,/39.65%/);
+        report = {...report,qualifiedOccurrences:1,availability:null,performance:null,quality:null,oee:null};
+        await h.click(completionButton());
+        assert.match(panel.textContent,/1 of 2 qualified/);
+        assert.ok([...panel.querySelectorAll('dd')].every(x=>x.textContent==='Unavailable'));
+        report = {...report,scope:'selected-machines'};
+        await h.click(panel.querySelector('button'));
+        assert.equal(calls.at(-1).url,'/api/reporting/v1/operational-metrics/historical-selected/query');
+        assert.doesNotMatch(panel.querySelector('article h3').textContent,/Completion-qualified/);
     } finally {
         globalThis.fetch = originalFetch;
     }

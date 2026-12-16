@@ -321,7 +321,7 @@ public sealed class OperationalMetricReportingEndpointTests
             .Where(endpoint => endpoint.RoutePattern.RawText?.Contains("operational-metrics", StringComparison.Ordinal) == true)
             .ToArray();
 
-        Assert.Equal(17, endpoints.Length);
+        Assert.Equal(18, endpoints.Length);
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/shifts/query" &&
             endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryShiftOperationalMetrics");
@@ -343,6 +343,10 @@ public sealed class OperationalMetricReportingEndpointTests
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-selected/query" &&
             endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryHistoricalSelectedOee");
+
+        Assert.Contains(endpoints, endpoint =>
+            endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/completion-qualified-selected/query" &&
+            endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryCompletionQualifiedSelectedOee");
 
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-factories/query" &&
@@ -395,6 +399,7 @@ public sealed class OperationalMetricReportingEndpointTests
                 "/api/reporting/v1/operational-metrics/production-lines/query" => typeof(ProductionLineOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/factories/query" => typeof(FactoryOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-selected/query" => typeof(HistoricalSelectedOeeResponse),
+                "/api/reporting/v1/operational-metrics/completion-qualified-selected/query" => typeof(HistoricalSelectedOeeResponse),
                 "/api/reporting/v1/operational-metrics/historical-factories/query" => typeof(HistoricalFactoryOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-machines/query" => typeof(HistoricalMachineOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/completion-qualified-machines/query" => typeof(HistoricalMachineOeeResponse[]),
@@ -590,7 +595,26 @@ public sealed class OperationalMetricReportingEndpointTests
         using var invalidCompletion = await client.PostAsJsonAsync(completionRoute,
             new { sources = new[] { sources[0], sources[1] with { businessDate = date.AddDays(1) } } });
         Assert.Equal(HttpStatusCode.BadRequest, invalidCompletion.StatusCode);
+        const string qualifiedRange = "/api/reporting/v1/operational-metrics/completion-qualified-selected/query";
+        using var rangeResponse = await client.PostAsJsonAsync(qualifiedRange, new { sources });
+        Assert.Equal(HttpStatusCode.OK, rangeResponse.StatusCode);
+        var range = await rangeResponse.Content.ReadFromJsonAsync<HistoricalSelectedOeeResponse>();
+        Assert.NotNull(range);
+        Assert.Equal("selected-completed-machines", range.Scope);
+        Assert.Equal(2, range.ExpectedOccurrences);
+        Assert.Equal(0, range.QualifiedOccurrences);
+        Assert.Null(range.Oee);
+        using var invalidRange = await client.PostAsJsonAsync(qualifiedRange,
+            new { sources = new[] { sources[0], sources[1] with { businessDate = date.AddDays(1) } } });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidRange.StatusCode);
+        var oversizedMachines = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
+        var oversizedSources = oversizedMachines.SelectMany(machine => Enumerable.Range(0, 26)
+            .Select(i => sources[0] with { machineId = machine, businessDate = date.AddDays(i) })).ToArray();
+        using var oversized = await client.PostAsJsonAsync(qualifiedRange, new { sources = oversizedSources });
+        Assert.Equal(HttpStatusCode.BadRequest, oversized.StatusCode);
         roster.Rows = [rows[0]];
+        using var missingRange = await client.PostAsJsonAsync(qualifiedRange, new { sources });
+        Assert.Equal(HttpStatusCode.Conflict, missingRange.StatusCode);
         using var missingCompletion = await client.PostAsJsonAsync(completionRoute, new { sources });
         Assert.Equal(HttpStatusCode.Conflict, missingCompletion.StatusCode);
         using var missing = await client.PostAsJsonAsync(route, new { sources });

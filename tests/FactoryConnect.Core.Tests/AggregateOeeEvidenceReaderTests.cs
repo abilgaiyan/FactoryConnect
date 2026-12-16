@@ -128,6 +128,30 @@ public sealed class AggregateOeeEvidenceReaderTests
             var withheld = Assert.Single(await noAuthority.ReadCompletionQualifiedMachinesAsync(query, default));
             Assert.Equal(0, withheld.QualifiedOccurrences);
             Assert.Null(withheld.Metrics.Oee);
+
+            var nextDay = new ProductionDayId(day.SiteId, day.BusinessDate.AddDays(1));
+            var next = Build(new ShiftOccurrenceId(shift.SiteId, shift.ShiftScheduleAssignmentId,
+                shift.ShiftId, shift.StartsAtUtc.AddDays(1), shift.EndsAtUtc.AddDays(1)), false);
+            var nextRow = new ProductionDayShiftOperationalMetricReport(source, nextDay, new ProductionLineId("line"),
+                next.Report.ShiftOccurrenceId, next.Report.ContextKey, next.Report.SourceRevision, next.Report.Metrics);
+            var range = new ProductionDayShiftOperationalMetricQuery([new(source, day), new(source, nextDay)],
+                OperationalMetricEvaluationContextKey.Unpartitioned);
+            foreach (var acceptOther in new[] { false, true })
+            {
+                var rangeProvider = new BatchReader([.. first.Projections, .. second.Projections, .. next.Projections]);
+                var historical = new ProductionLineOeeReader(new Rows([Row(first.Report), Row(second.Report), nextRow]),
+                    new AggregateOeeEvidenceReader(new OperationalMetricReportReader(rangeProvider)),
+                    new CompletionQualifier(shift, acceptOther));
+                var period = await historical.ReadCompletionQualifiedSelectedAsync(range, default);
+                Assert.NotNull(period);
+                Assert.Equal(day.BusinessDate, period.From);
+                Assert.Equal(nextDay.BusinessDate, period.Through);
+                Assert.Equal(3, period.ExpectedOccurrences);
+                Assert.Equal(!acceptOther ? 1 : stale ? 2 : 3, period.QualifiedOccurrences);
+                if (stale || !acceptOther) Assert.Equal(new AggregateOeeResult(null, null, null, null), period.Metrics);
+                else Assert.Equal(0.54m, period.Metrics.Oee);
+                Assert.Equal(1, rangeProvider.Calls);
+            }
         }
         else
         {
