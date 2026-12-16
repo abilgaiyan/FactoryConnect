@@ -165,8 +165,18 @@ public sealed record ProductionDayShiftOperationalMetricReport
     public IReadOnlyList<OperationalMetricReportItem> Metrics { get; }
 }
 
+/// <summary>Empty roster authority is separate from shift rows; absence of rows alone never proves a non-production day.</summary>
+public sealed record ProductionDayShiftRosterReadResult(
+    IReadOnlyList<ProductionDayShiftOperationalMetricReport> Reports,
+    IReadOnlyList<MachineShiftOccurrenceRoster> EmptyRosters);
+
 public interface IProductionDayShiftOperationalMetricReader
 {
+    /// <summary>Providers without explicit roster coverage must not infer empty rosters from absent rows.</summary>
+    async ValueTask<ProductionDayShiftRosterReadResult> ReadWithRosterCoverageAsync(
+        ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken) =>
+        new(await ReadAsync(query, cancellationToken).ConfigureAwait(false), []);
+
     ValueTask<IReadOnlyList<ProductionDayShiftOperationalMetricReport>> ReadAsync(
         ProductionDayShiftOperationalMetricQuery query,
         CancellationToken cancellationToken);

@@ -79,6 +79,13 @@ public sealed class ProductionDayShiftOperationalMetricReaderTests
         var reports = await fixture.Reader.ReadAsync(fixture.Query(), CancellationToken.None);
 
         Assert.Empty(reports);
+        var coverage = await fixture.Reader.ReadWithRosterCoverageAsync(fixture.Query(), CancellationToken.None);
+        Assert.Empty(coverage.Reports);
+        var roster = Assert.Single(coverage.EmptyRosters);
+        Assert.Equal(fixture.MachineId, roster.MachineId);
+        Assert.Equal(fixture.Day, roster.ProductionDayId);
+        Assert.Equal(fixture.LineId, roster.ProductionLineId);
+        Assert.Empty(roster.Occurrences);
         Assert.Equal(0, fixture.MetricReader.ShiftReadCount);
     }
 

@@ -31,12 +31,12 @@ export function validateQualifiedDays(value: unknown, day: string, sources: read
       throw new Error("Invalid shift qualification identity.");
     const key = identity(row.siteId, row.machineId);
     if (!expected.has(key) || seen.has(key) || row.from !== day || row.through !== day || row.scope !== "selected-machines" ||
-      !Number.isSafeInteger(row.expectedOccurrences) || row.expectedOccurrences <= 0 ||
+      !Number.isSafeInteger(row.expectedOccurrences) || row.expectedOccurrences < 0 ||
       !Number.isSafeInteger(row.qualifiedOccurrences) || row.qualifiedOccurrences < 0 ||
       row.qualifiedOccurrences > row.expectedOccurrences ||
       !validRatio(row.availability, true) || !validRatio(row.performance, false) ||
       !validRatio(row.quality, true) || !validRatio(row.oee, true) ||
-      (row.qualifiedOccurrences !== row.expectedOccurrences &&
+      ((row.expectedOccurrences === 0 || row.qualifiedOccurrences !== row.expectedOccurrences) &&
         [row.availability, row.performance, row.quality, row.oee].some(v => v !== null)) ||
       (row.oee !== null && [row.availability, row.performance, row.quality].some(v => v === null)))
       throw new Error("Shift qualification response does not match the selected day or coverage.");
@@ -101,7 +101,7 @@ export function ProductionDayShiftQualification({ productionDay, sources, fetchI
         return <tr key={identity(row.siteId, row.machineId)}>
           <th scope="row">{machine?.displayName} · {row.siteId}</th>
           <td>{row.qualifiedOccurrences} / {row.expectedOccurrences}</td>
-          <td>{row.qualifiedOccurrences !== row.expectedOccurrences ? "Unavailable — required shift evidence incomplete" :
+          <td>{row.expectedOccurrences === 0 ? "Not scheduled" : row.qualifiedOccurrences !== row.expectedOccurrences ? "Unavailable — required shift evidence incomplete" :
             row.oee === null ? "Unavailable — qualified shifts have no calculable OEE" :
               (row.oee * 100).toFixed(2) + "%"}</td>
         </tr>;

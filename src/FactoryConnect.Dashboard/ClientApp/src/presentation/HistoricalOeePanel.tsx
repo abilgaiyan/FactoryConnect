@@ -32,11 +32,11 @@ function HistoricalSiteOee({ rows, from, through }: { rows: readonly RangeRow[];
             new Set(reports.map(r => r.siteId)).size !== sites.size ||
             reports.some(r => !sites.has(r.siteId) || r.from !== from || r.through !== through ||
               r.scope !== "selected-machines" || !Number.isSafeInteger(r.expectedOccurrences) ||
-              !Number.isSafeInteger(r.qualifiedOccurrences) || r.expectedOccurrences <= 0 ||
+              !Number.isSafeInteger(r.qualifiedOccurrences) || r.expectedOccurrences < 0 ||
               r.qualifiedOccurrences < 0 || r.qualifiedOccurrences > r.expectedOccurrences ||
               [r.availability,r.performance,r.quality,r.oee].some(v => v !== null && (typeof v !== "number" || !Number.isFinite(v) || v < 0)) ||
               [r.availability,r.quality,r.oee].some(v => v !== null && v > 1) ||
-              (r.qualifiedOccurrences !== r.expectedOccurrences && [r.availability,r.performance,r.quality,r.oee].some(v => v !== null))))
+              ((r.expectedOccurrences === 0 || r.qualifiedOccurrences !== r.expectedOccurrences) && [r.availability,r.performance,r.quality,r.oee].some(v => v !== null))))
           throw new Error("Historical response does not match selection or coverage");
         if (!controller.signal.aborted) setState({attempt,key,reports});
       } catch (error) {
@@ -57,7 +57,7 @@ function HistoricalSiteOee({ rows, from, through }: { rows: readonly RangeRow[];
     {current?.reports?.map(r => <article key={r.siteId}><h3>Site {r.siteId}</h3>
       <p>{r.from} through {r.through}: {r.qualifiedOccurrences} of {r.expectedOccurrences} qualified shift occurrences.</p>
       <dl>{([["Availability",r.availability],["Performance",r.performance],["Quality",r.quality],["OEE",r.oee]] as const).map(([label,value]) =>
-        <div key={label}><dt>{label}</dt><dd>{value === null ? "Unavailable" : (value*100).toFixed(2)+"%"}
+        <div key={label}><dt>{label}</dt><dd>{value === null ? (r.expectedOccurrences === 0 ? "Not scheduled" : "Unavailable") : (value*100).toFixed(2)+"%"}
           {value !== null && <progress max={100} value={Math.min(100,value*100)} aria-label={label}/>}</dd></div>)}</dl>
     </article>)}
   </section>;
@@ -84,10 +84,10 @@ function SelectedWeightedOee({ rows, from, through }: { rows: readonly RangeRow[
         const r: Omit<Report,"siteId"> = await response.json();
         if (!r || r.from !== from || r.through !== through || r.scope !== "selected-machines" ||
             !Number.isSafeInteger(r.expectedOccurrences) || !Number.isSafeInteger(r.qualifiedOccurrences) ||
-            r.expectedOccurrences <= 0 || r.qualifiedOccurrences < 0 || r.qualifiedOccurrences > r.expectedOccurrences ||
+            r.expectedOccurrences < 0 || r.qualifiedOccurrences < 0 || r.qualifiedOccurrences > r.expectedOccurrences ||
             [r.availability,r.performance,r.quality,r.oee].some(v => v !== null && (typeof v !== "number" || !Number.isFinite(v) || v < 0)) ||
             [r.availability,r.quality,r.oee].some(v => v !== null && v > 1) ||
-            (r.qualifiedOccurrences !== r.expectedOccurrences && [r.availability,r.performance,r.quality,r.oee].some(v => v !== null)))
+            ((r.expectedOccurrences === 0 || r.qualifiedOccurrences !== r.expectedOccurrences) && [r.availability,r.performance,r.quality,r.oee].some(v => v !== null)))
           throw new Error("Historical response does not match selection or coverage");
         if (!controller.signal.aborted) setState({attempt,key,report:r});
       } catch (error) {
@@ -109,7 +109,7 @@ function SelectedWeightedOee({ rows, from, through }: { rows: readonly RangeRow[
     {r && <article><h3>Selected machine total</h3>
       <p>{r.from} through {r.through}: {r.qualifiedOccurrences} of {r.expectedOccurrences} qualified shift occurrences.</p>
       <dl>{([["Availability",r.availability],["Performance",r.performance],["Quality",r.quality],["OEE",r.oee]] as const).map(([label,value]) =>
-        <div key={label}><dt>{label}</dt><dd>{value === null ? "Unavailable" : (value*100).toFixed(2)+"%"}</dd></div>)}</dl>
+        <div key={label}><dt>{label}</dt><dd>{value === null ? (r.expectedOccurrences === 0 ? "Not scheduled" : "Unavailable") : (value*100).toFixed(2)+"%"}</dd></div>)}</dl>
     </article>}
   </section>;
 }
