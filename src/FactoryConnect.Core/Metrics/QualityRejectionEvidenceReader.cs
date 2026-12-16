@@ -5,29 +5,22 @@ namespace FactoryConnect.Core.Metrics;
 public sealed class QualityRejectionEvidenceReader(IOperationalMetricReportReader reader)
 {
     public async ValueTask<QualityQuantityOperands?> ReadAsync(
-        ShiftOperationalMetricReport report, CancellationToken cancellationToken)
+        ShiftOperationalMetricReport report, CancellationToken cancellationToken) =>
+        Materialize(await HistoricalRatioEvidenceReader.ReadAsync(reader, report,
+            BuiltInOperationalMetricDefinitions.QualityId, cancellationToken).ConfigureAwait(false));
+
+    public async ValueTask<IReadOnlyList<QualityQuantityOperands?>> ReadManyAsync(
+        IReadOnlyList<ShiftOperationalMetricReport?> reports, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(report);
-        if (report.ContextKey != OperationalMetricEvaluationContextKey.Unpartitioned)
-            return null;
-        var id = BuiltInOperationalMetricDefinitions.QualityId;
-        var summary = report.Metrics.SingleOrDefault(x => x.DefinitionId == id);
-        if (summary is null)
-            return null;
-        var zeroDenominator = summary.Status != OperationalMetricEvaluationStatus.Calculated &&
-            summary.ReasonCode == OperationalMetricEvaluationReasonCode.ZeroDenominator &&
-            summary.Value is null;
-        if (summary.Status != OperationalMetricEvaluationStatus.Calculated && !zeroDenominator)
-            return null;
-        var period = new OperationalMetricPeriodId.Shift(report.ShiftOccurrenceId);
-        var detail = await reader.ReadMetricDetailAsync(report.ProcessorId, report.MachineId,
-            period, report.ContextKey, id, cancellationToken);
-        if (detail is null || detail.ProcessorId != report.ProcessorId ||
-            detail.Key != new OperationalMetricEvaluationKey(report.MachineId, period, id, report.ContextKey) ||
-            detail.SourceRevision != report.SourceRevision || detail.Status != summary.Status ||
-            detail.Value != summary.Value || detail.ReasonCode != summary.ReasonCode ||
-            detail.ReasonOperandName != summary.ReasonOperandName || detail.Unit != OperationalMetricUnits.Ratio)
-            return null;
+        var details = await HistoricalRatioEvidenceReader.ReadManyAsync(reader, reports,
+            BuiltInOperationalMetricDefinitions.QualityId, cancellationToken).ConfigureAwait(false);
+        return details.Select(Materialize).ToArray();
+    }
+
+    private static QualityQuantityOperands? Materialize(OperationalMetricReportDetail? detail)
+    {
+        if (detail is null) return null;
+        var zeroDenominator = detail.Status != OperationalMetricEvaluationStatus.Calculated;
         var good = detail.OperandEvidence.SingleOrDefault(x => x.OperandName == "GoodQuantity");
         var total = detail.OperandEvidence.SingleOrDefault(x => x.OperandName == "TotalQuantity");
         if (good is null || total is null || good.Unit != MetricInputFactUnits.Count ||
