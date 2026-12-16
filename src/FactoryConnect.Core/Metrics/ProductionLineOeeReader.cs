@@ -29,7 +29,8 @@ public sealed record HistoricalSelectedOeeReport(
 /// <summary>Aggregates the requested machine roster, not an inferred complete factory inventory.</summary>
 public sealed class ProductionLineOeeReader(
     IProductionDayShiftOperationalMetricReader shifts,
-    AggregateOeeEvidenceReader evidence)
+    AggregateOeeEvidenceReader evidence,
+    IShiftCompletionOeeQualifier? completionQualifier = null)
 {
     public async ValueTask<IReadOnlyList<ProductionLineOeeReport>> ReadAsync(
         ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken)
@@ -73,6 +74,22 @@ public sealed class ProductionLineOeeReader(
             .Select(group => new HistoricalMachineOeeReport(group.Key.SiteId, group.Key.MachineId,
                 group.Min(x => x.ProductionDayId.BusinessDate),
                 group.Max(x => x.ProductionDayId.BusinessDate),
+                group.Count(x => x.IsScheduled), group.Count(x => x.Operands is not null),
+                AggregateOeeCalculator.Calculate(group.Where(x => x.IsScheduled).Select(x => x.Operands).ToArray()))).ToArray();
+    }
+
+    /// <summary>Completion-qualified OEE for one selected business date. Missing proof
+    /// withholds the entire machine-day, while explicitly empty rosters remain unscheduled.</summary>
+    public async ValueTask<IReadOnlyList<HistoricalMachineOeeReport>> ReadCompletionQualifiedMachinesAsync(
+        ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken)
+    {
+        ValidateHistoricalSelection(query);
+        if (query.Sources.Select(x => x.ProductionDayId.BusinessDate).Distinct().Count() != 1)
+            throw new ArgumentException("Completion qualification requires one business date.", nameof(query));
+        var rows = await ReadOperandsAsync(query, cancellationToken, requireCompletion: true);
+        return rows.GroupBy(x => (x.ProductionDayId.SiteId, x.Source.MachineId))
+            .Select(group => new HistoricalMachineOeeReport(group.Key.SiteId, group.Key.MachineId,
+                group.Min(x => x.ProductionDayId.BusinessDate), group.Max(x => x.ProductionDayId.BusinessDate),
                 group.Count(x => x.IsScheduled), group.Count(x => x.Operands is not null),
                 AggregateOeeCalculator.Calculate(group.Where(x => x.IsScheduled).Select(x => x.Operands).ToArray()))).ToArray();
     }
@@ -124,7 +141,7 @@ public sealed class ProductionLineOeeReader(
         ProductionLineId ProductionLineId, bool IsScheduled, AggregateOeeOperands? Operands);
 
     private async ValueTask<IReadOnlyList<OeeRow>> ReadOperandsAsync(
-        ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken)
+        ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken, bool requireCompletion = false)
     {
         ArgumentNullException.ThrowIfNull(query);
         if (query.ContextKey != OperationalMetricEvaluationContextKey.Unpartitioned ||
@@ -159,7 +176,18 @@ public sealed class ProductionLineOeeReader(
         var occurrences = reports.Select(row => row.SourceRevision is null ? null :
             new ShiftOperationalMetricReport(row.Source.ProcessorId, row.Source.MachineId,
                 row.ShiftOccurrenceId, row.ContextKey, row.SourceRevision, row.Metrics)).ToArray();
-        var operands = await evidence.ReadManyAsync(occurrences, cancellationToken).ConfigureAwait(false);
+        var operands = (await evidence.ReadManyAsync(occurrences, cancellationToken, requireCompletion).ConfigureAwait(false)).ToArray();
+        if (requireCompletion)
+        {
+            for (var index = 0; index < reports.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (operands[index] is { } candidate &&
+                    (completionQualifier is null || !await completionQualifier.IsQualifiedAsync(
+                        reports[index], candidate, cancellationToken).ConfigureAwait(false)))
+                    operands[index] = null;
+            }
+        }
         return reports.Select((row, index) =>
             new OeeRow(row.Source, row.ProductionDayId, row.ProductionLineId, true, operands[index]))
             .Concat(emptyRows).ToArray();

@@ -21,7 +21,7 @@ const validRatio = (value: unknown, bounded: boolean) => value === null ||
   (typeof value === "number" && Number.isFinite(value) && value >= 0 && (!bounded || value <= 1));
 
 /** Validate the exact selected day and machine roster; never promote an incomplete response. */
-export function validateQualifiedDays(value: unknown, day: string, sources: readonly DashboardRuntimeSource[]): QualifiedDay[] {
+export function validateQualifiedDays(value: unknown, day: string, sources: readonly DashboardRuntimeSource[], scope = "selected-machines"): QualifiedDay[] {
   const expected = new Set(sources.map(s => identity(s.siteId, s.machineId)));
   if (!Array.isArray(value) || expected.size !== sources.length || value.length !== expected.size)
     throw new Error("Shift qualification response does not cover the selected machines.");
@@ -30,7 +30,7 @@ export function validateQualifiedDays(value: unknown, day: string, sources: read
     if (!row || typeof row.siteId !== "string" || typeof row.machineId !== "string")
       throw new Error("Invalid shift qualification identity.");
     const key = identity(row.siteId, row.machineId);
-    if (!expected.has(key) || seen.has(key) || row.from !== day || row.through !== day || row.scope !== "selected-machines" ||
+    if (!expected.has(key) || seen.has(key) || row.from !== day || row.through !== day || row.scope !== scope ||
       !Number.isSafeInteger(row.expectedOccurrences) || row.expectedOccurrences < 0 ||
       !Number.isSafeInteger(row.qualifiedOccurrences) || row.qualifiedOccurrences < 0 ||
       row.qualifiedOccurrences > row.expectedOccurrences ||
@@ -57,7 +57,7 @@ export function ProductionDayShiftQualification({ productionDay, sources, fetchI
   const eligible = isProductionDaySelection(productionDay) && sources.length > 0 && sources.length <= 100 &&
     sources.every(s => !!s.siteId && !!s.machineId && !!s.processorId) &&
     new Set(sources.map(s => identity(s.siteId, s.machineId))).size === sources.length;
-  const [request, setRequest] = useState<{key: string; attempt: number}>();
+  const [request, setRequest] = useState<{key: string; attempt: number; completion: boolean}>();
   const [result, setResult] = useState<{request: object; rows?: QualifiedDay[]; error?: string}>();
   useEffect(() => { setRequest(undefined); setResult(undefined); }, [key]);
   const active = eligible && request?.key === key ? request : undefined;
@@ -67,14 +67,17 @@ export function ProductionDayShiftQualification({ productionDay, sources, fetchI
     const controller = new AbortController();
     void (async () => {
       try {
-        const response = await fetchImplementation("/api/reporting/v1/operational-metrics/historical-machines/query", {
+        const response = await fetchImplementation(active.completion
+          ? "/api/reporting/v1/operational-metrics/completion-qualified-machines/query"
+          : "/api/reporting/v1/operational-metrics/historical-machines/query", {
           method: "POST", headers: {"Content-Type": "application/json"}, signal: controller.signal,
           body: JSON.stringify({ sources: selection }),
         });
         if (!response.ok) throw new Error(response.status === 409
           ? "Required shift roster coverage is unavailable; the day cannot be qualified."
           : "Shift qualification could not be loaded (HTTP " + response.status + ").");
-        const rows = validateQualifiedDays(await response.json(), productionDay, sources);
+        const rows = validateQualifiedDays(await response.json(), productionDay, sources,
+          active.completion ? "selected-completed-machines" : "selected-machines");
         if (!controller.signal.aborted) setResult({request: active, rows});
       } catch (error) {
         if (!controller.signal.aborted) setResult({request: active,
@@ -85,23 +88,27 @@ export function ProductionDayShiftQualification({ productionDay, sources, fetchI
   }, [active, key, fetchImplementation]);
   return <section aria-label="Production-day shift qualification">
     <h2>Production-day OEE — required shift evidence</h2>
-    <p>Daily projections above are provisional. This check uses weighted, qualified shift evidence for the selected day, not an average of shift percentages. It does not independently certify the supervisor completion workflow.</p>
+    <p>Daily projections above are provisional. This check uses weighted, qualified shift evidence for the selected day, not an average of shift percentages. Choose completion-qualified OEE to additionally require the current supervisor completion and matching canonical quantity and reference-time evidence.</p>
     <button disabled={!eligible || (!!active && !current)} onClick={() =>
-      setRequest(previous => ({key, attempt: (previous?.attempt ?? 0) + 1}))}>
-      {current ? "Refresh shift qualification" : "Check required shift evidence"}
+      setRequest(previous => ({key, attempt: (previous?.attempt ?? 0) + 1, completion: false}))}>
+      {current && !active?.completion ? "Refresh shift qualification" : "Check required shift evidence"}
+    </button>
+    <button disabled={!eligible || (!!active && !current)} onClick={() =>
+      setRequest(previous => ({key, attempt: (previous?.attempt ?? 0) + 1, completion: true}))}>
+      {current && active?.completion ? "Refresh completion-qualified OEE" : "Check completion-qualified OEE"}
     </button>
     {!eligible && <p>Select 1–100 uniquely identified machines with site configuration.</p>}
     {active && !current && <p role="status">Checking required shift evidence…</p>}
     {current?.error && <p role="alert">OEE unavailable: {current.error}</p>}
     {current?.rows && <table>
-      <caption>Shift qualification for {productionDay}</caption>
-      <thead><tr><th scope="col">Machine</th><th scope="col">Qualified shifts</th><th scope="col">Roster-qualified OEE</th></tr></thead>
+      <caption>{active?.completion ? "Completion qualification" : "Shift qualification"} for {productionDay}</caption>
+      <thead><tr><th scope="col">Machine</th><th scope="col">Qualified shifts</th><th scope="col">{active?.completion ? "Completion-qualified OEE" : "Roster-qualified OEE"}</th></tr></thead>
       <tbody>{current.rows.map(row => {
         const machine = sources.find(s => identity(s.siteId, s.machineId) === identity(row.siteId, row.machineId));
         return <tr key={identity(row.siteId, row.machineId)}>
           <th scope="row">{machine?.displayName} · {row.siteId}</th>
           <td>{row.qualifiedOccurrences} / {row.expectedOccurrences}</td>
-          <td>{row.expectedOccurrences === 0 ? "Not scheduled" : row.qualifiedOccurrences !== row.expectedOccurrences ? "Unavailable — required shift evidence incomplete" :
+          <td>{row.expectedOccurrences === 0 ? "Not scheduled" : row.qualifiedOccurrences !== row.expectedOccurrences ? active?.completion ? "Unavailable — completion or canonical shift evidence incomplete" : "Unavailable — required shift evidence incomplete" :
             row.oee === null ? "Unavailable — qualified shifts have no calculable OEE" :
               (row.oee * 100).toFixed(2) + "%"}</td>
         </tr>;

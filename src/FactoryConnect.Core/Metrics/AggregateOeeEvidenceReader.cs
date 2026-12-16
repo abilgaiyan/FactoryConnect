@@ -19,7 +19,8 @@ public sealed class AggregateOeeEvidenceReader(IOperationalMetricReportReader re
 
     /// <summary>One exact-key evidence batch per machine/processor, with an aligned result per occurrence.</summary>
     public async ValueTask<IReadOnlyList<AggregateOeeOperands?>> ReadManyAsync(
-        IReadOnlyList<ShiftOperationalMetricReport?> reports, CancellationToken cancellationToken)
+        IReadOnlyList<ShiftOperationalMetricReport?> reports, CancellationToken cancellationToken,
+        bool requireExactDependencies = false)
     {
         ArgumentNullException.ThrowIfNull(reports);
         cancellationToken.ThrowIfCancellationRequested();
@@ -46,7 +47,7 @@ public sealed class AggregateOeeEvidenceReader(IOperationalMetricReportReader re
             foreach (var item in group)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                results[item.Index] = Materialize(item.Report!, byKey);
+                results[item.Index] = Materialize(item.Report!, byKey, requireExactDependencies);
             }
         }
         return results;
@@ -68,7 +69,7 @@ public sealed class AggregateOeeEvidenceReader(IOperationalMetricReportReader re
                       summary.ReasonCode == OperationalMetricEvaluationReasonCode.ZeroDenominator)));
 
     private static AggregateOeeOperands? Materialize(ShiftOperationalMetricReport report,
-        Dictionary<OperationalMetricEvaluationKey, OperationalMetricReportDetail> details)
+        Dictionary<OperationalMetricEvaluationKey, OperationalMetricReportDetail> details, bool requireExactDependencies)
     {
         var period = new OperationalMetricPeriodId.Shift(report.ShiftOccurrenceId);
         OperationalMetricReportDetail? Read(OperationalMetricDefinitionId id)
@@ -112,7 +113,9 @@ public sealed class AggregateOeeEvidenceReader(IOperationalMetricReportReader re
             performance.Status == OperationalMetricEvaluationStatus.Calculated &&
             quality.Status == OperationalMetricEvaluationStatus.Calculated &&
             oee.Status == OperationalMetricEvaluationStatus.Calculated)
-            return operands;
+            return !requireExactDependencies || (operands.PlannedOperatingTime > 0 &&
+                operands.ActualProductionTime > 0 && operands.TotalQuantity > 0 &&
+                HasMatchingDependencies(oee, availability, performance, quality)) ? operands : null;
 
         // An explicitly evidenced zero-production shift can contribute its planned/running
         // durations and zero quantities to a larger weighted period even though its own
@@ -140,11 +143,15 @@ public sealed class AggregateOeeEvidenceReader(IOperationalMetricReportReader re
         return oee.Status == OperationalMetricEvaluationStatus.Unavailable && oee.Value is null &&
             oee.ReasonCode == OperationalMetricEvaluationReasonCode.DependencyUnavailable &&
             oee.ReasonOperandName == (noRunning ? "Performance" : "Quality") &&
-            oee.DependencyEvidence.Count == 3 &&
-            MatchesDependency(oee, "Availability", availability) &&
-            MatchesDependency(oee, "Performance", performance) &&
-            MatchesDependency(oee, "Quality", quality);
+            HasMatchingDependencies(oee, availability, performance, quality);
     }
+
+    private static bool HasMatchingDependencies(OperationalMetricReportDetail oee,
+        OperationalMetricReportDetail availability, OperationalMetricReportDetail performance, OperationalMetricReportDetail quality) =>
+        oee.DependencyEvidence.Count == 3 &&
+        MatchesDependency(oee, "Availability", availability) &&
+        MatchesDependency(oee, "Performance", performance) &&
+        MatchesDependency(oee, "Quality", quality);
 
     private static bool IsZeroDenominator(OperationalMetricReportDetail detail, string denominator) =>
         detail.Status == OperationalMetricEvaluationStatus.Unavailable && detail.Value is null &&

@@ -80,3 +80,32 @@ test('authoritative empty roster is not scheduled, with no numeric OEE',async t=
   assert.match(h.container.querySelector('tbody').textContent,/0 \/ 0.*Not scheduled/);
   assert.doesNotMatch(h.container.querySelector('tbody').textContent,/%/);
 });
+
+
+test('completion-qualified action is separate and rejects roster-only responses',async t=>{
+  let rows=[complete];
+  const calls=[];
+  const h=await mountInDom(React.createElement(ProductionDayShiftQualification,{
+    productionDay:day,sources:[source],fetchImplementation:async(url,options)=>{
+      calls.push({url,body:JSON.parse(options.body)});
+      return {ok:true,json:async()=>rows};
+    }
+  }));
+  t.after(()=>h.dispose());
+  const panel=h.container.querySelector('[aria-label="Production-day shift qualification"]');
+  const completionButton=()=>[...panel.querySelectorAll('button')].find(b=>b.textContent.includes('completion-qualified OEE'));
+  await h.click(completionButton());
+  assert.equal(calls[0].url,'/api/reporting/v1/operational-metrics/completion-qualified-machines/query');
+  assert.equal(panel.querySelector('tbody'),null);
+  assert.match(panel.querySelector('[role=alert]').textContent,/qualification/i);
+  rows=[{...partial,scope:'selected-completed-machines'}];
+  await h.click(completionButton());
+  assert.match(panel.querySelector('tbody').textContent,/1 \/ 3.*completion or canonical shift evidence incomplete/);
+  rows=[{...complete,scope:'selected-completed-machines'}];
+  await h.click(completionButton());
+  assert.match(panel.querySelector('thead').textContent,/Completion-qualified OEE/);
+  assert.match(panel.querySelector('tbody').textContent,/3 \/ 3.*36\.00%/);
+  rows=[complete];
+  await h.click(panel.querySelector('button'));
+  assert.match(panel.querySelector('thead').textContent,/Roster-qualified OEE/);
+});

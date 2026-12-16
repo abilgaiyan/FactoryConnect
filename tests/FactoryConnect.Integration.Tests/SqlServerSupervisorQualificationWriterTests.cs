@@ -1,4 +1,5 @@
 using FactoryConnect.Abstractions;
+using FactoryConnect.Core.Metrics;
 using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Data.SqlClient;
 
@@ -612,6 +613,16 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         Assert.Equal(a1, proof.Cut.AggregationRevision);
         Assert.Equal(completed.CompletedReferenceTimeRevision, proof.Cut.ReferenceTimeRevision);
 
+        var qualifier = new SqlServerShiftCompletionOeeQualifier(connectionString);
+        var report = new ProductionDayShiftOperationalMetricReport(
+            new OperationalMetricReportingSource(machine, new OperationalMetricProjectionProcessorId("projection")),
+            day, new ProductionLineId("line"), occurrence, OperationalMetricEvaluationContextKey.Unpartitioned, a1, []);
+        var operands = new AggregateOeeOperands(800, 1000, 600, 10, 12);
+        Assert.True(await qualifier.IsQualifiedAsync(report, operands, CancellationToken.None));
+        Assert.False(await qualifier.IsQualifiedAsync(report, operands with { IdealProductionDuration = 601 }, CancellationToken.None));
+        Assert.False(await qualifier.IsQualifiedAsync(report, operands with { GoodQuantity = 9 }, CancellationToken.None));
+        Assert.False(await qualifier.IsQualifiedAsync(report, operands with { TotalQuantity = 13 }, CancellationToken.None));
+
         // A later cut with no new produced source must still have its own completed transition.
         var running = await inputs.AppendAsync(new DurableMetricInputAppend(stream, fact with
         {
@@ -645,6 +656,7 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         Assert.Equal(frozen, await reader.ReadAtAggregationCutAsync(a2, machine, occurrence));
         Assert.Null(await reader.ReadAtReferenceTimeCutAsync(a1, machine, occurrence));
         Assert.Null(await reader.ReadAtReferenceTimeCutAsync(a2, machine, occurrence));
+        Assert.False(await qualifier.IsQualifiedAsync(report, operands, CancellationToken.None));
     }
 
 }
