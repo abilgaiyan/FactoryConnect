@@ -8,6 +8,23 @@ import type { DashboardRuntimeSource } from "../application/runtime-configuratio
 import { formatReportDate } from "./date-formatting.ts";
 
 type Report = Awaited<ReturnType<typeof readHistoricalProduction>>;
+export function exportProductionCsv(rows:readonly {id:string;label:string;result:Report["total"]}[],level:string,from:string,through:string):string {
+  const cell=(value:string|number|null)=>{
+    const raw=value===null?"":String(value);
+    const safe=typeof value==="string"&&/^[\s\uFEFF]*[=+@\-]|^[\t\r\n]/.test(raw)?"'"+raw:raw;
+    return '"'+safe.replace(/"/g,'""')+'"';
+  };
+  const lines=[["Level","ID","Label","From","Through","Scope","Status","Reason","Unit","Planned","Accepted","Shortfall","Achievement percent"].map(cell).join(",")];
+  for(const {id,label,result} of rows) lines.push([level,id,label,from,through,"selected-machines",result.state,...(result.state==="calculated"?[null,result.quantityUnit,result.planned,result.accepted,result.shortfall,result.percent]:[result.reason,null,null,null,null,null])].map(cell).join(","));
+  return "\uFEFF"+lines.join("\r\n")+"\r\n";
+}
+function downloadProductionCsv(csv:string,name:string) {
+  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+  const link=document.createElement("a");
+  link.href=url;link.download=name;
+  document.body.appendChild(link);
+  try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),0);}
+}
 export function HistoricalProductionPanel({rows,from,through,client}: {
   rows:readonly RangeRow[]; from:string; through:string; client:ReportingClient;
 }) {
@@ -46,6 +63,7 @@ export function HistoricalProductionPanel({rows,from,through,client}: {
         <dt>Shortfall</dt><dd>{report.total.shortfall} {report.total.quantityUnit}</dd>
         <dt>Achievement</dt><dd>{report.total.percent.toFixed(2)}%</dd>
       </dl>:<p>Period totals unavailable: {report.total.reason}</p>}
+      <button type="button" onClick={()=>downloadProductionCsv(exportProductionCsv(report.daily.map(({day,result})=>({id:day,label:day,result})),"daily",from,through),"production-daily-"+from+"-"+through+".csv")}>Export daily production (CSV)</button>
       <HistoricalProductionAchievementChart daily={report.daily}/>
       <HistoricalOrganizationProduction sources={sources} report={report} from={from} through={through}/>
       {calculated.length>0&&!comparable&&<p>Quantity bars unavailable: daily quantity units differ.</p>}
@@ -104,6 +122,7 @@ export function HistoricalOrganizationProduction({sources,report,from,through}:{
       <option value="departmentId">Current departments</option><option value="siteId">Current plants</option><option value="companyId">Current companies</option>
     </select></label>
     {!eligible&&<p>Organization metadata is required for every selected machine.</p>}
+    {results.length>0&&<button type="button" onClick={()=>downloadProductionCsv(exportProductionCsv(results,level,from,through),"production-"+level+"-"+from+"-"+through+".csv")}>Export selected production comparison (CSV)</button>}
     <section aria-label="Production shortfall comparison">
       <h4>Production target shortfall</h4>
       <p>Accepted quantity shortfall against planned quantity; not scrap or downtime. Missing evidence is not zero.</p>
