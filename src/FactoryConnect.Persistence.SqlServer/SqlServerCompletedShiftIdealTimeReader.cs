@@ -33,10 +33,63 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         return await ReadCoreAsync(null, new ShiftScope(machineId, assignmentId, shiftId, startsAtUtc, endsAtUtc), cancellationToken);
     }
 
+    /// <summary>Completion, canonical quantity, and its matching frozen standard outcome at an exact pair of cuts.</summary>
+    public sealed record ReferenceTimeEvidence(Evidence Completion, ProductionDayId ProductionDayId,
+        ProductionReferenceTimePublicationCut Cut);
+
     /// <summary>Bind a current frozen completion to its exact canonical quantity source at an
     /// immutable aggregation cut. This is not proof of reference-time or full OEE qualification.</summary>
     public async Task<Evidence?> ReadAtAggregationCutAsync(MetricAggregationCheckpoint checkpoint,
         MachineId machineId, ShiftOccurrenceId occurrence, CancellationToken cancellationToken = default)
+    {
+        var proof = await ReadMatchingQuantityAsync(checkpoint, machineId, occurrence, cancellationToken);
+        if (proof is null) return null;
+        return await StillCurrentAsync(proof.Completion, machineId, occurrence, cancellationToken)
+            ? proof.Completion : null;
+    }
+
+    /// <summary>Require the completed canonical reference-time transition and the particular
+    /// frozen supervisor standard, not merely an equal calculated duration.</summary>
+    public async Task<ReferenceTimeEvidence?> ReadAtReferenceTimeCutAsync(MetricAggregationCheckpoint checkpoint,
+        MachineId machineId, ShiftOccurrenceId occurrence, CancellationToken cancellationToken = default)
+    {
+        var proof = await ReadMatchingQuantityAsync(checkpoint, machineId, occurrence, cancellationToken);
+        if (proof is null) return null;
+
+        var transition = await new SqlServerProductionReferenceTimePublicationTransitionStore(connectionString)
+            .ReadAsync(checkpoint.ProcessorId, checkpoint.Position, cancellationToken);
+        if (transition is not { IsCompleted: true, CompletedReferenceTimeRevision: { } revision } || revision.Value == 0)
+            return null;
+
+        var source = proof.Source;
+        var quantity = source.Evidence;
+        var published = await new SqlServerProductionReferenceTimeOutcomeStore(connectionString)
+            .ReadAtRevisionAsync(checkpoint.ProcessorId, revision, cancellationToken, [quantity.Id]);
+        if (published.Count != 1) return null;
+        var outcome = published[0].Resolution;
+        if (outcome.Status != ProductionReferenceTimeResolutionStatus.Resolved ||
+            outcome.SourceQuantityEvidenceId != quantity.Id ||
+            outcome.CompanyId != quantity.CompanyId || outcome.SiteId != quantity.SiteId ||
+            outcome.MachineId != quantity.MachineId || outcome.PartId != quantity.PartId ||
+            outcome.OperationId != quantity.OperationId || outcome.ShiftOccurrenceId != occurrence ||
+            outcome.ProductionDayId != source.ProductionDayId || outcome.OccurredAtUtc != quantity.OccurredAtUtc ||
+            outcome.ProducedUnits != quantity.PartCountIncrement ||
+            outcome.SelectedStandardVersionId != quantity.Id.Value ||
+            outcome.SelectedStandardSourceReference != quantity.Id.Value ||
+            outcome.IdealDurationSeconds != proof.Completion.IdealProductionSeconds)
+            return null;
+
+        // The current completion can change while reading the immutable paired cut.
+        if (!await StillCurrentAsync(proof.Completion, machineId, occurrence, cancellationToken))
+            return null;
+        return new ReferenceTimeEvidence(proof.Completion, source.ProductionDayId,
+            new ProductionReferenceTimePublicationCut(checkpoint, revision));
+    }
+
+    private sealed record QuantityProof(Evidence Completion, ProductionQuantitySourceEntry Source);
+
+    private async Task<QuantityProof?> ReadMatchingQuantityAsync(MetricAggregationCheckpoint checkpoint,
+        MachineId machineId, ShiftOccurrenceId occurrence, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
         ArgumentNullException.ThrowIfNull(occurrence);
@@ -60,12 +113,13 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
             quantity.PartCountIncrement != frozen.ProducedQuantity || quantity.GoodQuantity != frozen.GoodQuantity ||
             quantity.RejectedQuantity != frozen.RejectedQuantity)
             return null;
-        // The quantity cut is immutable, but a completion may have been reopened
-        // while it was read. Recheck the exact frozen head before returning it.
-        var current = await ReadForShiftAsync(machineId.Value, occurrence.ShiftScheduleAssignmentId.Value,
-            occurrence.ShiftId.Value, occurrence.StartsAtUtc, occurrence.EndsAtUtc, cancellationToken);
-        return current == frozen ? frozen : null;
+        return new QuantityProof(frozen, source);
     }
+
+    private async Task<bool> StillCurrentAsync(Evidence frozen, MachineId machineId,
+        ShiftOccurrenceId occurrence, CancellationToken cancellationToken) =>
+        frozen == await ReadForShiftAsync(machineId.Value, occurrence.ShiftScheduleAssignmentId.Value,
+            occurrence.ShiftId.Value, occurrence.StartsAtUtc, occurrence.EndsAtUtc, cancellationToken);
 
     private sealed record ShiftScope(Guid MachineId, string AssignmentId, string ShiftId, DateTimeOffset Starts, DateTimeOffset Ends);
 
