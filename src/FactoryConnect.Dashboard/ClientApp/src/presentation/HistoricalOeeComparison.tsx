@@ -9,6 +9,16 @@ type Report = {organizationLabel?:string;siteId:string; machineId?:string; produ
   expectedOccurrences:number; qualifiedOccurrences:number; scope:string;
   availability:number|null; performance:number|null; quality:number|null; oee:number|null};
 const metrics = ["availability","performance","quality","oee"] as const;
+export function exportOeeCsv(reports:readonly Report[],level:Level,label:(r:Report)=>string):string {
+  const cell=(value:string|number|null)=>{
+    const raw=value===null?"":String(value);
+    const safe=typeof value==="string"&&/^[\s\uFEFF]*[=+@\-]|^[\t\r\n]/.test(raw)?"'"+raw:raw;
+    return '"'+safe.replace(/"/g,'""')+'"';
+  };
+  const lines=[["Level","Group ID","Site ID","Label","From","Through","Scope","Expected shifts","Qualified shifts","Coverage status","Availability ratio","Performance ratio","Quality ratio","OEE ratio"].map(cell).join(",")];
+  for(const r of reports) lines.push([level,(level==="machines"?r.machineId:r.productionLineId)??null,level==="machines"||level==="lines"?r.siteId:null,label(r),r.from,r.through,r.scope,r.expectedOccurrences,r.qualifiedOccurrences,r.expectedOccurrences===r.qualifiedOccurrences?"complete":"incomplete",...metrics.map(m=>r[m])].map(cell).join(","));
+  return "\uFEFF"+lines.join("\r\n")+"\r\n";
+}
 export function HistoricalOeeComparison({rows,from,through}: {rows:readonly RangeRow[];from:string;through:string}) {
   const [level,setLevel] = useState<Level>("machines");
   const [attempt,setAttempt] = useState(0);
@@ -100,6 +110,13 @@ export function HistoricalOeeComparison({rows,from,through}: {rows:readonly Rang
     <button type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh comparison":"Load OEE comparison"}</button>
     {eligible&&!!attempt&&!current&&<p role="status">Loading OEE comparison…</p>}
     {current?.error&&<p role="alert">Comparison unavailable: {current.error}</p>}
+    {reports.length>0&&<button type="button" onClick={()=>{
+      const url=URL.createObjectURL(new Blob([exportOeeCsv(reports,level,equipmentLabel)],{type:"text/csv;charset=utf-8"}));
+      const link=document.createElement("a");
+      link.href=url;link.download="oee-"+level+"-"+from+"-"+through+".csv";
+      document.body.appendChild(link);
+      try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),0);}
+    }}>Export all OEE comparison rows (CSV)</button>}
     {reports.length>0&&<>
       <section aria-label="Weighted OEE comparison chart">
         <h3>Weighted metric comparison</h3>
