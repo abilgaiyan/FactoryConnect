@@ -133,6 +133,29 @@ public sealed class OperationalMetricReportReader : IOperationalMetricReportRead
         return new OperationalMetricReportDetail(projection);
     }
 
+    public async ValueTask<IReadOnlyList<OperationalMetricReportDetail>> ReadMetricDetailsAsync(
+        OperationalMetricProjectionProcessorId processorId, MachineId machineId,
+        OperationalMetricPeriodId periodId, OperationalMetricEvaluationContextKey contextKey,
+        IReadOnlyList<OperationalMetricDefinitionId> definitionIds, CancellationToken cancellationToken)
+    {
+        ValidateIdentity(processorId, machineId, periodId, contextKey);
+        ArgumentNullException.ThrowIfNull(definitionIds);
+        cancellationToken.ThrowIfCancellationRequested();
+        var keys = definitionIds.Distinct().Select(id =>
+            new OperationalMetricEvaluationKey(machineId, periodId, id, contextKey)).ToArray();
+        if (keys.Length == 0) return [];
+        var projections = await _projectionReader.ReadDetailsAsync(processorId, keys, cancellationToken)
+            .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var seen = new HashSet<OperationalMetricEvaluationKey>();
+        foreach (var projection in projections)
+        {
+            if (projection.ProcessorId != processorId || !keys.Contains(projection.Key) || !seen.Add(projection.Key))
+                throw new InvalidDataException("Projection detail reader returned foreign or duplicate metric identity.");
+        }
+        return projections.Select(static projection => new OperationalMetricReportDetail(projection)).ToArray();
+    }
+
     private async ValueTask<PeriodReadResult?> ReadItemsAsync(
         OperationalMetricProjectionProcessorId processorId,
         MachineId machineId,

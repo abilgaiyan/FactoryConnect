@@ -284,6 +284,29 @@ public interface IOperationalMetricProjectionQueryReader
         OperationalMetricEvaluationContextKey contextKey,
         CancellationToken cancellationToken);
 
+    /// <summary>Returns existing exact-key details; providers may use one stable publication read.</summary>
+    async ValueTask<IReadOnlyList<OperationalMetricProjection>> ReadDetailsAsync(
+        OperationalMetricProjectionProcessorId processorId,
+        IReadOnlyList<OperationalMetricEvaluationKey> keys,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        cancellationToken.ThrowIfCancellationRequested();
+        var results = new List<OperationalMetricProjection>();
+        foreach (var key in keys.Distinct())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var detail = await ReadDetailAsync(processorId, key, cancellationToken).ConfigureAwait(false);
+            if (detail is not null)
+            {
+                if (detail.ProcessorId != processorId || detail.Key != key)
+                    throw new InvalidDataException("Projection detail reader returned data outside the requested exact metric identity.");
+                results.Add(detail);
+            }
+        }
+        return results.ToArray();
+    }
+
     ValueTask<OperationalMetricProjection?> ReadDetailAsync(
         OperationalMetricProjectionProcessorId processorId,
         OperationalMetricEvaluationKey key,
@@ -324,6 +347,31 @@ public interface IOperationalMetricReportReader
         ProductionDayId productionDayId,
         OperationalMetricEvaluationContextKey contextKey,
         CancellationToken cancellationToken);
+
+    /// <summary>Returns existing details for the requested exact metric definitions.</summary>
+    async ValueTask<IReadOnlyList<OperationalMetricReportDetail>> ReadMetricDetailsAsync(
+        OperationalMetricProjectionProcessorId processorId, MachineId machineId,
+        OperationalMetricPeriodId periodId, OperationalMetricEvaluationContextKey contextKey,
+        IReadOnlyList<OperationalMetricDefinitionId> definitionIds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(definitionIds);
+        cancellationToken.ThrowIfCancellationRequested();
+        var results = new List<OperationalMetricReportDetail>();
+        foreach (var definitionId in definitionIds.Distinct())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var detail = await ReadMetricDetailAsync(processorId, machineId, periodId, contextKey,
+                definitionId, cancellationToken).ConfigureAwait(false);
+            if (detail is not null)
+            {
+                if (detail.ProcessorId != processorId ||
+                    detail.Key != new OperationalMetricEvaluationKey(machineId, periodId, definitionId, contextKey))
+                    throw new InvalidDataException("Report detail reader returned data outside the requested exact metric identity.");
+                results.Add(detail);
+            }
+        }
+        return results.ToArray();
+    }
 
     ValueTask<OperationalMetricReportDetail?> ReadMetricDetailAsync(
         OperationalMetricProjectionProcessorId processorId,

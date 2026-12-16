@@ -148,6 +148,38 @@ public sealed class SqlContainmentHistoricalLoadCountIntegrationTests(SqlContain
         Assert.NotSame(reporting[0].Transaction, checkpointReads[0].Transaction);
     }
 
+    [Fact]
+    public async Task BatchDetailsVerifyOnceAndReloadEachHistoricalCutOnce()
+    {
+        var (first, next) = await new SqlContainmentHistoricalResultIntegrationTests(fixture).CreatePublicationAdvanceEvidenceAsync();
+        var prior = ContainmentArchiveBatch.Preflight(first);
+        var incoming = ContainmentArchiveBatch.Preflight(next);
+        await new SqlContainmentPublicationTransaction(fixture.ConnectionString).PublishAsync(first, null, default);
+        await new SqlContainmentPublicationTransaction(fixture.ConnectionString).PublishAsync(next, Checkpoint(prior), default);
+        var keys = prior.Results.Concat(incoming.Results).Select(result => result.Document.Key).Distinct().ToArray();
+        Assert.True(keys.Length > 1);
+        var expected = new List<OperationalMetricProjection>();
+        var reference = new SqlServerOperationalMetricProjectionQueryReader(fixture.ConnectionString);
+        foreach (var key in keys)
+        {
+            var detail = await reference.ReadDetailAsync(incoming.Processor, key, default);
+            Assert.NotNull(detail);
+            expected.Add(detail);
+        }
+        using var counter = new ContainmentHistoricalSqlCounter(fixture.ConnectionString);
+        var reader = new SqlServerOperationalMetricProjectionQueryReader(counter.ConnectionString);
+        var actual = await reader.ReadDetailsAsync(incoming.Processor, keys, default);
+        AssertTwoCuts(counter, counter.Executions, prior.Cut, incoming.Cut);
+        Assert.Single(counter.Executions.Select(e => e.Transaction).Distinct());
+        Assert.Equal(expected.Count, actual.Count);
+        foreach (var detail in expected)
+        {
+            var match = Assert.Single(actual, projection => projection.Key == detail.Key);
+            Assert.Equal(new OperationalMetricProjectionSummary(detail), new OperationalMetricProjectionSummary(match));
+            Assert.Equal(detail.OperandEvidence.ToArray(), match.OperandEvidence.ToArray());
+        }
+    }
+
     private static OperationalMetricProjectionCheckpoint Checkpoint(ContainmentArchiveBatch batch) =>
         new(batch.Processor, batch.Cut, new OperationalMetricProjectionBatchManifest(batch.Results.Select(r => r.Document.Key)));
 
