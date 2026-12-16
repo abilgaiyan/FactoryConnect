@@ -22,51 +22,99 @@ public sealed class AggregateOeeEvidenceReaderTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ReadsFourMetricsInOneBatchAndRejectsStaleRevision(bool stale)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task ReadsExactMetricsInOneBatchAndRejectsStaleRevision(bool stale, bool multiShift)
     {
         var machine = MachineId.New();
         var start = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
         var shift = new ShiftOccurrenceId(new SiteId("site"), new ShiftScheduleAssignmentId("assignment"),
             new ShiftId("shift"), start, start.AddHours(8));
-        var period = new OperationalMetricPeriodId.Shift(shift);
         var processor = new OperationalMetricProjectionProcessorId("projection");
         var revision = new MetricAggregationCheckpoint(new MetricAggregationProcessorId("aggregation"),
             new MetricInputStreamId(machine, "input"), new MetricInputPosition(1));
         var later = new MetricAggregationCheckpoint(revision.ProcessorId, revision.StreamId, new MetricInputPosition(2));
-        OperationalMetricComponentProjectionEvidence Operand(string name, string key, decimal value, bool quantity = false) =>
-            new(name, new OperationalMetricAggregateSourceIdentity(revision.ProcessorId, machine, period, key),
-                revision, quantity ? MetricDimension.Quantity : MetricDimension.Duration, value,
-                quantity ? MetricInputFactUnits.Count : MetricInputFactUnits.Seconds, 1, start, start);
-        OperationalMetricProjection Metric(OperationalMetricDefinitionId id, decimal value,
-            MetricAggregationCheckpoint cut, params OperationalMetricComponentProjectionEvidence[] operands) =>
-            new(processor, new OperationalMetricEvaluationKey(machine, period, id, OperationalMetricEvaluationContextKey.Unpartitioned),
-                OperationalMetricEvaluationStatus.Calculated, value, OperationalMetricUnits.Ratio, null, null, cut, operands);
-        var projections = new[]
+        (ShiftOperationalMetricReport Report, OperationalMetricProjection[] Projections) Build(ShiftOccurrenceId occurrence, bool staleOccurrence)
         {
-            Metric(BuiltInOperationalMetricDefinitions.AvailabilityId, 0.8m, revision,
-                Operand("ActualProductionTime", MetricInputKeys.ActualProductionTime, 80),
-                Operand("PlannedOperatingTime", MetricInputKeys.PlannedOperatingTime, 100)),
-            Metric(BuiltInOperationalMetricDefinitions.PerformanceId, 0.75m, revision,
-                Operand("ActualProductionTime", MetricInputKeys.ActualProductionTime, 80),
-                Operand("IdealProductionDuration", MetricInputKeys.ProductionReferenceTime, 60)),
-            Metric(BuiltInOperationalMetricDefinitions.QualityId, 0.9m, revision,
-                Operand("GoodQuantity", MetricInputKeys.GoodQuantity, 9, true),
-                Operand("TotalQuantity", MetricInputKeys.ProducedQuantity, 10, true)),
-            Metric(BuiltInOperationalMetricDefinitions.OeeId, 0.54m, revision)
-        };
-        var report = new ShiftOperationalMetricReport(processor, machine, shift,
-            OperationalMetricEvaluationContextKey.Unpartitioned, revision,
-            projections.Select(p => new OperationalMetricReportItem(new OperationalMetricProjectionSummary(p))));
-        if (stale)
-            projections[3] = Metric(BuiltInOperationalMetricDefinitions.OeeId, 0.54m, later);
-        var provider = new BatchReader(projections);
+            var period = new OperationalMetricPeriodId.Shift(occurrence);
+            OperationalMetricComponentProjectionEvidence Operand(string name, string key, decimal value, bool quantity = false) =>
+                new(name, new OperationalMetricAggregateSourceIdentity(revision.ProcessorId, machine, period, key),
+                    revision, quantity ? MetricDimension.Quantity : MetricDimension.Duration, value,
+                    quantity ? MetricInputFactUnits.Count : MetricInputFactUnits.Seconds, 1, occurrence.StartsAtUtc, occurrence.StartsAtUtc);
+            OperationalMetricProjection Metric(OperationalMetricDefinitionId id, decimal value,
+                MetricAggregationCheckpoint cut, params OperationalMetricComponentProjectionEvidence[] operands) =>
+                new(processor, new OperationalMetricEvaluationKey(machine, period, id, OperationalMetricEvaluationContextKey.Unpartitioned),
+                    OperationalMetricEvaluationStatus.Calculated, value, OperationalMetricUnits.Ratio, null, null, cut, operands);
+            var projections = new[]
+            {
+                Metric(BuiltInOperationalMetricDefinitions.AvailabilityId, 0.8m, revision,
+                    Operand("ActualProductionTime", MetricInputKeys.ActualProductionTime, 80),
+                    Operand("PlannedOperatingTime", MetricInputKeys.PlannedOperatingTime, 100)),
+                Metric(BuiltInOperationalMetricDefinitions.PerformanceId, 0.75m, revision,
+                    Operand("ActualProductionTime", MetricInputKeys.ActualProductionTime, 80),
+                    Operand("IdealProductionDuration", MetricInputKeys.ProductionReferenceTime, 60)),
+                Metric(BuiltInOperationalMetricDefinitions.QualityId, 0.9m, revision,
+                    Operand("GoodQuantity", MetricInputKeys.GoodQuantity, 9, true),
+                    Operand("TotalQuantity", MetricInputKeys.ProducedQuantity, 10, true)),
+                Metric(BuiltInOperationalMetricDefinitions.OeeId, 0.54m, revision)
+            };
+            var report = new ShiftOperationalMetricReport(processor, machine, occurrence,
+                OperationalMetricEvaluationContextKey.Unpartitioned, revision,
+                projections.Select(p => new OperationalMetricReportItem(new OperationalMetricProjectionSummary(p))));
+            if (staleOccurrence)
+                projections[3] = Metric(BuiltInOperationalMetricDefinitions.OeeId, 0.54m, later);
+            return (report, projections);
+        }
+
+        var first = Build(shift, stale && !multiShift);
+        var second = Build(new ShiftOccurrenceId(shift.SiteId, shift.ShiftScheduleAssignmentId,
+            new ShiftId("second"), shift.EndsAtUtc, shift.EndsAtUtc.AddHours(8)), stale);
+        var provider = new BatchReader(multiShift ? [.. first.Projections, .. second.Projections] : first.Projections);
         var reader = new AggregateOeeEvidenceReader(new OperationalMetricReportReader(provider));
-        var actual = await reader.ReadAsync(report, default);
+        var expected = new AggregateOeeOperands(80, 100, 60, 9, 10);
+        if (multiShift)
+        {
+            var actual = await reader.ReadManyAsync([first.Report, null, second.Report], default);
+            Assert.Equal(3, actual.Count);
+            Assert.Equal(expected, actual[0]);
+            Assert.Null(actual[1]);
+            if (stale) Assert.Null(actual[2]);
+            else Assert.Equal(expected, actual[2]);
+
+            var day = new ProductionDayId(shift.SiteId, new DateOnly(2026, 12, 1));
+            var source = new OperationalMetricReportingSource(machine, processor);
+            var query = new ProductionDayShiftOperationalMetricQuery([new(source, day)],
+                OperationalMetricEvaluationContextKey.Unpartitioned);
+            ProductionDayShiftOperationalMetricReport Row(ShiftOperationalMetricReport report) =>
+                new(source, day, new ProductionLineId("line"), report.ShiftOccurrenceId,
+                    report.ContextKey, report.SourceRevision, report.Metrics);
+            var factoryProvider = new BatchReader([.. first.Projections, .. second.Projections]);
+            var factory = new ProductionLineOeeReader(new Rows([Row(first.Report), Row(second.Report)]),
+                new AggregateOeeEvidenceReader(new OperationalMetricReportReader(factoryProvider)));
+            var aggregate = Assert.Single(await factory.ReadFactoryAsync(query, default));
+            Assert.Equal(2, aggregate.ExpectedOccurrences);
+            Assert.Equal(stale ? 1 : 2, aggregate.QualifiedOccurrences);
+            if (stale) Assert.Null(aggregate.Metrics.Oee);
+            else Assert.Equal(0.54m, aggregate.Metrics.Oee);
+            Assert.Equal(1, factoryProvider.Calls);
+        }
+        else
+        {
+            var actual = await reader.ReadAsync(first.Report, default);
+            if (stale) Assert.Null(actual);
+            else Assert.Equal(expected, actual);
+        }
         Assert.Equal(1, provider.Calls);
-        if (stale) Assert.Null(actual);
-        else Assert.Equal(new AggregateOeeOperands(80, 100, 60, 9, 10), actual);
+    }
+
+    private sealed class Rows(IReadOnlyList<ProductionDayShiftOperationalMetricReport> rows)
+        : IProductionDayShiftOperationalMetricReader
+    {
+        public ValueTask<IReadOnlyList<ProductionDayShiftOperationalMetricReport>> ReadAsync(
+            ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(rows);
     }
 
     private sealed class BatchReader(IReadOnlyList<OperationalMetricProjection> projections)
@@ -78,7 +126,7 @@ public sealed class AggregateOeeEvidenceReaderTests
             CancellationToken cancellationToken)
         {
             Calls++;
-            Assert.Equal(4, keys.Count);
+            Assert.Equal(projections.Count, keys.Count);
             Assert.All(projections, projection => Assert.Contains(projection.Key, keys));
             return ValueTask.FromResult(projections);
         }

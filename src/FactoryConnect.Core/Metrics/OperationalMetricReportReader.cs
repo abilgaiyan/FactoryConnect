@@ -133,7 +133,7 @@ public sealed class OperationalMetricReportReader : IOperationalMetricReportRead
         return new OperationalMetricReportDetail(projection);
     }
 
-    public async ValueTask<IReadOnlyList<OperationalMetricReportDetail>> ReadMetricDetailsAsync(
+    public ValueTask<IReadOnlyList<OperationalMetricReportDetail>> ReadMetricDetailsAsync(
         OperationalMetricProjectionProcessorId processorId, MachineId machineId,
         OperationalMetricPeriodId periodId, OperationalMetricEvaluationContextKey contextKey,
         IReadOnlyList<OperationalMetricDefinitionId> definitionIds, CancellationToken cancellationToken)
@@ -143,14 +143,30 @@ public sealed class OperationalMetricReportReader : IOperationalMetricReportRead
         cancellationToken.ThrowIfCancellationRequested();
         var keys = definitionIds.Distinct().Select(id =>
             new OperationalMetricEvaluationKey(machineId, periodId, id, contextKey)).ToArray();
-        if (keys.Length == 0) return [];
-        var projections = await _projectionReader.ReadDetailsAsync(processorId, keys, cancellationToken)
+        return ReadMetricDetailsAsync(processorId, keys, cancellationToken);
+    }
+
+    public async ValueTask<IReadOnlyList<OperationalMetricReportDetail>> ReadMetricDetailsAsync(
+        OperationalMetricProjectionProcessorId processorId,
+        IReadOnlyList<OperationalMetricEvaluationKey> keys, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(processorId);
+        ArgumentNullException.ThrowIfNull(keys);
+        cancellationToken.ThrowIfCancellationRequested();
+        var requested = keys.ToHashSet();
+        foreach (var key in requested)
+        {
+            ArgumentNullException.ThrowIfNull(key);
+            ValidateIdentity(processorId, key.MachineId, key.PeriodId, key.ContextKey);
+        }
+        if (requested.Count == 0) return [];
+        var projections = await _projectionReader.ReadDetailsAsync(processorId, requested.ToArray(), cancellationToken)
             .ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var seen = new HashSet<OperationalMetricEvaluationKey>();
         foreach (var projection in projections)
         {
-            if (projection.ProcessorId != processorId || !keys.Contains(projection.Key) || !seen.Add(projection.Key))
+            if (projection.ProcessorId != processorId || !requested.Contains(projection.Key) || !seen.Add(projection.Key))
                 throw new InvalidDataException("Projection detail reader returned foreign or duplicate metric identity.");
         }
         return projections.Select(static projection => new OperationalMetricReportDetail(projection)).ToArray();
