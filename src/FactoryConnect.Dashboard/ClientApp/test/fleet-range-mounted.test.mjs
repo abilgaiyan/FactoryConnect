@@ -419,3 +419,78 @@ test('daily downtime cancels obsolete batches and ignores late responses', async
         assert.equal(panel.querySelector('[role=alert]'),null);
     } finally {globalThis.fetch=originalFetch;}
 });
+
+test('historical quality hides stale evidence during selection changes and ignores obsolete responses',async t=>{
+    const {HistoricalQualityPanel}=await vite.ssrLoadModule('/src/presentation/HistoricalQualityPanel.tsx');
+    let change;
+    function Host(){
+        const [selection,setSelection]=React.useState({day:'2026-10-09',sources:[source]});
+        change=setSelection;
+        const rows=React.useMemo(()=>selection.sources.map(source=>({source,day:selection.day})),[selection]);
+        return React.createElement(HistoricalQualityPanel,{rows,from:selection.day,through:selection.day});
+    }
+    const h=await mountInDom(React.createElement(Host));
+    t.after(()=>h.dispose());
+    const panel=h.document.querySelector('[aria-label="Historical machine quality"]');
+    const originalFetch=globalThis.fetch;
+    const calls=[];
+    globalThis.fetch=(url,options)=>new Promise(resolve=>calls.push({options,resolve}));
+    const response=(day,s=source)=>({ok:true,json:async()=>[{siteId:s.siteId,machineId:s.machineId,from:day,through:day,
+        scope:'machine-operation-counts',quantityUnit:'count',expectedOccurrences:1,qualifiedOccurrences:1,
+        totalQuantity:100,goodQuantity:90,rejectedQuantity:10,quality:0.9,rejectionRate:0.1}]});
+    try{
+        await h.click(panel.querySelector('button'));
+        await act(async()=>calls[0].resolve(response('2026-10-09')));
+        assert.match(panel.querySelector('tbody').textContent,/90.00%/);
+        await act(async()=>change({day:'2026-10-10',sources:[source]}));
+        assert.equal(panel.querySelector('tbody'),null);
+        assert.match(panel.textContent,/Loading quality report/);
+        const other={...source,machineId:'11111111-1111-1111-1111-111111111111',displayName:'Replacement machine'};
+        await act(async()=>change({day:'2026-10-10',sources:[other]}));
+        assert.equal(calls[1].options.signal.aborted,true);
+        assert.equal(calls.length,3);
+        await act(async()=>calls[2].resolve(response('2026-10-10',other)));
+        assert.match(panel.querySelector('tbody').textContent,/Replacement machine/);
+        const current=panel.textContent;
+        await act(async()=>calls[1].resolve(response('2026-10-10')));
+        assert.equal(panel.textContent,current);
+        await act(async()=>change({day:'2026-10-10',sources:[]}));
+        assert.equal(panel.querySelector('tbody'),null);
+        assert.equal(panel.querySelector('button').disabled,true);
+        assert.doesNotMatch(panel.textContent,/Loading quality report/);
+        assert.equal(calls.length,3);
+    }finally{globalThis.fetch=originalFetch;}
+});
+
+test('quality pagination clamps when selected equipment shrinks',async t=>{
+    const {HistoricalQualityPanel}=await vite.ssrLoadModule('/src/presentation/HistoricalQualityPanel.tsx');
+    const day='2026-10-09';
+    const sources=Array.from({length:11},(_,i)=>({...source,machineId:'22222222-2222-2222-2222-'+String(i+1).padStart(12,'0'),displayName:'Quality machine '+(i+1)}));
+    let change;
+    function Host(){
+        const [selected,setSelected]=React.useState(sources);
+        change=setSelected;
+        const rows=React.useMemo(()=>selected.map(source=>({source,day})),[selected]);
+        return React.createElement(HistoricalQualityPanel,{rows,from:day,through:day});
+    }
+    const h=await mountInDom(React.createElement(Host));
+    t.after(()=>h.dispose());
+    const panel=h.document.querySelector('[aria-label="Historical machine quality"]');
+    const originalFetch=globalThis.fetch;
+    globalThis.fetch=async(url,options)=>({ok:true,json:async()=>JSON.parse(options.body).sources.map(s=>({
+        siteId:s.siteId,machineId:s.machineId,from:day,through:day,scope:'machine-operation-counts',quantityUnit:'count',
+        expectedOccurrences:1,qualifiedOccurrences:1,totalQuantity:100,goodQuantity:90,rejectedQuantity:10,quality:0.9,rejectionRate:0.1
+    }))});
+    try{
+        await h.click(panel.querySelector('button'));
+        assert.equal(panel.querySelectorAll('tbody tr').length,10);
+        await h.click([...panel.querySelectorAll('button')].find(b=>b.textContent==='Next quality page'));
+        assert.match(panel.textContent,/Page 2 of 2/);
+        assert.match(panel.querySelector('tbody').textContent,/Quality machine 11/);
+        await act(async()=>change(sources.slice(0,1)));
+        assert.match(panel.textContent,/Page 1 of 1/);
+        assert.equal(panel.querySelectorAll('tbody tr').length,1);
+        assert.match(panel.querySelector('tbody').textContent,/Quality machine 1/);
+        assert.ok([...panel.querySelectorAll('button')].filter(b=>b.textContent.endsWith('quality page')).every(b=>b.disabled));
+    }finally{globalThis.fetch=originalFetch;}
+});
