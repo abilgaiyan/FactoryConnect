@@ -57,13 +57,32 @@ internal sealed class SqlServerOperationalMetricProjectionQueryReader : IOperati
             }, cancellationToken);
     }
 
+    public async ValueTask<IReadOnlyList<OperationalMetricProjection>> ReadDetailsAsync(
+        OperationalMetricProjectionProcessorId processorId,
+        IReadOnlyList<OperationalMetricEvaluationKey> keys,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(processorId);
+        ArgumentNullException.ThrowIfNull(keys);
+        cancellationToken.ThrowIfCancellationRequested();
+        var requested = keys.ToHashSet();
+        if (requested.Count == 0) return [];
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        return await SqlServerOperationalMetricProjectionStableRead.ExecuteAsync(connection, processorId,
+            (c, transaction, token) => ReadProjectionsAsync(c, transaction, processorId, token, keys: requested),
+            cancellationToken);
+    }
+
     internal static async Task<IReadOnlyList<OperationalMetricProjection>> ReadProjectionsAsync(
         SqlConnection connection, SqlTransaction transaction, OperationalMetricProjectionProcessorId processorId,
-        CancellationToken cancellationToken, OperationalMetricPeriodId? period = null, OperationalMetricEvaluationKey? key = null)
+        CancellationToken cancellationToken, OperationalMetricPeriodId? period = null, OperationalMetricEvaluationKey? key = null,
+        IReadOnlySet<OperationalMetricEvaluationKey>? keys = null)
     {
         var verified = await SqlContainmentVerifiedRead.TryReadAsync(connection, transaction, processorId, cancellationToken);
         if (verified is not null)
-            return verified.Projections.Where(p => (period is null || p.Key.PeriodId == period) && (key is null || p.Key == key)).ToArray();
+            return verified.Projections.Where(p => (period is null || p.Key.PeriodId == period) && (key is null || p.Key == key) &&
+                (keys is null || keys.Contains(p.Key))).ToArray();
         var source = await ResolveProcessorSourceAsync(connection, transaction, processorId, cancellationToken);
         if (source is null) return Array.Empty<OperationalMetricProjection>();
         await SqlServerOperationalMetricProjectionStableRead.ValidateRevisionCoherenceAsync(
@@ -75,6 +94,7 @@ internal sealed class SqlServerOperationalMetricProjectionQueryReader : IOperati
             var summary = MaterializeSummary(processorId, source, row);
             if (period is not null && summary.Key.PeriodId != period) continue;
             if (key is not null && summary.Key != key) continue;
+            if (keys is not null && !keys.Contains(summary.Key)) continue;
             if (projections.Any(p => p.Key == summary.Key)) throw Corrupt("duplicate retained evaluation key");
             var evidence = await ReadEvidenceAsync(connection, transaction, row.RowId, cancellationToken);
             projections.Add(MaterializeProjection(summary, evidence));

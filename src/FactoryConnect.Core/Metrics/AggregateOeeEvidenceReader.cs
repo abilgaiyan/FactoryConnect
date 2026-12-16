@@ -11,23 +11,31 @@ public sealed class AggregateOeeEvidenceReader(IOperationalMetricReportReader re
         if (report.ContextKey != OperationalMetricEvaluationContextKey.Unpartitioned)
             return null;
         var period = new OperationalMetricPeriodId.Shift(report.ShiftOccurrenceId);
-        async ValueTask<OperationalMetricReportDetail?> Read(OperationalMetricDefinitionId id)
+        OperationalMetricDefinitionId[] ids = [BuiltInOperationalMetricDefinitions.AvailabilityId,
+            BuiltInOperationalMetricDefinitions.PerformanceId, BuiltInOperationalMetricDefinitions.QualityId,
+            BuiltInOperationalMetricDefinitions.OeeId];
+        var calculatedIds = ids.Where(id => report.Metrics.SingleOrDefault(x => x.DefinitionId == id)
+            is { Status: OperationalMetricEvaluationStatus.Calculated }).ToArray();
+        if (calculatedIds.Length == 0) return null;
+        var details = await reader.ReadMetricDetailsAsync(report.ProcessorId, report.MachineId,
+            period, report.ContextKey, calculatedIds, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        OperationalMetricReportDetail? Read(OperationalMetricDefinitionId id)
         {
             var summary = report.Metrics.SingleOrDefault(x => x.DefinitionId == id);
             if (summary is null || summary.Status != OperationalMetricEvaluationStatus.Calculated)
                 return null;
-            var detail = await reader.ReadMetricDetailAsync(report.ProcessorId, report.MachineId,
-                period, report.ContextKey, id, cancellationToken);
+            var detail = details.SingleOrDefault(x => x.Key.DefinitionId == id);
             return detail is not null && detail.ProcessorId == report.ProcessorId &&
                 detail.Key == new OperationalMetricEvaluationKey(report.MachineId, period, id, report.ContextKey) &&
                 detail.SourceRevision == report.SourceRevision &&
                 detail.Status == summary.Status && detail.Value == summary.Value &&
                 detail.Unit == OperationalMetricUnits.Ratio ? detail : null;
         }
-        var availability = await Read(BuiltInOperationalMetricDefinitions.AvailabilityId);
-        var performance = await Read(BuiltInOperationalMetricDefinitions.PerformanceId);
-        var quality = await Read(BuiltInOperationalMetricDefinitions.QualityId);
-        var oee = await Read(BuiltInOperationalMetricDefinitions.OeeId);
+        var availability = Read(BuiltInOperationalMetricDefinitions.AvailabilityId);
+        var performance = Read(BuiltInOperationalMetricDefinitions.PerformanceId);
+        var quality = Read(BuiltInOperationalMetricDefinitions.QualityId);
+        var oee = Read(BuiltInOperationalMetricDefinitions.OeeId);
         if (availability is null || performance is null || quality is null || oee is null)
             return null;
         static decimal? Operand(OperationalMetricReportDetail detail, string name, string unit)

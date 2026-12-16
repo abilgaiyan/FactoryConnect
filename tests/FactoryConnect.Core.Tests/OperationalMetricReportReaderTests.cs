@@ -68,6 +68,60 @@ public sealed class OperationalMetricReportReaderTests
         Assert.Equal(1, provider.BatchCount);
     }
 
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("duplicate")]
+    [InlineData("foreign")]
+    public async Task BatchDetailsUseOneCallAndRejectInvalidIdentities(string scenario)
+    {
+        var fixture = CreateFixture();
+        var period = new OperationalMetricPeriodId.Shift(Shift(fixture.SiteId));
+        var availability = Projection(fixture, period, BuiltInOperationalMetricDefinitions.AvailabilityId, 0.75m);
+        var quality = Projection(fixture, period, BuiltInOperationalMetricDefinitions.QualityId, 0.9m);
+        var provider = new BatchDetailReader(scenario switch
+        {
+            "duplicate" => [availability, availability],
+            "foreign" => [quality, Projection(fixture, period, BuiltInOperationalMetricDefinitions.UtilizationId, 0.5m)],
+            _ => [quality, availability]
+        });
+        var reader = new OperationalMetricReportReader(provider);
+        var read = reader.ReadMetricDetailsAsync(fixture.ProjectionProcessorId, fixture.MachineId, period,
+            OperationalMetricEvaluationContextKey.Unpartitioned,
+            [BuiltInOperationalMetricDefinitions.AvailabilityId, BuiltInOperationalMetricDefinitions.QualityId], default);
+        if (scenario == "valid")
+        {
+            var details = await read;
+            Assert.Equal(2, details.Count);
+            Assert.All(details, detail => Assert.Equal(fixture.Revision, detail.SourceRevision));
+            Assert.Contains(details, detail => detail.Key == availability.Key && detail.Value == availability.Value);
+            Assert.Contains(details, detail => detail.Key == quality.Key && detail.Value == quality.Value);
+        }
+        else
+            await Assert.ThrowsAsync<InvalidDataException>(() => read.AsTask());
+        Assert.Equal(1, provider.BatchCount);
+    }
+
+    private sealed class BatchDetailReader(IReadOnlyList<OperationalMetricProjection> projections)
+        : IOperationalMetricProjectionQueryReader
+    {
+        public int BatchCount { get; private set; }
+        public ValueTask<IReadOnlyList<OperationalMetricProjection>> ReadDetailsAsync(
+            OperationalMetricProjectionProcessorId processorId, IReadOnlyList<OperationalMetricEvaluationKey> keys,
+            CancellationToken cancellationToken)
+        {
+            BatchCount++;
+            Assert.Equal(2, keys.Count);
+            return ValueTask.FromResult(projections);
+        }
+        public ValueTask<IReadOnlyList<OperationalMetricProjectionSummary>> ReadPeriodSummariesAsync(
+            OperationalMetricProjectionProcessorId processorId, MachineId machineId,
+            OperationalMetricPeriodId periodId, OperationalMetricEvaluationContextKey contextKey,
+            CancellationToken cancellationToken) => throw new InvalidOperationException();
+        public ValueTask<OperationalMetricProjection?> ReadDetailAsync(
+            OperationalMetricProjectionProcessorId processorId, OperationalMetricEvaluationKey key,
+            CancellationToken cancellationToken) => throw new InvalidOperationException("Single detail read is forbidden.");
+    }
+
     private sealed class BatchOnlyQueryReader(
         IReadOnlyList<OperationalMetricProjectionSummary> summaries,
         CancellationTokenSource? cancellation = null) : IOperationalMetricProjectionQueryReader
