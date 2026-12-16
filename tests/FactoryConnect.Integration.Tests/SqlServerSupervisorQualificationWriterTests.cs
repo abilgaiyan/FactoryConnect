@@ -403,6 +403,7 @@ public sealed class SqlServerSupervisorQualificationWriterTests
                 Assert.Equal(2L, accepted.RejectedQuantity);
                 Assert.NotNull(frozen);
                 Assert.Equal(600m, frozen.IdealProductionSeconds);
+                await AssertCanonicalReferenceTimeProofAsync(database.ConnectionString, connection, completion, from, frozen);
                 // A receipt with the correct quantity but the wrong authority cannot prove completion.
                 await using var corrupt = new SqlCommand("""
                     UPDATE dbo.SupervisorProductionQualificationReceipt SET AuthorityReference = N'other'
@@ -555,4 +556,95 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             Assert.Null(await idealReader.ReadAtAggregationCutAsync(a2, machine, occurrence));
         }
     }
+
+    private static async Task AssertCanonicalReferenceTimeProofAsync(
+        string connectionString, SqlConnection connection, Guid completion, DateTimeOffset start,
+        SqlServerCompletedShiftIdealTimeReader.Evidence frozen)
+    {
+        Guid machineId;
+        await using (var query = new SqlCommand(
+            "SELECT MachineId FROM dbo.SupervisorShiftCompletion WHERE CompletionRevisionId = @completion", connection))
+        {
+            query.Parameters.Add("@completion", System.Data.SqlDbType.UniqueIdentifier).Value = completion;
+            machineId = (Guid)(await query.ExecuteScalarAsync())!;
+        }
+        var machine = new MachineId(machineId);
+        var occurrence = new ShiftOccurrenceId(new SiteId("site"), new ShiftScheduleAssignmentId("assignment"),
+            new ShiftId("shift"), start, start.AddHours(8));
+        var day = new ProductionDayId(occurrence.SiteId, DateOnly.FromDateTime(start.UtcDateTime));
+        var stream = MetricInputStreamId.ForMachine(machine);
+        var processor = new MetricAggregationProcessorId($"completed-reference-{Guid.NewGuid():N}");
+        var inputs = new SqlServerMetricInputStore(connectionString);
+        var aggregation = new SqlServerMetricAggregationStore(connectionString);
+        var sourceId = new ProductionQuantityEvidenceId($"supervisor-publication:{completion:D}");
+        var fact = new DurableMetricInputFact
+        {
+            Id = new MetricInputFactId(Guid.NewGuid().ToString("D")),
+            Key = MetricInputFactKeys.PartCountIncrement, Value = 12, Unit = MetricInputFactUnits.Count,
+            StartsAtUtc = occurrence.EndsAtUtc.AddTicks(-1), EndsAtUtc = occurrence.EndsAtUtc,
+            CompanyId = new CompanyId("company"), SiteId = occurrence.SiteId, MachineId = machine,
+            ShiftId = occurrence.ShiftId, ShiftScheduleAssignmentId = occurrence.ShiftScheduleAssignmentId,
+            ProductionOrderId = new ProductionOrderId("WO"), PartId = new PartId("PART"),
+            OperationId = new OperationId("OP"), SourceQuantityEvidenceId = sourceId,
+        };
+        var produced = await inputs.AppendAsync(new DurableMetricInputAppend(stream, fact, occurrence, day), CancellationToken.None);
+        var good = await inputs.AppendAsync(new DurableMetricInputAppend(stream, fact with
+        {
+            Id = new MetricInputFactId(Guid.NewGuid().ToString("D")), Key = MetricInputFactKeys.GoodQuantity, Value = 10,
+        }, occurrence, day), CancellationToken.None);
+        var rejected = await inputs.AppendAsync(new DurableMetricInputAppend(stream, fact with
+        {
+            Id = new MetricInputFactId(Guid.NewGuid().ToString("D")), Key = MetricInputFactKeys.RejectedQuantity, Value = 2,
+        }, occurrence, day), CancellationToken.None);
+        var a1 = new MetricAggregationCheckpoint(processor, stream, rejected.Position);
+        await aggregation.CommitAsync(new MetricAggregationCommit(processor, null, a1, [produced, good, rejected]), CancellationToken.None);
+
+        var reader = new SqlServerCompletedShiftIdealTimeReader(connectionString);
+        Assert.Equal(frozen, await reader.ReadAtAggregationCutAsync(a1, machine, occurrence));
+        Assert.Null(await reader.ReadAtReferenceTimeCutAsync(a1, machine, occurrence));
+        var convergence = new SqlServerProductionReferenceTimeConvergenceCoordinator(connectionString);
+        var completed = await convergence.ConvergeAsync(a1, machine, null);
+        Assert.True(completed.IsCompleted);
+        var proof = await reader.ReadAtReferenceTimeCutAsync(a1, machine, occurrence);
+        Assert.NotNull(proof);
+        Assert.Equal(frozen, proof.Completion);
+        Assert.Equal(day, proof.ProductionDayId);
+        Assert.Equal(a1, proof.Cut.AggregationRevision);
+        Assert.Equal(completed.CompletedReferenceTimeRevision, proof.Cut.ReferenceTimeRevision);
+
+        // A later cut with no new produced source must still have its own completed transition.
+        var running = await inputs.AppendAsync(new DurableMetricInputAppend(stream, fact with
+        {
+            Id = new MetricInputFactId(Guid.NewGuid().ToString("D")), Key = MetricInputFactKeys.RunningDuration,
+            Unit = MetricInputFactUnits.Seconds, Value = 100, StartsAtUtc = occurrence.StartsAtUtc,
+            EndsAtUtc = occurrence.StartsAtUtc.AddSeconds(100), SourceQuantityEvidenceId = null,
+        }, occurrence, day), CancellationToken.None);
+        var a2 = new MetricAggregationCheckpoint(processor, stream, running.Position);
+        await aggregation.CommitAsync(new MetricAggregationCommit(processor, a1, a2, [running]), CancellationToken.None);
+        Assert.Null(await reader.ReadAtReferenceTimeCutAsync(a2, machine, occurrence));
+        var pending = await new SqlServerProductionReferenceTimePublicationTransitionStore(connectionString)
+            .BeginAsync(processor, a2.Position, a1.Position, proof.Cut.ReferenceTimeRevision, null);
+        Assert.False(pending.IsCompleted);
+        Assert.Null(await reader.ReadAtReferenceTimeCutAsync(a2, machine, occurrence));
+        var carried = await convergence.ConvergeAsync(a2, machine, a1.Position);
+        Assert.True(carried.IsCompleted);
+        var later = await reader.ReadAtReferenceTimeCutAsync(a2, machine, occurrence);
+        Assert.NotNull(later);
+        Assert.Equal(a2, later.Cut.AggregationRevision);
+        Assert.Equal(proof.Cut.ReferenceTimeRevision, later.Cut.ReferenceTimeRevision);
+        Assert.Equal(proof, await reader.ReadAtReferenceTimeCutAsync(a1, machine, occurrence));
+
+        // Even the same ideal seconds are not sufficient if the recorded standard identity is wrong.
+        // This is a disposable isolated acceptance database, not a repair of published evidence.
+        await using var corrupt = new SqlCommand("""
+            UPDATE dbo.ProductionReferenceTimeOutcome SET SelectedStandardVersionId = N'other-standard'
+            WHERE SourceQuantityEvidenceId = @source;
+            """, connection);
+        corrupt.Parameters.Add("@source", System.Data.SqlDbType.NVarChar, 256).Value = sourceId.Value;
+        Assert.Equal(1, await corrupt.ExecuteNonQueryAsync());
+        Assert.Equal(frozen, await reader.ReadAtAggregationCutAsync(a2, machine, occurrence));
+        Assert.Null(await reader.ReadAtReferenceTimeCutAsync(a1, machine, occurrence));
+        Assert.Null(await reader.ReadAtReferenceTimeCutAsync(a2, machine, occurrence));
+    }
+
 }
