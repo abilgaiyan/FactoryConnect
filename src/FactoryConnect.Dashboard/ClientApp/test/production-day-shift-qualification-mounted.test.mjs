@@ -67,3 +67,16 @@ test('missing roster is visible as unavailable, not zero or a complete day',asyn
   assert.match(h.container.querySelector('[role=alert]').textContent,/OEE unavailable.*roster coverage/i);
   assert.equal(h.container.querySelector('tbody'),null);
 });
+
+test('authoritative empty roster is not scheduled, with no numeric OEE',async t=>{
+  const empty={...partial,expectedOccurrences:0,qualifiedOccurrences:0};
+  assert.deepEqual(validateQualifiedDays([empty],day,[source]),[empty]);
+  assert.throws(()=>validateQualifiedDays([{...empty,oee:0}],day,[source]),/qualification/i);
+  const h=await mountInDom(React.createElement(ProductionDayShiftQualification,{
+    productionDay:day,sources:[source],fetchImplementation:async()=>({ok:true,json:async()=>[empty]})
+  }));
+  t.after(()=>h.dispose());
+  await h.click(h.container.querySelector('button'));
+  assert.match(h.container.querySelector('tbody').textContent,/0 \/ 0.*Not scheduled/);
+  assert.doesNotMatch(h.container.querySelector('tbody').textContent,/%/);
+});

@@ -16,7 +16,7 @@ export function exportOeeCsv(reports:readonly Report[],level:Level,label:(r:Repo
     return '"'+safe.replace(/"/g,'""')+'"';
   };
   const lines=[["Level","Group ID","Site ID","Label","From","Through","Scope","Expected shifts","Qualified shifts","Coverage status","Availability ratio","Performance ratio","Quality ratio","OEE ratio"].map(cell).join(",")];
-  for(const r of reports) lines.push([level,(level==="machines"?r.machineId:r.productionLineId)??null,level==="machines"||level==="lines"?r.siteId:null,label(r),r.from,r.through,r.scope,r.expectedOccurrences,r.qualifiedOccurrences,r.expectedOccurrences===r.qualifiedOccurrences?"complete":"incomplete",...metrics.map(m=>r[m])].map(cell).join(","));
+  for(const r of reports) lines.push([level,(level==="machines"?r.machineId:r.productionLineId)??null,level==="machines"||level==="lines"?r.siteId:null,label(r),r.from,r.through,r.scope,r.expectedOccurrences,r.qualifiedOccurrences,r.expectedOccurrences===0?"not-scheduled":r.expectedOccurrences===r.qualifiedOccurrences?"complete":"incomplete",...metrics.map(m=>r[m])].map(cell).join(","));
   return "\uFEFF"+lines.join("\r\n")+"\r\n";
 }
 export function HistoricalOeeComparison({rows,from,through}: {rows:readonly RangeRow[];from:string;through:string}) {
@@ -82,10 +82,10 @@ export function HistoricalOeeComparison({rows,from,through}: {rows:readonly Rang
           reports.some(r=>(!organization&&level!=="days"&&!sites.has(r.siteId))||r.scope!=="selected-machines"||
             (level==="machines"?(!machines.has(id(r))||r.from!==from||r.through!==through):
               (typeof r.productionLineId!=="string"||!r.productionLineId.trim()||!selectedDays(from,through).includes(r.from)||!selectedDays(from,through).includes(r.through)||r.from>r.through))||
-            !Number.isSafeInteger(r.expectedOccurrences)||r.expectedOccurrences<=0||
+            !Number.isSafeInteger(r.expectedOccurrences)||r.expectedOccurrences<0||
             !Number.isSafeInteger(r.qualifiedOccurrences)||r.qualifiedOccurrences<0||r.qualifiedOccurrences>r.expectedOccurrences||
             metrics.some(m=>r[m]!==null&&(typeof r[m]!=="number"||!Number.isFinite(r[m])||r[m]!<0||(m!=="performance"&&r[m]!>1)))||
-            (r.qualifiedOccurrences!==r.expectedOccurrences&&metrics.some(m=>r[m]!==null))))
+            ((r.expectedOccurrences===0||r.qualifiedOccurrences!==r.expectedOccurrences)&&metrics.some(m=>r[m]!==null))))
           throw new Error("Historical comparison does not match selection or coverage");
         if(!controller.signal.aborted) setState({key,reports});
       } catch(error) {
@@ -129,7 +129,7 @@ export function HistoricalOeeComparison({rows,from,through}: {rows:readonly Rang
           const value=r[chartMetric];
           const label=equipmentLabel(r);
           return <li key={JSON.stringify([r.siteId,level==="machines"?r.machineId:r.productionLineId])}>
-            <span>{label}: {value===null?"Unavailable":(value*100).toFixed(2)+"%"}</span>
+            <span>{label}: {value===null?(r.expectedOccurrences===0?"Not scheduled":"Unavailable"):(value*100).toFixed(2)+"%"}</span>
             {value!==null&&<div><meter min={0} max={chartMax} value={value} aria-label={label+" "+chartMetric}/></div>}
             <small>Qualified shifts: {r.qualifiedOccurrences}/{r.expectedOccurrences}</small>
           </li>;
@@ -139,7 +139,7 @@ export function HistoricalOeeComparison({rows,from,through}: {rows:readonly Rang
       <tbody>{visible.map(r=>{
         const id=JSON.stringify([r.siteId,level==="machines"?r.machineId?.toLowerCase():r.productionLineId]);
         return <tr key={id}><td>{equipmentLabel(r)}</td><td>{r.from} — {r.through}</td><td>{r.qualifiedOccurrences}/{r.expectedOccurrences}</td>
-          {metrics.map(m=><td key={m}>{r[m]===null?"Unavailable":(r[m]!*100).toFixed(2)+"%"}{r[m]!==null&&<meter min={0} max={Math.max(100,r[m]!*100)} value={r[m]!*100} aria-label={m}/>}</td>)}</tr>;
+          {metrics.map(m=><td key={m}>{r[m]===null?(r.expectedOccurrences===0?"Not scheduled":"Unavailable"):(r[m]!*100).toFixed(2)+"%"}{r[m]!==null&&<meter min={0} max={Math.max(100,r[m]!*100)} value={r[m]!*100} aria-label={m}/>}</td>)}</tr>;
       })}</tbody></table>
       <p>Page {currentPage+1} of {Math.ceil(reports.length/size)}</p>
       <button type="button" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous comparison page</button>

@@ -25,6 +25,11 @@ public sealed class ProductionDayShiftOperationalMetricReader :
 
     public async ValueTask<IReadOnlyList<ProductionDayShiftOperationalMetricReport>> ReadAsync(
         ProductionDayShiftOperationalMetricQuery query,
+        CancellationToken cancellationToken) =>
+        (await ReadWithRosterCoverageAsync(query, cancellationToken).ConfigureAwait(false)).Reports;
+
+    public async ValueTask<ProductionDayShiftRosterReadResult> ReadWithRosterCoverageAsync(
+        ProductionDayShiftOperationalMetricQuery query,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -58,6 +63,7 @@ public sealed class ProductionDayShiftOperationalMetricReader :
             if (duplicate is not null)
                 throw new InvalidDataException("Authoritative shift roster contains duplicate exact shift occurrences.");
 
+            if (occurrences.Length == 0) continue;
             var metricReports = await _metricReader.ReadShiftsAsync(
                 source.ProcessorId, source.MachineId,
                 occurrences.Select(static item => item.Ownership.ShiftOccurrenceId).ToArray(),
@@ -98,7 +104,7 @@ public sealed class ProductionDayShiftOperationalMetricReader :
             }
         }
 
-        return results
+        var ordered = results
             .OrderBy(static report => report.Source.MachineId.Value)
             .ThenBy(static report => report.Source.ProcessorId.Value, StringComparer.Ordinal)
             .ThenBy(static report => report.ProductionDayId.BusinessDate)
@@ -108,6 +114,8 @@ public sealed class ProductionDayShiftOperationalMetricReader :
             .ThenBy(static report => report.ShiftOccurrenceId.ShiftScheduleAssignmentId.Value, StringComparer.Ordinal)
             .ThenBy(static report => report.ShiftOccurrenceId.ShiftId.Value, StringComparer.Ordinal)
             .ToArray();
+        return new(ordered, selections.Where(item => item.Roster.Occurrences.Count == 0)
+            .Select(item => item.Roster).ToArray());
     }
 
     private static void ValidateRoster(

@@ -139,6 +139,33 @@ public sealed class SqlServerProductionDayShiftOperationalMetricConformanceInteg
         Assert.Equal(0.75m, report.Metrics.Performance);
         Assert.Equal(0.9m, report.Metrics.Quality);
         Assert.Equal(0.27m, report.Metrics.Oee);
+
+        // The following day is authoritatively unscheduled, not a missing roster.
+        var nextDay = new ProductionDayId(site, day.BusinessDate.AddDays(1));
+        await rosterStore.CommitAsync(new MachineShiftOccurrenceRosterCommit(null,
+            new MachineShiftOccurrenceRoster(source.MachineId, line, nextDay,
+                new MachineShiftOccurrenceRosterRevision(1), [])), CancellationToken.None);
+        var unscheduledQuery = new ProductionDayShiftOperationalMetricQuery(
+            [new(new OperationalMetricReportingSource(source.MachineId, processor), nextDay)], context);
+        var unscheduled = Assert.Single(await reader.ReadHistoricalMachinesAsync(unscheduledQuery, CancellationToken.None));
+        Assert.Equal(nextDay.BusinessDate, unscheduled.From);
+        Assert.Equal(0, unscheduled.ExpectedOccurrences);
+        Assert.Equal(0, unscheduled.QualifiedOccurrences);
+        Assert.Equal(new AggregateOeeResult(null, null, null, null), unscheduled.Metrics);
+
+        var rangeQuery = new ProductionDayShiftOperationalMetricQuery(
+            [..query.Sources, ..unscheduledQuery.Sources], context);
+        var range = Assert.Single(await reader.ReadHistoricalMachinesAsync(rangeQuery, CancellationToken.None));
+        Assert.Equal(day.BusinessDate, range.From);
+        Assert.Equal(nextDay.BusinessDate, range.Through);
+        Assert.Equal(2, range.ExpectedOccurrences);
+        Assert.Equal(2, range.QualifiedOccurrences);
+        Assert.Equal(0.27m, range.Metrics.Oee);
+        var missingDay = new ProductionDayId(site, nextDay.BusinessDate.AddDays(1));
+        var missingQuery = new ProductionDayShiftOperationalMetricQuery(
+            [..rangeQuery.Sources, new(new OperationalMetricReportingSource(source.MachineId, processor), missingDay)], context);
+        await Assert.ThrowsAsync<ProductionDayShiftRosterCoverageRequiredException>(() =>
+            reader.ReadHistoricalMachinesAsync(missingQuery, CancellationToken.None).AsTask());
     }
 
     private async Task<ScenarioFixture> CreateScenarioAsync()

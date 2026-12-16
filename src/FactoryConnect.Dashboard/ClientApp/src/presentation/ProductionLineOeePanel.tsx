@@ -41,11 +41,11 @@ export function ProductionLineOeePanel({ sources, level = "line" }: { readonly s
           typeof row.siteId === "string" && (level === "factory" || typeof row.productionLineId === "string") &&
           sources.some(source => source.siteId === row.siteId && source.businessDate === row.businessDate) &&
           typeof row.businessDate === "string" && Number.isInteger(row.expectedOccurrences) &&
-          Number.isInteger(row.qualifiedOccurrences) && row.expectedOccurrences > 0 &&
+          Number.isInteger(row.qualifiedOccurrences) && row.expectedOccurrences >= 0 &&
           row.qualifiedOccurrences >= 0 && row.qualifiedOccurrences <= row.expectedOccurrences &&
           metrics.every(metric => row[metric] === null || (typeof row[metric] === "number" &&
             Number.isFinite(row[metric]) && row[metric] >= 0 && (metric === "performance" || row[metric] <= 1))) &&
-          (row.qualifiedOccurrences === row.expectedOccurrences || metrics.every(metric => row[metric] === null))))
+          ((row.expectedOccurrences > 0 && row.qualifiedOccurrences === row.expectedOccurrences) || metrics.every(metric => row[metric] === null))))
           throw new Error("Invalid aggregate OEE response.");
         if (new Set(rows.map(row => JSON.stringify([row.siteId, row.businessDate, level === "line" ? row.productionLineId : null]))).size !== rows.length) throw new Error("Duplicate aggregate results.");
         if (!controller.signal.aborted) setResult({ attempt, key, level, rows });
@@ -70,7 +70,7 @@ export function ProductionLineOeePanel({ sources, level = "line" }: { readonly s
       <p>{row.qualifiedOccurrences} of {row.expectedOccurrences} shift occurrences qualified</p>
       <dl>{metrics.map(metric => <div key={metric}>
         <dt>{metric === "oee" ? "OEE" : metric[0]!.toUpperCase() + metric.slice(1)}</dt>
-        <dd>{row[metric] === null ? "Unavailable" : (row[metric] * 100).toFixed(2) + "%"}
+        <dd>{row[metric] === null ? (row.expectedOccurrences === 0 ? "Not scheduled" : "Unavailable") : (row[metric] * 100).toFixed(2) + "%"}
           {row[metric] !== null && row[metric] <= 1 && <progress max={1} value={row[metric]} aria-label={metric + " for " + (row.productionLineId ?? row.siteId)} />}
         </dd>
       </div>)}</dl>

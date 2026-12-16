@@ -159,6 +159,70 @@ public sealed class ProductionLineOeeReaderTests
         await Assert.ThrowsAsync<ArgumentException>(() => reader.ReadHistoricalSelectedAsync(selection, default).AsTask());
     }
 
+    [Fact]
+    public async Task ExplicitEmptyRosterRetainsDateAndLineWithoutAddingExpectedShifts()
+    {
+        var (query, row) = Fixture();
+        var nextDay = new ProductionDayId(row.ProductionDayId.SiteId, row.ProductionDayId.BusinessDate.AddDays(1));
+        var empty = new MachineShiftOccurrenceRoster(row.Source.MachineId, row.ProductionLineId, nextDay,
+            new MachineShiftOccurrenceRosterRevision(1), []);
+        var selection = new ProductionDayShiftOperationalMetricQuery(
+            [..query.Sources, new(row.Source, nextDay)], query.ContextKey);
+        var reader = new ProductionLineOeeReader(new CoveredRows([row], [empty]), new AggregateOeeEvidenceReader(null!));
+        var machine = Assert.Single(await reader.ReadHistoricalMachinesAsync(selection, default));
+        Assert.Equal(row.ProductionDayId.BusinessDate, machine.From);
+        Assert.Equal(nextDay.BusinessDate, machine.Through);
+        Assert.Equal(1, machine.ExpectedOccurrences);
+        Assert.Equal(0, machine.QualifiedOccurrences);
+        Assert.Null(machine.Metrics.Oee);
+        var factory = await reader.ReadFactoryAsync(selection, default);
+        Assert.Equal(2, factory.Count);
+        var unscheduled = Assert.Single(factory, result => result.ProductionDayId == nextDay);
+        Assert.Equal(0, unscheduled.ExpectedOccurrences);
+        Assert.Equal(0, unscheduled.QualifiedOccurrences);
+        Assert.Null(unscheduled.Metrics.Oee);
+        var line = Assert.Single(await reader.ReadHistoricalLinesAsync(selection, default));
+        Assert.Equal(row.ProductionLineId, line.ProductionLineId);
+        Assert.Equal(nextDay.BusinessDate, line.Through);
+        Assert.Equal(1, line.ExpectedOccurrences);
+        var combined = await reader.ReadHistoricalSelectedAsync(selection, default);
+        Assert.NotNull(combined);
+        Assert.Equal(1, combined.ExpectedOccurrences);
+    }
+
+    [Fact]
+    public async Task ExplicitEmptyRosterCannotMaskMissingOrContradictoryCoverage()
+    {
+        var (query, row) = Fixture();
+        var empty = new MachineShiftOccurrenceRoster(row.Source.MachineId, row.ProductionLineId, row.ProductionDayId,
+            new MachineShiftOccurrenceRosterRevision(1), []);
+        var reader = new ProductionLineOeeReader(new CoveredRows([], [empty]), new AggregateOeeEvidenceReader(null!));
+        var result = Assert.Single(await reader.ReadHistoricalMachinesAsync(query, default));
+        Assert.Equal(0, result.ExpectedOccurrences);
+        Assert.Equal(0, result.QualifiedOccurrences);
+        Assert.Equal(new AggregateOeeResult(null, null, null, null), result.Metrics);
+        foreach (var conflicting in new[] { new CoveredRows([row], [empty]), new CoveredRows([], [empty, empty]) })
+        {
+            var invalid = new ProductionLineOeeReader(conflicting, new AggregateOeeEvidenceReader(null!));
+            await Assert.ThrowsAsync<InvalidDataException>(() => invalid.ReadHistoricalMachinesAsync(query, default).AsTask());
+        }
+        var otherSource = new OperationalMetricReportingSource(MachineId.New(), row.Source.ProcessorId);
+        var selection = new ProductionDayShiftOperationalMetricQuery(
+            [..query.Sources, new(otherSource, row.ProductionDayId)], query.ContextKey);
+        Assert.Empty(await reader.ReadHistoricalMachinesAsync(selection, default));
+    }
+
+    private sealed class CoveredRows(IReadOnlyList<ProductionDayShiftOperationalMetricReport> rows,
+        IReadOnlyList<MachineShiftOccurrenceRoster> empty) : IProductionDayShiftOperationalMetricReader
+    {
+        public ValueTask<IReadOnlyList<ProductionDayShiftOperationalMetricReport>> ReadAsync(
+            ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken) => ValueTask.FromResult(rows);
+
+        public ValueTask<ProductionDayShiftRosterReadResult> ReadWithRosterCoverageAsync(
+            ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(new ProductionDayShiftRosterReadResult(rows, empty));
+    }
+
     private static (ProductionDayShiftOperationalMetricQuery, ProductionDayShiftOperationalMetricReport) Fixture()
     {
         var site = new SiteId("site");
