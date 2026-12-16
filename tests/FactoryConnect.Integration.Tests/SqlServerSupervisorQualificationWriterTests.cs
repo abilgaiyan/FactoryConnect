@@ -67,6 +67,12 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         Assert.Equal(completion, valid.PublicationId);
         Assert.Equal(10, valid.GoodQuantity);
         Assert.Equal(2, valid.RejectedQuantity);
+        var from = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var frozenReader = new SqlServerCompletedShiftIdealTimeReader(database.ConnectionString);
+        var frozen = await frozenReader.ReadAsync(completion);
+        Assert.NotNull(frozen);
+        Assert.Equal(600m, frozen.IdealProductionSeconds);
+        Assert.Equal(frozen, await frozenReader.ReadForShiftAsync(machine.Value, "assignment", "shift", from, from.AddHours(8)));
         var statement = field switch
         {
             "MachineId" => "UPDATE dbo.SupervisorProductionQualificationReceipt SET MachineId = NEWID() WHERE ReceiptId = @id",
@@ -84,6 +90,8 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         Assert.Equal(1, await corrupt.ExecuteNonQueryAsync());
         var error = await Assert.ThrowsAsync<InvalidDataException>(() => reader.ReadAsync(machine, null, 10));
         Assert.Equal("Supervisor publication has no valid frozen completion.", error.Message);
+        Assert.Null(await frozenReader.ReadAsync(completion));
+        Assert.Null(await frozenReader.ReadForShiftAsync(machine.Value, "assignment", "shift", from, from.AddHours(8)));
     }
 
     [Theory]
@@ -394,6 +402,26 @@ public sealed class SqlServerSupervisorQualificationWriterTests
                 Assert.Equal(2L, accepted.RejectedQuantity);
                 Assert.NotNull(frozen);
                 Assert.Equal(600m, frozen.IdealProductionSeconds);
+                // A receipt with the correct quantity but the wrong authority cannot prove completion.
+                await using var corrupt = new SqlCommand("""
+                    UPDATE dbo.SupervisorProductionQualificationReceipt SET AuthorityReference = N'other'
+                    WHERE ReceiptId = @completion;
+                    """, connection);
+                corrupt.Parameters.Add("@completion", System.Data.SqlDbType.UniqueIdentifier).Value = completion;
+                Assert.Equal(1, await corrupt.ExecuteNonQueryAsync());
+                var frozenReader = new SqlServerCompletedShiftIdealTimeReader(database.ConnectionString);
+                Assert.Null(await frozenReader.ReadAsync(completion));
+                await using var corruptDecision = new SqlCommand("""
+                    UPDATE dbo.SupervisorProductionQualificationReceipt SET AuthorityReference = @authority
+                    WHERE ReceiptId = @completion;
+                    UPDATE dbo.SupervisorCompletionEvidence SET DecisionId = NEWID()
+                    WHERE CompletionRevisionId = @completion;
+                    """, connection);
+                corruptDecision.Parameters.Add("@authority", System.Data.SqlDbType.NVarChar, 200).Value =
+                    SqlServerSupervisorAuthoritativePublicationWriter.Authority;
+                corruptDecision.Parameters.Add("@completion", System.Data.SqlDbType.UniqueIdentifier).Value = completion;
+                Assert.Equal(2, await corruptDecision.ExecuteNonQueryAsync());
+                Assert.Null(await frozenReader.ReadAsync(completion));
             }
             await using var counts = new SqlCommand("""
                 SELECT COUNT_BIG(*) FROM dbo.SupervisorAcceptedShiftProduction;
@@ -477,6 +505,15 @@ public sealed class SqlServerSupervisorQualificationWriterTests
             Assert.Equal(12L, quality.ProducedQuantity);
             Assert.Equal(10L, quality.GoodQuantity);
             Assert.Equal(2L, quality.RejectedQuantity);
+            // Independently verified publications must retain the verifier's authority binding.
+            await using var corrupt = new SqlCommand("""
+                UPDATE dbo.SupervisorAcceptedProductionVerification SET AuthorityReference = N'other'
+                WHERE ReceiptId = @receipt;
+                """, connection);
+            corrupt.Parameters.Add("@receipt", System.Data.SqlDbType.UniqueIdentifier).Value = receipt;
+            Assert.Equal(1, await corrupt.ExecuteNonQueryAsync());
+            Assert.Null(await idealReader.ReadAsync(publication));
+            Assert.Null(await idealReader.ReadForShiftAsync(machineId, "assignment", "shift", from, from.AddHours(8)));
         }
     }
 }
