@@ -5,6 +5,16 @@ type Report = {siteId:string; machineId:string; from:string; through:string;
   expectedOccurrences:number; qualifiedOccurrences:number; quantityUnit:string; scope:string;
   totalQuantity:number|null; goodQuantity:number|null; rejectedQuantity:number|null;
   quality:number|null; rejectionRate:number|null};
+export function exportQualityCsv(reports:readonly Report[]):string {
+  const cell=(value:string|number|null)=>{
+    const raw=value===null?"":String(value);
+    const safe=typeof value==="string"&&/^[\s\uFEFF]*[=+@\-]|^[\t\r\n]/.test(raw)?"'"+raw:raw;
+    return '"'+safe.replace(/"/g,'""')+'"';
+  };
+  const lines=[["Site","Machine ID","From","Through","Scope","Unit","Expected shifts","Qualified shifts","Status","Total operations","Good operations","Non-good operations","Quality ratio","Rejection ratio"].map(cell).join(",")];
+  for(const r of reports) lines.push([r.siteId,r.machineId,r.from,r.through,r.scope,r.quantityUnit,r.expectedOccurrences,r.qualifiedOccurrences,r.totalQuantity===null?"unavailable":"qualified",r.totalQuantity,r.goodQuantity,r.rejectedQuantity,r.quality,r.rejectionRate].map(cell).join(","));
+  return "\uFEFF"+lines.join("\r\n")+"\r\n";
+}
 const identity = (site:string,machine:string) => JSON.stringify([site,machine.toLowerCase()]);
 const fields = ["totalQuantity","goodQuantity","rejectedQuantity","quality","rejectionRate"] as const;
 export function HistoricalQualityPanel({rows,from,through}: {rows:readonly RangeRow[];from:string;through:string}) {
@@ -60,6 +70,13 @@ export function HistoricalQualityPanel({rows,from,through}: {rows:readonly Range
     <button type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh quality report":"Load quality report"}</button>
     {eligible&&!!attempt&&!current&&<p role="status">Loading quality report…</p>}
     {current?.error&&<p role="alert">Quality report unavailable: {current.error}</p>}
+    {reports.length>0&&<button type="button" onClick={()=>{
+      const url=URL.createObjectURL(new Blob([exportQualityCsv(reports)],{type:"text/csv;charset=utf-8"}));
+      const link=document.createElement("a");
+      link.href=url;link.download="quality-"+from+"-"+through+".csv";
+      document.body.appendChild(link);
+      try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),0);}
+    }}>Export all quality rows (CSV)</button>}
     {reports.length>0&&<>
       <section aria-label="Historical quality comparison chart">
         <h3>Comparative quality and rejection</h3>
