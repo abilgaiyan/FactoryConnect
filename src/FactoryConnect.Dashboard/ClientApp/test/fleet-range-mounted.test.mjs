@@ -534,3 +534,23 @@ test('quality comparison preserves zero, unavailable and shared scale across pag
         assert.equal(items()[0].querySelector('meter').getAttribute('value'),'80');
     }finally{globalThis.fetch=originalFetch;}
 });
+
+test('quality CSV preserves all rows, exact ratios, missing evidence and safe text',async()=>{
+    const {exportQualityCsv}=await vite.ssrLoadModule('/src/presentation/HistoricalQualityPanel.tsx');
+    const base={siteId:'=unsafe',machineId:'machine,"quoted"',from:'2026-10-09',through:'2026-10-09',
+        scope:'machine-operation-counts',quantityUnit:'count',expectedOccurrences:1,qualifiedOccurrences:1,
+        totalQuantity:3,goodQuantity:2,rejectedQuantity:1,quality:2/3,rejectionRate:1/3};
+    const reports=Array.from({length:11},(_,i)=>({...base,machineId:i===0?base.machineId:'machine-'+i}));
+    reports[1]={...reports[1],totalQuantity:0,goodQuantity:0,rejectedQuantity:0,quality:null,rejectionRate:null};
+    reports[2]={...reports[2],qualifiedOccurrences:0,totalQuantity:null,goodQuantity:null,rejectedQuantity:null,quality:null,rejectionRate:null};
+    const csv=exportQualityCsv(reports);
+    assert.equal(csv.charCodeAt(0),0xfeff);
+    const lines=csv.trimEnd().split('\r\n');
+    assert.equal(lines.length,12);
+    assert.ok(lines[0].includes('"Quality ratio","Rejection ratio"'));
+    assert.ok(lines[1].startsWith('"\'=unsafe","machine,""quoted"""'));
+    assert.ok(lines[1].endsWith('"qualified","3","2","1","'+String(2/3)+'","'+String(1/3)+'"'));
+    assert.ok(lines[2].endsWith('"qualified","0","0","0","",""'));
+    assert.ok(lines[3].endsWith('"unavailable","","","","",""'));
+    assert.ok(lines[11].includes('"machine-10"'));
+});
