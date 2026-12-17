@@ -11,4 +11,4 @@ public sealed record HistoricalSelectedOeeResponse(
     DateOnly From, DateOnly Through,
     int ExpectedOccurrences, int QualifiedOccurrences,
     decimal? Availability, decimal? Performance, decimal? Quality, decimal? Oee,
-    string Scope);
+    string Scope, IReadOnlyList<OeeBlockerResponse>? Blockers = null);

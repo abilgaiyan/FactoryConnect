@@ -265,6 +265,11 @@ public static class OperationalMetricReportingEndpoints
         }
     }
 
+    private static OeeBlockerResponse MapOeeBlocker(OeeOccurrenceBlocker blocker) => new(
+        blocker.Code, blocker.Source.MachineId.Value, blocker.ProductionDayId.SiteId.Value,
+        blocker.ProductionDayId.BusinessDate, blocker.ShiftOccurrenceId?.ShiftId.Value,
+        blocker.ShiftOccurrenceId?.StartsAtUtc, blocker.ShiftOccurrenceId?.EndsAtUtc);
+
     internal static async Task<IResult> QueryCompletionQualifiedSelectedAsync(
         HistoricalFactoryOeeRequest request,
         [FromServices] ProductionLineOeeReader reader,
@@ -291,7 +296,7 @@ public static class OperationalMetricReportingEndpoints
             return Results.Ok(new HistoricalSelectedOeeResponse(
                 report.From, report.Through, report.ExpectedOccurrences, report.QualifiedOccurrences,
                 report.Metrics.Availability, report.Metrics.Performance, report.Metrics.Quality, report.Metrics.Oee,
-                "selected-completed-machines"));
+                "selected-completed-machines", report.Blockers?.Select(MapOeeBlocker).ToArray()));
         }
         catch (ArgumentException)
         {
@@ -408,7 +413,7 @@ public static class OperationalMetricReportingEndpoints
             return Results.Ok(reports.Select(x => new HistoricalMachineOeeResponse(
                 x.SiteId.Value, x.MachineId.Value, x.From, x.Through, x.ExpectedOccurrences, x.QualifiedOccurrences,
                 x.Metrics.Availability, x.Metrics.Performance, x.Metrics.Quality, x.Metrics.Oee,
-                "selected-completed-machines")).ToArray());
+                "selected-completed-machines", x.Blockers?.Select(MapOeeBlocker).ToArray())).ToArray());
         }
         catch (ArgumentException)
         {

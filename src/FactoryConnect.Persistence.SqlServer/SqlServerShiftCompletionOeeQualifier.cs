@@ -7,19 +7,29 @@ namespace FactoryConnect.Persistence.SqlServer;
 public sealed class SqlServerShiftCompletionOeeQualifier(string? connectionString) : IShiftCompletionOeeQualifier
 {
     public async ValueTask<bool> IsQualifiedAsync(ProductionDayShiftOperationalMetricReport report,
+        AggregateOeeOperands operands, CancellationToken cancellationToken) =>
+        await ReadBlockerAsync(report, operands, cancellationToken).ConfigureAwait(false) == ShiftCompletionOeeBlocker.None;
+
+    public async ValueTask<ShiftCompletionOeeBlocker> ReadBlockerAsync(ProductionDayShiftOperationalMetricReport report,
         AggregateOeeOperands operands, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(report);
         ArgumentNullException.ThrowIfNull(operands);
         if (connectionString is null || report.SourceRevision is not { } revision ||
             report.ContextKey != OperationalMetricEvaluationContextKey.Unpartitioned)
-            return false;
+            return ShiftCompletionOeeBlocker.CompletionProofUnavailable;
         var proof = await new SqlServerCompletedShiftIdealTimeReader(connectionString)
             .ReadAtReferenceTimeCutAsync(revision, report.Source.MachineId, report.ShiftOccurrenceId, cancellationToken);
-        return proof is not null && proof.ProductionDayId == report.ProductionDayId &&
-            proof.Cut.AggregationRevision == revision &&
-            operands.TotalQuantity == proof.Completion.ProducedQuantity &&
-            operands.GoodQuantity == proof.Completion.GoodQuantity &&
-            operands.IdealProductionDuration == proof.Completion.IdealProductionSeconds;
+        if (proof is null)
+            return ShiftCompletionOeeBlocker.CompletionProofUnavailable;
+        if (proof.ProductionDayId != report.ProductionDayId)
+            return ShiftCompletionOeeBlocker.CompletionIdentityMismatch;
+        if (proof.Cut.AggregationRevision != revision)
+            return ShiftCompletionOeeBlocker.CompletionRevisionMismatch;
+        if (operands.TotalQuantity != proof.Completion.ProducedQuantity ||
+            operands.GoodQuantity != proof.Completion.GoodQuantity)
+            return ShiftCompletionOeeBlocker.CompletionQuantityMismatch;
+        return operands.IdealProductionDuration != proof.Completion.IdealProductionSeconds
+            ? ShiftCompletionOeeBlocker.CompletionReferenceTimeMismatch : ShiftCompletionOeeBlocker.None;
     }
 }

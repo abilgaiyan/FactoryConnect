@@ -14,9 +14,11 @@ public sealed record HistoricalFactoryOeeReport(
     SiteId SiteId, DateOnly From, DateOnly Through, int ExpectedOccurrences,
     int QualifiedOccurrences, AggregateOeeResult Metrics);
 
+public sealed record OeeOccurrenceBlocker(string Code, OperationalMetricReportingSource Source, ProductionDayId ProductionDayId, ShiftOccurrenceId? ShiftOccurrenceId);
+
 public sealed record HistoricalMachineOeeReport(
     SiteId SiteId, MachineId MachineId, DateOnly From, DateOnly Through,
-    int ExpectedOccurrences, int QualifiedOccurrences, AggregateOeeResult Metrics);
+    int ExpectedOccurrences, int QualifiedOccurrences, AggregateOeeResult Metrics, IReadOnlyList<OeeOccurrenceBlocker>? Blockers = null);
 
 public sealed record HistoricalLineOeeReport(
     SiteId SiteId, ProductionLineId ProductionLineId, DateOnly From, DateOnly Through,
@@ -24,7 +26,7 @@ public sealed record HistoricalLineOeeReport(
 
 public sealed record HistoricalSelectedOeeReport(
     DateOnly From, DateOnly Through, int ExpectedOccurrences,
-    int QualifiedOccurrences, AggregateOeeResult Metrics);
+    int QualifiedOccurrences, AggregateOeeResult Metrics, IReadOnlyList<OeeOccurrenceBlocker>? Blockers = null);
 
 /// <summary>Aggregates the requested machine roster, not an inferred complete factory inventory.</summary>
 public sealed class ProductionLineOeeReader(
@@ -91,7 +93,7 @@ public sealed class ProductionLineOeeReader(
             .Select(group => new HistoricalMachineOeeReport(group.Key.SiteId, group.Key.MachineId,
                 group.Min(x => x.ProductionDayId.BusinessDate), group.Max(x => x.ProductionDayId.BusinessDate),
                 group.Count(x => x.IsScheduled), group.Count(x => x.Operands is not null),
-                AggregateOeeCalculator.Calculate(group.Where(x => x.IsScheduled).Select(x => x.Operands).ToArray()))).ToArray();
+                AggregateOeeCalculator.Calculate(group.Where(x => x.IsScheduled).Select(x => x.Operands).ToArray()), Blockers(group))).ToArray();
     }
 
     public async ValueTask<IReadOnlyList<HistoricalLineOeeReport>> ReadHistoricalLinesAsync(
@@ -133,7 +135,8 @@ public sealed class ProductionLineOeeReader(
         if (rows.Count == 0) return null;
         return new HistoricalSelectedOeeReport(dates[0], dates[^1], rows.Count(x => x.IsScheduled),
             rows.Count(x => x.Operands is not null),
-            AggregateOeeCalculator.Calculate(rows.Where(x => x.IsScheduled).Select(x => x.Operands).ToArray()));
+            AggregateOeeCalculator.Calculate(rows.Where(x => x.IsScheduled).Select(x => x.Operands).ToArray()),
+            requireCompletion ? Blockers(rows) : null);
     }
 
     private static void ValidateHistoricalSelection(ProductionDayShiftOperationalMetricQuery query)
@@ -151,7 +154,11 @@ public sealed class ProductionLineOeeReader(
     }
 
     private sealed record OeeRow(OperationalMetricReportingSource Source, ProductionDayId ProductionDayId,
-        ProductionLineId ProductionLineId, bool IsScheduled, AggregateOeeOperands? Operands);
+        ProductionLineId ProductionLineId, bool IsScheduled, AggregateOeeOperands? Operands, string? Blocker = null, ShiftOccurrenceId? ShiftOccurrenceId = null);
+
+    private static OeeOccurrenceBlocker[] Blockers(IEnumerable<OeeRow> rows) =>
+        rows.Where(x => x.Blocker is not null)
+            .Select(x => new OeeOccurrenceBlocker(x.Blocker!, x.Source, x.ProductionDayId, x.ShiftOccurrenceId)).ToArray();
 
     private async ValueTask<IReadOnlyList<OeeRow>> ReadOperandsAsync(
         ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken, bool requireCompletion = false)
@@ -190,19 +197,30 @@ public sealed class ProductionLineOeeReader(
             new ShiftOperationalMetricReport(row.Source.ProcessorId, row.Source.MachineId,
                 row.ShiftOccurrenceId, row.ContextKey, row.SourceRevision, row.Metrics)).ToArray();
         var operands = (await evidence.ReadManyAsync(occurrences, cancellationToken, requireCompletion).ConfigureAwait(false)).ToArray();
+        var blockers = new string?[reports.Count];
         if (requireCompletion)
         {
             for (var index = 0; index < reports.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (operands[index] is { } candidate &&
-                    (completionQualifier is null || !await completionQualifier.IsQualifiedAsync(
-                        reports[index], candidate, cancellationToken).ConfigureAwait(false)))
+                if (operands[index] is not { } candidate)
+                {
+                    blockers[index] = reports[index].SourceRevision is null
+                        ? "MetricProjectionUnavailable" : "MetricEvidenceUnqualified";
+                    continue;
+                }
+                var blocker = completionQualifier is null
+                    ? ShiftCompletionOeeBlocker.CompletionProofUnavailable
+                    : await completionQualifier.ReadBlockerAsync(reports[index], candidate, cancellationToken).ConfigureAwait(false);
+                if (blocker != ShiftCompletionOeeBlocker.None)
+                {
+                    blockers[index] = blocker.ToString();
                     operands[index] = null;
+                }
             }
         }
         return reports.Select((row, index) =>
-            new OeeRow(row.Source, row.ProductionDayId, row.ProductionLineId, true, operands[index]))
+            new OeeRow(row.Source, row.ProductionDayId, row.ProductionLineId, true, operands[index], blockers[index], row.ShiftOccurrenceId))
             .Concat(emptyRows).ToArray();
     }
 }

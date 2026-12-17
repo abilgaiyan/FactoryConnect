@@ -1,9 +1,29 @@
 import { useEffect, useState } from "react";
 import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
 
+type CompletionBlocker = { code: string; machineId: string; siteId: string; businessDate: string; shiftId: string; startsAtUtc: string; endsAtUtc: string };
+function blockerLabel(code: string): string {
+  switch (code) {
+    case "MetricProjectionUnavailable": return "Metric projection unavailable — review shift reporting evidence";
+    case "MetricEvidenceUnqualified": return "Metric evidence not qualified — review activity, production and cycle evidence";
+    case "CompletionProofUnavailable": return "Completion proof unavailable — review shift completion";
+    case "CompletionIdentityMismatch": return "Completion identity mismatch — review the exact shift";
+    case "CompletionRevisionMismatch": return "Completion revision mismatch — review current evidence";
+    case "CompletionQuantityMismatch": return "Completion quantity mismatch — review production quantities";
+    case "CompletionReferenceTimeMismatch": return "Completion reference-time mismatch — review ideal cycle evidence";
+    default: return "Unrecognized qualification blocker — review shift evidence";
+  }
+}
+function validBlockers(value: unknown, count: number, matches: (b: CompletionBlocker) => boolean): boolean {
+  if (value == null) return true; // Older server: no detailed explanation available.
+  return Array.isArray(value) && value.length === count && value.every(b => b &&
+    ["code","machineId","siteId","businessDate","shiftId","startsAtUtc","endsAtUtc"].every(k => typeof b[k] === "string" && b[k].length > 0) &&
+    matches(b));
+}
+
 type Report = { siteId: string; from: string; through: string; expectedOccurrences: number;
   qualifiedOccurrences: number; availability: number | null; performance: number | null;
-  quality: number | null; oee: number | null; scope: string };
+  quality: number | null; oee: number | null; scope: string; blockers?: CompletionBlocker[] | null };
 export function HistoricalOeePanel({ rows, from, through }: { rows: readonly RangeRow[]; from: string; through: string }) {
   return <><SelectedWeightedOee rows={rows} from={from} through={through}/><HistoricalSiteOee rows={rows} from={from} through={through}/></>;
 }
@@ -93,7 +113,8 @@ function SelectedWeightedOee({ rows, from, through }: { rows: readonly RangeRow[
             [r.availability,r.performance,r.quality,r.oee].some(v => v !== null && (typeof v !== "number" || !Number.isFinite(v) || v < 0)) ||
             [r.availability,r.quality,r.oee].some(v => v !== null && v > 1) ||
             ((r.expectedOccurrences === 0 || r.qualifiedOccurrences !== r.expectedOccurrences) && [r.availability,r.performance,r.quality,r.oee].some(v => v !== null)) ||
-            (r.oee !== null && [r.availability,r.performance,r.quality].some(v => v === null)))
+            (r.oee !== null && [r.availability,r.performance,r.quality].some(v => v === null)) ||
+            (completion && !validBlockers(r.blockers, r.expectedOccurrences-r.qualifiedOccurrences, b => sources.some(s => s.machineId.toLowerCase() === b.machineId.toLowerCase() && s.siteId === b.siteId && s.businessDate === b.businessDate))))
           throw new Error("Historical response does not match selection or coverage");
         if (!controller.signal.aborted) setState({attempt,key,report:r});
       } catch (error) {
@@ -121,6 +142,7 @@ function SelectedWeightedOee({ rows, from, through }: { rows: readonly RangeRow[
       <p>{r.from} through {r.through}: {r.qualifiedOccurrences} of {r.expectedOccurrences} qualified shift occurrences.</p>
       <dl>{([["Availability",r.availability],["Performance",r.performance],["Quality",r.quality],["OEE",r.oee]] as const).map(([label,value]) =>
         <div key={label}><dt>{label}</dt><dd>{value === null ? (r.expectedOccurrences === 0 ? "Not scheduled" : "Unavailable") : (value*100).toFixed(2)+"%"}</dd></div>)}</dl>
+      {completion && !!r.blockers?.length && <ul aria-label="Completion blockers">{r.blockers.map((b,i) => <li key={i}>{b.siteId} · {b.machineId} · {b.businessDate} · {b.shiftId} ({b.startsAtUtc} — {b.endsAtUtc}): {blockerLabel(b.code)}</li>)}</ul>}
     </article>}
   </section>;
 }
