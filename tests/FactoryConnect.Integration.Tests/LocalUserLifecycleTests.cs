@@ -21,7 +21,7 @@ public sealed class LocalUserLifecycleTests
         await users.CreateAdminAsync("admin", original, ct);
         var admin = (await users.VerifyAsync("admin", original, ct))!.Value;
         await Assert.ThrowsAsync<InvalidOperationException>(() => users.CreateAdminAsync("other-admin", original, ct));
-        var id = await users.CreateAsync("supervisor", original, "Supervisor", ct);
+        var id = await users.CreateAsync(admin.Id, "supervisor", original, "Supervisor", ct);
         var first = (await users.VerifyAsync("supervisor", original, ct))!.Value;
         Assert.Equal(id, first.Id);
         Assert.True(await users.IsActiveAsync(id, "Supervisor", first.SessionVersion, ct));
@@ -40,5 +40,31 @@ public sealed class LocalUserLifecycleTests
         Assert.Equal(id, third.Id);
         Assert.True(await users.IsActiveAsync(id, "Supervisor", third.SessionVersion, ct));
         Assert.Equal(2, (await users.ListAsync(ct)).Count);
+        await using var audit = new SqlCommand("""
+            SELECT ActionCode, PreviousRole, NewRole, PreviousIsActive, NewIsActive
+            FROM dbo.AdministrationUserAudit
+            WHERE ActorUserId = @actor AND TargetUserId = @target
+            ORDER BY AuditId
+            """, connection);
+        audit.Parameters.AddWithValue("@actor", admin.Id);
+        audit.Parameters.AddWithValue("@target", id);
+        await using var reader = await audit.ExecuteReaderAsync(ct);
+        Assert.True(await reader.ReadAsync(ct));
+        Assert.Equal("UserCreated", reader.GetString(0));
+        Assert.True(reader.IsDBNull(1));
+        Assert.Equal("Supervisor", reader.GetString(2));
+        Assert.True(reader.GetBoolean(4));
+        Assert.True(await reader.ReadAsync(ct));
+        Assert.Equal("AccessChanged", reader.GetString(0));
+        Assert.Equal("Supervisor", reader.GetString(1));
+        Assert.Equal("Manager", reader.GetString(2));
+        Assert.True(reader.GetBoolean(3));
+        Assert.False(reader.GetBoolean(4));
+        Assert.True(await reader.ReadAsync(ct));
+        Assert.Equal("AccessChanged", reader.GetString(0));
+        Assert.True(await reader.ReadAsync(ct));
+        Assert.Equal("PasswordReset", reader.GetString(0));
+        for (var i = 1; i < 5; i++) Assert.True(reader.IsDBNull(i));
+        Assert.False(await reader.ReadAsync(ct));
     }
 }
