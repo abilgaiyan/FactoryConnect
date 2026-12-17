@@ -107,16 +107,29 @@ public sealed class ProductionLineOeeReader(
                 AggregateOeeCalculator.Calculate(group.Where(x => x.IsScheduled).Select(x => x.Operands).ToArray()))).ToArray();
     }
 
-    public async ValueTask<HistoricalSelectedOeeReport?> ReadHistoricalSelectedAsync(
-        ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken)
+    // Cap opt-in per-occurrence SQL qualification until a batched proof reader is available.
+    public const int MaxCompletionQualifiedMachineDays = 100;
+
+    public ValueTask<HistoricalSelectedOeeReport?> ReadHistoricalSelectedAsync(
+        ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken) =>
+        ReadSelectedAsync(query, false, cancellationToken);
+
+    public ValueTask<HistoricalSelectedOeeReport?> ReadCompletionQualifiedSelectedAsync(
+        ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken) =>
+        ReadSelectedAsync(query, true, cancellationToken);
+
+    private async ValueTask<HistoricalSelectedOeeReport?> ReadSelectedAsync(
+        ProductionDayShiftOperationalMetricQuery query, bool requireCompletion, CancellationToken cancellationToken)
     {
         ValidateHistoricalSelection(query);
+        if (requireCompletion && query.Sources.Count > MaxCompletionQualifiedMachineDays)
+            throw new ArgumentException("Completion-qualified reporting exceeds the machine-day limit.", nameof(query));
         var dates = query.Sources.Select(x => x.ProductionDayId.BusinessDate).Distinct().OrderBy(x => x).ToArray();
         if (dates.Length is < 1 or > 31 ||
             dates[^1].DayNumber - dates[0].DayNumber + 1 != dates.Length ||
             query.Sources.GroupBy(x => (x.Source, x.ProductionDayId.SiteId)).Any(g => g.Count() != dates.Length))
             throw new ArgumentException("Selected reporting requires complete source/day coverage across sites.", nameof(query));
-        var rows = await ReadOperandsAsync(query, cancellationToken);
+        var rows = await ReadOperandsAsync(query, cancellationToken, requireCompletion);
         if (rows.Count == 0) return null;
         return new HistoricalSelectedOeeReport(dates[0], dates[^1], rows.Count(x => x.IsScheduled),
             rows.Count(x => x.Operands is not null),

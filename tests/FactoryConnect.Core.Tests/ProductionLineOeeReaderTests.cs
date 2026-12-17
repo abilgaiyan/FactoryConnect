@@ -143,6 +143,12 @@ public sealed class ProductionLineOeeReaderTests
         Assert.Equal(2, (await reader.ReadHistoricalFactoryAsync(selection, default)).Count);
         var incomplete = new ProductionLineOeeReader(new Rows([row]), new AggregateOeeEvidenceReader(null!));
         Assert.Null(await incomplete.ReadHistoricalSelectedAsync(selection, default));
+        Assert.Null(await incomplete.ReadCompletionQualifiedSelectedAsync(selection, default));
+        var qualified = await reader.ReadCompletionQualifiedSelectedAsync(selection, default);
+        Assert.NotNull(qualified);
+        Assert.Equal(2, qualified.ExpectedOccurrences);
+        Assert.Equal(0, qualified.QualifiedOccurrences);
+        Assert.Null(qualified.Metrics.Oee);
         var duplicate = new ProductionLineOeeReader(new Rows([row, other, other]), new AggregateOeeEvidenceReader(null!));
         await Assert.ThrowsAsync<InvalidDataException>(() => duplicate.ReadHistoricalSelectedAsync(selection, default).AsTask());
     }
@@ -157,6 +163,7 @@ public sealed class ProductionLineOeeReaderTests
             [.. query.Sources, new ProductionDayShiftReportingSource(source, day)], query.ContextKey);
         var reader = new ProductionLineOeeReader(new Rows([]), new AggregateOeeEvidenceReader(null!));
         await Assert.ThrowsAsync<ArgumentException>(() => reader.ReadHistoricalSelectedAsync(selection, default).AsTask());
+        await Assert.ThrowsAsync<ArgumentException>(() => reader.ReadCompletionQualifiedSelectedAsync(selection, default).AsTask());
     }
 
     [Fact]
@@ -188,6 +195,12 @@ public sealed class ProductionLineOeeReaderTests
         var combined = await reader.ReadHistoricalSelectedAsync(selection, default);
         Assert.NotNull(combined);
         Assert.Equal(1, combined.ExpectedOccurrences);
+        var period = await reader.ReadCompletionQualifiedSelectedAsync(selection, default);
+        Assert.NotNull(period);
+        Assert.Equal(nextDay.BusinessDate, period.Through);
+        Assert.Equal(1, period.ExpectedOccurrences);
+        Assert.Equal(0, period.QualifiedOccurrences);
+        Assert.Null(period.Metrics.Oee);
     }
 
     [Fact]
@@ -210,6 +223,17 @@ public sealed class ProductionLineOeeReaderTests
         var selection = new ProductionDayShiftOperationalMetricQuery(
             [..query.Sources, new(otherSource, row.ProductionDayId)], query.ContextKey);
         Assert.Empty(await reader.ReadHistoricalMachinesAsync(selection, default));
+    }
+
+    [Fact]
+    public async Task CompletionQualifiedSelectionRejectsOversizedMachineDayRequest()
+    {
+        var (query, row) = Fixture();
+        var selections = Enumerable.Range(0, 101).Select(_ => new ProductionDayShiftReportingSource(
+            new OperationalMetricReportingSource(MachineId.New(), row.Source.ProcessorId), row.ProductionDayId));
+        var oversized = new ProductionDayShiftOperationalMetricQuery(selections, query.ContextKey);
+        var reader = new ProductionLineOeeReader(new Rows([]), new AggregateOeeEvidenceReader(null!));
+        await Assert.ThrowsAsync<ArgumentException>(() => reader.ReadCompletionQualifiedSelectedAsync(oversized, default).AsTask());
     }
 
     private sealed class CoveredRows(IReadOnlyList<ProductionDayShiftOperationalMetricReport> rows,

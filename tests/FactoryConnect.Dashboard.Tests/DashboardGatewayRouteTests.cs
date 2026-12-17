@@ -25,6 +25,8 @@ public sealed class DashboardGatewayRouteTests
         "/factoryconnect/api/reporting/v1/operational-metrics/production-lines/query")]
     [InlineData("/api/reporting/v1/operational-metrics/factories/query",
         "/factoryconnect/api/reporting/v1/operational-metrics/factories/query")]
+    [InlineData("/api/reporting/v1/operational-metrics/completion-qualified-selected/query",
+        "/factoryconnect/api/reporting/v1/operational-metrics/completion-qualified-selected/query")]
     [InlineData("/api/reporting/v1/operational-metrics/historical-factories/query",
         "/factoryconnect/api/reporting/v1/operational-metrics/historical-factories/query")]
     [InlineData("/api/reporting/v1/operational-metrics/historical-machines/query",

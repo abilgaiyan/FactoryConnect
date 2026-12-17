@@ -541,6 +541,7 @@ foreach (var relativePath in new[]
     "api/reporting/v1/operational-metrics/production-lines/query",
     "api/reporting/v1/operational-metrics/factories/query",
     "api/reporting/v1/operational-metrics/historical-selected/query",
+    "api/reporting/v1/operational-metrics/completion-qualified-selected/query",
     "api/reporting/v1/operational-metrics/historical-factories/query",
     "api/reporting/v1/operational-metrics/historical-machines/query",
     "api/reporting/v1/operational-metrics/completion-qualified-machines/query",
