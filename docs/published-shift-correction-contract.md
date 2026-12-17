@@ -24,3 +24,16 @@ One exact machine/shift, one approved declaration, unchanged production context.
 6. Add isolated SQL, processor, API and mounted UI acceptance before enabling any correction route. Production deployment requires separate authorization.
 
 This is a proposed contract, not proof that existing processors support replacement. No migration or runtime change is authorized by this document.
+
+## COR-02 implementation boundary
+
+Migration 065 adds a separate non-effective candidate lineage rooted in the original
+supervisor-authoritative publication. The original completion, qualification receipt,
+accepted quantities and source position remain unchanged. A candidate inherits the
+original production scope and stores its corrected operands, actor and reason. Its
+revision number is lineage-local, not an acquisition/quantity processing position.
+An active authenticated administrator is required at the trusted persistence boundary;
+no route or automatic candidate approval is introduced. Exact retries are no-ops,
+conflicting IDs and stale candidate heads are rejected. COR-03 must establish qualified
+replacement membership and effective-head transition before any quantity activation.
+The reporting performance qualification remains open.
