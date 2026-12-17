@@ -118,6 +118,36 @@ internal sealed class LocalUsers(string connectionString)
         return users;
     }
 
+    internal sealed record UserAuditEntry(long AuditId, DateTime OccurredAtUtc, Guid ActorUserId, Guid TargetUserId,
+        string ActionCode, string? PreviousRole, string? NewRole, bool? PreviousIsActive, bool? NewIsActive);
+
+    internal async Task<UserAuditEntry[]> ReadAuditAsync(Guid? targetUserId, long? beforeAuditId, int pageSize, CancellationToken ct)
+    {
+        if (pageSize is < 1 or > 100 || beforeAuditId is <= 0 || targetUserId == Guid.Empty)
+            throw new ArgumentException("Invalid audit page.");
+        var entries = new List<UserAuditEntry>();
+        await using var db = new SqlConnection(connectionString);
+        await db.OpenAsync(ct);
+        await using var cmd = new SqlCommand("""
+            SELECT TOP (@limit) AuditId, OccurredAtUtc, ActorUserId, TargetUserId, ActionCode,
+                PreviousRole, NewRole, PreviousIsActive, NewIsActive
+            FROM dbo.AdministrationUserAudit
+            WHERE (@target IS NULL OR TargetUserId = @target)
+                AND (@before IS NULL OR AuditId < @before)
+            ORDER BY AuditId DESC
+            """, db);
+        cmd.Parameters.Add("@limit", System.Data.SqlDbType.Int).Value = pageSize + 1;
+        cmd.Parameters.Add("@target", System.Data.SqlDbType.UniqueIdentifier).Value = (object?)targetUserId ?? DBNull.Value;
+        cmd.Parameters.Add("@before", System.Data.SqlDbType.BigInt).Value = (object?)beforeAuditId ?? DBNull.Value;
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            entries.Add(new UserAuditEntry(reader.GetInt64(0), DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc),
+                reader.GetGuid(2), reader.GetGuid(3), reader.GetString(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetString(6),
+                reader.IsDBNull(7) ? null : reader.GetBoolean(7), reader.IsDBNull(8) ? null : reader.GetBoolean(8)));
+        return entries.ToArray();
+    }
+
     internal async Task<Guid> CreateAsync(Guid actorId, string username, string password, string role, CancellationToken ct)
     {
         if (!ValidUsername(username) || password.Length is < 14 or > 256 ||
