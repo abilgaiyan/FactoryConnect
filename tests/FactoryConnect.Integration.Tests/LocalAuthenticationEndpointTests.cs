@@ -88,6 +88,17 @@ public sealed class LocalAuthenticationEndpointTests
         using var client = app.GetTestClient();
         using var list = await client.GetAsync("/api/auth/v1/users");
         Assert.Equal(expected, list.StatusCode);
+        using var audit = await client.GetAsync("/api/auth/v1/users/audit");
+        Assert.Equal(expected, audit.StatusCode);
+        if (role == "Administrator")
+        {
+            Assert.True(audit.Headers.CacheControl?.NoStore);
+            foreach (var query in new[] { "pageSize=0", "pageSize=101", "beforeAuditId=0", "targetUserId=00000000-0000-0000-0000-000000000000" })
+            {
+                using var invalid = await client.GetAsync("/api/auth/v1/users/audit?" + query);
+                Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+            }
+        }
         var id = Guid.NewGuid();
         foreach (var (method, path, action, body) in new (HttpMethod, string, string, object)[]
         {
