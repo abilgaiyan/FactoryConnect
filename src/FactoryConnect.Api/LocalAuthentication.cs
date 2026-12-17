@@ -120,6 +120,23 @@ internal static class LocalAuthentication
             catch (Microsoft.Data.SqlClient.SqlException) { return Results.Problem(statusCode: 503); }
         }).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
 
+        app.MapGet("/api/auth/v1/users/audit", async (Guid? targetUserId, long? beforeAuditId, int? pageSize, HttpContext http, IConfiguration config) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            var size = pageSize ?? 25;
+            if (size is < 1 or > 100 || beforeAuditId is <= 0 || targetUserId == Guid.Empty)
+                return Results.BadRequest(new { reason = "InvalidAuditPage" });
+            var connection = LocalUsers.ConnectionString(config);
+            if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503);
+            try
+            {
+                var rows = await new LocalUsers(connection).ReadAuditAsync(targetUserId, beforeAuditId, size, http.RequestAborted);
+                var items = rows.Take(size).ToArray();
+                return Results.Ok(new { items, nextBeforeAuditId = rows.Length > size ? (long?)items[^1].AuditId : null });
+            }
+            catch (Microsoft.Data.SqlClient.SqlException) { return Results.Problem(statusCode: 503); }
+        }).RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+
         app.MapPost("/api/auth/v1/users", async (CreateUserRequest request, HttpContext http, IConfiguration config) =>
         {
             http.Response.Headers.CacheControl = "no-store";
