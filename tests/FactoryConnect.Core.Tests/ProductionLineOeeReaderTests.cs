@@ -201,6 +201,7 @@ public sealed class ProductionLineOeeReaderTests
         Assert.Equal(1, period.ExpectedOccurrences);
         Assert.Equal(0, period.QualifiedOccurrences);
         Assert.Null(period.Metrics.Oee);
+        Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<OeeOccurrenceBlocker>>(period.Blockers));
     }
 
     [Fact]
@@ -234,6 +235,24 @@ public sealed class ProductionLineOeeReaderTests
         var oversized = new ProductionDayShiftOperationalMetricQuery(selections, query.ContextKey);
         var reader = new ProductionLineOeeReader(new Rows([]), new AggregateOeeEvidenceReader(null!));
         await Assert.ThrowsAsync<ArgumentException>(() => reader.ReadCompletionQualifiedSelectedAsync(oversized, default).AsTask());
+    }
+
+    [Fact]
+    public async Task CompletionBlockerRetainsExactMissingProjectionIdentity()
+    {
+        var (query, row) = Fixture();
+        var reader = new ProductionLineOeeReader(new Rows([row]), new AggregateOeeEvidenceReader(null!));
+        var daily = Assert.Single(await reader.ReadCompletionQualifiedMachinesAsync(query, default));
+        var blocker = Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<OeeOccurrenceBlocker>>(daily.Blockers));
+        Assert.Equal("MetricProjectionUnavailable", blocker.Code);
+        Assert.Equal(row.Source, blocker.Source);
+        Assert.Equal(row.ProductionDayId, blocker.ProductionDayId);
+        Assert.Equal(row.ShiftOccurrenceId, blocker.ShiftOccurrenceId);
+        Assert.Null(daily.Metrics.Oee);
+        var period = await reader.ReadCompletionQualifiedSelectedAsync(query, default);
+        Assert.NotNull(period);
+        Assert.Equal(blocker, Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<OeeOccurrenceBlocker>>(period.Blockers)));
+        Assert.Null(Assert.Single(await reader.ReadHistoricalMachinesAsync(query, default)).Blockers);
     }
 
     private sealed class CoveredRows(IReadOnlyList<ProductionDayShiftOperationalMetricReport> rows,
