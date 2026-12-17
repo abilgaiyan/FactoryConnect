@@ -2,6 +2,26 @@ import { useEffect, useState } from "react";
 import type { DashboardRuntimeSource } from "../application/runtime-configuration.ts";
 import { isProductionDaySelection } from "../application/production-day-reporting.ts";
 
+type CompletionBlocker = { code: string; machineId: string; siteId: string; businessDate: string; shiftId: string; startsAtUtc: string; endsAtUtc: string };
+function blockerLabel(code: string): string {
+  switch (code) {
+    case "MetricProjectionUnavailable": return "Metric projection unavailable — review shift reporting evidence";
+    case "MetricEvidenceUnqualified": return "Metric evidence not qualified — review activity, production and cycle evidence";
+    case "CompletionProofUnavailable": return "Completion proof unavailable — review shift completion";
+    case "CompletionIdentityMismatch": return "Completion identity mismatch — review the exact shift";
+    case "CompletionRevisionMismatch": return "Completion revision mismatch — review current evidence";
+    case "CompletionQuantityMismatch": return "Completion quantity mismatch — review production quantities";
+    case "CompletionReferenceTimeMismatch": return "Completion reference-time mismatch — review ideal cycle evidence";
+    default: return "Unrecognized qualification blocker — review shift evidence";
+  }
+}
+function validBlockers(value: unknown, count: number, matches: (b: CompletionBlocker) => boolean): boolean {
+  if (value == null) return true; // Older server: no detailed explanation available.
+  return Array.isArray(value) && value.length === count && value.every(b => b &&
+    ["code","machineId","siteId","businessDate","shiftId","startsAtUtc","endsAtUtc"].every(k => typeof b[k] === "string" && b[k].length > 0) &&
+    matches(b));
+}
+
 type QualifiedDay = {
   siteId: string;
   machineId: string;
@@ -14,6 +34,7 @@ type QualifiedDay = {
   performance: number | null;
   quality: number | null;
   oee: number | null;
+  blockers?: CompletionBlocker[] | null;
 };
 
 const identity = (siteId: string, machineId: string) => JSON.stringify([siteId, machineId.toLowerCase()]);
@@ -38,7 +59,8 @@ export function validateQualifiedDays(value: unknown, day: string, sources: read
       !validRatio(row.quality, true) || !validRatio(row.oee, true) ||
       ((row.expectedOccurrences === 0 || row.qualifiedOccurrences !== row.expectedOccurrences) &&
         [row.availability, row.performance, row.quality, row.oee].some(v => v !== null)) ||
-      (row.oee !== null && [row.availability, row.performance, row.quality].some(v => v === null)))
+      (row.oee !== null && [row.availability, row.performance, row.quality].some(v => v === null)) ||
+      (scope === "selected-completed-machines" && !validBlockers(row.blockers, row.expectedOccurrences-row.qualifiedOccurrences, b => identity(b.siteId,b.machineId) === key && b.businessDate === day)))
       throw new Error("Shift qualification response does not match the selected day or coverage.");
     seen.add(key);
   }
@@ -110,7 +132,8 @@ export function ProductionDayShiftQualification({ productionDay, sources, fetchI
           <td>{row.qualifiedOccurrences} / {row.expectedOccurrences}</td>
           <td>{row.expectedOccurrences === 0 ? "Not scheduled" : row.qualifiedOccurrences !== row.expectedOccurrences ? active?.completion ? "Unavailable — completion or canonical shift evidence incomplete" : "Unavailable — required shift evidence incomplete" :
             row.oee === null ? "Unavailable — qualified shifts have no calculable OEE" :
-              (row.oee * 100).toFixed(2) + "%"}</td>
+              (row.oee * 100).toFixed(2) + "%"}
+            {active?.completion && !!row.blockers?.length && <ul aria-label="Completion blockers">{row.blockers.map((b,i) => <li key={i}>{b.shiftId} ({b.startsAtUtc} — {b.endsAtUtc}): {blockerLabel(b.code)}</li>)}</ul>}</td>
         </tr>;
       })}</tbody>
     </table>}
