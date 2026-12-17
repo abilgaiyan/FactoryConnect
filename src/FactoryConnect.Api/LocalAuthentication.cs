@@ -124,16 +124,18 @@ internal static class LocalAuthentication
         {
             http.Response.Headers.CacheControl = "no-store";
             if (http.Request.Headers["X-FC-Request"] != "create-user" ||
-                request.Username is null || request.Password is null || request.Role is null)
+                request.Username is null || request.Password is null || request.Role is null ||
+                !Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var actorId))
                 return Results.BadRequest();
             var connection = LocalUsers.ConnectionString(config);
             if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503);
             try
             {
-                var id = await new LocalUsers(connection).CreateAsync(request.Username, request.Password, request.Role, http.RequestAborted);
+                var id = await new LocalUsers(connection).CreateAsync(actorId, request.Username, request.Password, request.Role, http.RequestAborted);
                 return Results.Ok(new { userId = id });
             }
             catch (ArgumentException) { return Results.BadRequest(new { reason = "InvalidUser" }); }
+            catch (InvalidOperationException) { return Results.Conflict(new { reason = "AdministratorAccessChanged" }); }
             catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 2601 or 2627)
             { return Results.Conflict(new { reason = "UsernameExists" }); }
             catch (Microsoft.Data.SqlClient.SqlException) { return Results.Problem(statusCode: 503); }

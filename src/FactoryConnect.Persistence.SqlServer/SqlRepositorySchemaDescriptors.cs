@@ -89,7 +89,7 @@ internal static class SqlRepositorySchemaDescriptors
                     ["Source", "Address"])] }
             : table), LocalUser(), PartMaster(), OperationMaster(), SupervisorCycleReview(), SupervisorCycleDefaultSnapshot(), SupervisorCompletionEvidence(), AdministrationRole(), AdministrationPermission(), AdministrationRolePermission(), AdministrationUserRole(), AdministrationAudit(), AdministrationUserMachine(), OrganizationCompany(), OrganizationSite(), OrganizationDepartment(), OrganizationProductionLine(), OrganizationMachine(), OrganizationAudit(), AdministrationMachineAudit(), PlanningScheduleRevision()]);
 
-    public static SqlSchemaDescriptor Current { get; } = new(
+    private static SqlSchemaDescriptor Post063 { get; } = new(
         Post062.Tables.Select(table => (table.Name == new SqlObjectName("dbo", "OperationalMetricProjection") || table.Name == new SqlObjectName("dbo", "OperationalMetricPublicationResultArchive"))
             ? table with { CheckConstraints = [.. table.CheckConstraints.Select(check => check.Name switch
                 {
@@ -100,6 +100,24 @@ internal static class SqlRepositorySchemaDescriptors
                     _ => check
                 })] }
             : table).ToImmutableArray());
+
+    public static SqlSchemaDescriptor Current { get; } = new([.. Post063.Tables, AdministrationUserAudit()]);
+
+    private static SqlTableDescriptor AdministrationUserAudit() => Table("AdministrationUserAudit",
+        columns: [IdentityBigInt("AuditId"),
+            new("OccurredAtUtc", "datetime2", null, null, 7, false, null, null),
+            Column("ActorUserId", "uniqueidentifier"),
+            Column("TargetUserId", "uniqueidentifier"),
+            Column("ActionCode", "nvarchar", 32, collation: BinaryCollation),
+            Column("PreviousRole", "nvarchar", 32, isNullable: true, collation: BinaryCollation),
+            Column("NewRole", "nvarchar", 32, isNullable: true, collation: BinaryCollation),
+            Column("PreviousIsActive", "bit", isNullable: true),
+            Column("NewIsActive", "bit", isNullable: true)],
+        primaryKey: PrimaryKey("PK_AdministrationUserAudit", "AuditId"),
+        foreignKeys: [ForeignKey("FK_AdministrationUserAudit_Actor", ["ActorUserId"], "LocalUser", ["UserId"]),
+            ForeignKey("FK_AdministrationUserAudit_Target", ["TargetUserId"], "LocalUser", ["UserId"])],
+        checks: [Check("CK_AdministrationUserAudit_Action", "([ActionCode]=N'UserCreated' AND [PreviousRole] IS NULL AND [PreviousIsActive] IS NULL AND [NewRole] IS NOT NULL AND [NewIsActive] IS NOT NULL OR [ActionCode]=N'AccessChanged' AND [PreviousRole] IS NOT NULL AND [PreviousIsActive] IS NOT NULL AND [NewRole] IS NOT NULL AND [NewIsActive] IS NOT NULL OR [ActionCode]=N'PasswordReset' AND [PreviousRole] IS NULL AND [PreviousIsActive] IS NULL AND [NewRole] IS NULL AND [NewIsActive] IS NULL)")],
+        indexes: [DescendingAuditIndex("IX_AdministrationUserAudit_Target", ["TargetUserId", "AuditId"])]);
 
     private static SqlTableDescriptor PlanningScheduleRevision() => Table("PlanningScheduleRevision",
         columns: [Column("RevisionId", "uniqueidentifier"),

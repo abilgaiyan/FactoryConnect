@@ -13,6 +13,7 @@ internal static class SqlRepositorySchemaAuthority
         Table("AdministrationPermission"),
         Table("AdministrationRole"),
         Table("AdministrationRolePermission"),
+        Table("AdministrationUserAudit"),
         Table("AdministrationUserMachine"),
         Table("AdministrationUserRole"),
         Table("OrganizationAudit"),

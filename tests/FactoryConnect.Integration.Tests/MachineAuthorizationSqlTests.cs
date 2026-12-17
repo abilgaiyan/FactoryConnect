@@ -25,7 +25,7 @@ public sealed class MachineAuthorizationSqlTests
         const string password = "Acceptance-test-password-1";
         await users.CreateAdminAsync("admin", password, ct);
         var admin = (await users.VerifyAsync("admin", password, ct))!.Value;
-        await users.CreateAsync("supervisor", password, "Supervisor", ct);
+        await users.CreateAsync(admin.Id, "supervisor", password, "Supervisor", ct);
         var supervisor = (await users.VerifyAsync("supervisor", password, ct))!.Value;
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
