@@ -188,9 +188,15 @@ test("production-day overview modules use only the exact approved dependency set
 
     for (const dependency of imports) {
       assert.ok(
-        allowedDependencies.has(dependency),
+        allowedDependencies.has(dependency) ||
+          (modulePath === "src/application/OeeExplanation.ts" && dependency === "./metric-evidence-next-action.ts"),
         `${modulePath} imports disallowed production-day overview dependency ${dependency}`,
       );
     }
   }
+
+  // The newly approved explanation helper is a dependency-free leaf, not a new reporting authority.
+  const helper = fs.readFileSync(new URL("../src/application/metric-evidence-next-action.ts", import.meta.url), "utf8");
+  assert.deepEqual([...helper.matchAll(/from\s+["']([^"']+)["']/g)].map(match => match[1]), []);
+  assert.doesNotMatch(helper, /\bimport\s*(?:\(|["'])/);
 });

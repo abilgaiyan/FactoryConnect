@@ -137,7 +137,11 @@ test("production Shift Performance composition keeps the frozen dependency direc
   );
   assert.deepEqual(
     await sourceImports("src/presentation/ShiftPerformanceOverviewView.tsx"),
-    ["react", "./ManagementProductionReport.tsx", "./ProductionLineOeePanel.tsx", "./SupervisorDemoOee.tsx", "./date-formatting.ts", "./shift-performance-model.ts", "./shift-performance-view-formatting.ts"],
+    ["react", "./ManagementProductionReport.tsx", "./ProductionLineOeePanel.tsx", "./SupervisorDemoOee.tsx", "./date-formatting.ts", "./shift-performance-model.ts", "../application/metric-evidence-next-action.ts", "./shift-performance-view-formatting.ts"],
+  );
+  assert.deepEqual(
+    await sourceImports("src/application/metric-evidence-next-action.ts"),
+    [],
   );
   assert.deepEqual(
     await sourceImports("src/presentation/ShiftPerformancePageStateView.tsx"),
