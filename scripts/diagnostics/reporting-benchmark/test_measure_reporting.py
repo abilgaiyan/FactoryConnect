@@ -1,0 +1,150 @@
+import contextlib
+import http.server
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+import measure_reporting as bench
+
+
+class BenchmarkTests(unittest.TestCase):
+    def test_loopback_rejects_remote_or_ambiguous_targets(self):
+        self.assertEqual(("127.0.0.1", 5001), bench.loopback_origin("http://127.0.0.1:5001"))
+        self.assertEqual(("::1", 5001), bench.loopback_origin("http://[::1]:5001/"))
+        for origin in ("http://example.com:5001", "https://127.0.0.1:5001",
+                       "http://localhost:5001", "http://127.0.0.1:5001/api",
+                       "http://user@127.0.0.1:5001", "http://127.0.0.1:5001?q=1",
+                       "http://127.0.0.1", "http://127.0.0.1:0"):
+            with self.subTest(origin=origin), self.assertRaises(ValueError):
+                bench.loopback_origin(origin)
+
+    def test_exact_semantic_fingerprint(self):
+        first = b'{"v":123456789012345678901234567890.10,"items":[null,true,0]}'
+        same = b'{"items":[null,true,0.00],"v":123456789012345678901234567890.1}'
+        self.assertEqual(bench.semantic_digest(first), bench.semantic_digest(same))
+        for other in (
+            b'{"v":123456789012345678901234567890.11,"items":[null,true,0]}',
+            b'{"v":123456789012345678901234567890.1,"items":[null,1,0]}',
+            b'{"v":123456789012345678901234567890.1,"items":[true,null,0]}',
+            b'{"v":123456789012345678901234567890.1,"items":[0,true,0]}',
+        ):
+            self.assertNotEqual(bench.semantic_digest(first), bench.semantic_digest(other))
+        for invalid in (b'{"a":1,"a":2}', b'[NaN]', b'42'):
+            with self.assertRaises(ValueError):
+                bench.semantic_digest(invalid)
+
+    def test_percentile_warmup_and_failure_rules(self):
+        warmup = {"warmup": True, "elapsedMs": 10000, "semanticSha256": "x"}
+        samples = [warmup] + [
+            {"warmup": False, "elapsedMs": i, "semanticSha256": "x"} for i in range(1, 21)
+        ]
+        summary = bench.summarize(samples, 20)
+        self.assertEqual(19, summary["p95Ms"])
+        self.assertTrue(summary["latencyPassed"])
+        self.assertFalse(bench.summarize(samples, 19)["latencyPassed"])
+        self.assertIsNone(bench.summarize(samples[:-1], 20)["latencyPassed"])
+        self.assertIsNone(bench.summarize(samples, None)["latencyPassed"])
+        samples[-1]["semanticSha256"] = "different"
+        self.assertFalse(bench.summarize(samples, 20)["stable"])
+        samples[-1] = {"warmup": False, "error": "non-200", "elapsedMs": 1}
+        self.assertFalse(bench.summarize(samples, 20)["allSucceeded"])
+
+    def test_baseline_requires_exact_payload_and_stable_responses(self):
+        baseline = {"scenario": "factory-oee", "requestSha256": "req",
+                    "summary": {"stable": True, "allSucceeded": True, "semanticSha256": "A"}}
+        self.assertTrue(bench.compare_baseline(baseline, baseline))
+        self.assertFalse(bench.compare_baseline({**baseline, "summary": {"stable": True, "semanticSha256": "B"}}, baseline))
+        with self.assertRaises(ValueError):
+            bench.compare_baseline({**baseline, "requestSha256": "other"}, baseline)
+        with self.assertRaises(ValueError):
+            bench.compare_baseline(baseline, {**baseline, "summary": {"stable": False}})
+
+    def test_cli_stable_run_and_baseline_preflight(self):
+        def fake_measure(host, port, endpoint, request, cookie, timeout, destination, index, warmup):
+            return {"index": index, "warmup": warmup, "traceId": str(index),
+                    "status": 200, "elapsedMs": 10, "semanticSha256": "equal"}
+
+        with tempfile.TemporaryDirectory() as folder:
+            parent = Path(folder)
+            request = parent / "input.json"
+            request.write_bytes(b'{"sources":[]}')
+            args = [
+                "--origin", "http://127.0.0.1:5001", "--scenario", "factory-oee",
+                "--request", str(request), "--samples", "20", "--warmups", "1",
+                "--commit", "test", "--database-label", "disposable-test", "--confirm-disposable",
+            ]
+            with patch.dict(os.environ, {"FC_REPORT_BENCH_SESSION": ""}), \
+                    patch.object(bench, "measure", side_effect=fake_measure) as measure, \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                baseline = parent / "baseline"
+                self.assertEqual(0, bench.main(args + ["--output", str(baseline)]))
+                self.assertEqual(21, measure.call_count)
+                record = json.loads((baseline / "summary.json").read_text())
+                self.assertTrue(record["summary"]["latencyPassed"])
+                candidate = parent / "candidate"
+                baseline_args = ["--baseline", str(baseline / "summary.json")]
+                self.assertEqual(0, bench.main(args + baseline_args + ["--output", str(candidate)]))
+                self.assertTrue(json.loads((candidate / "summary.json").read_text())["baselineEquivalent"])
+                request.write_bytes(b'{ "sources": [] }')
+                before = measure.call_count
+                refused = parent / "refused"
+                self.assertEqual(2, bench.main(args + baseline_args + ["--output", str(refused)]))
+                self.assertEqual(before, measure.call_count)
+                self.assertFalse(refused.exists())
+
+    def test_loopback_http_capture_and_no_redirect_or_secret_persistence(self):
+        calls = []
+        responses = [(200, b'[{"oee":null}]'), (302, b"cookie-sample")]
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                calls.append((self.path, self.headers.get("Cookie"), self.headers.get("traceparent"),
+                              self.rfile.read(int(self.headers["Content-Length"]))))
+                status, body = responses.pop(0)
+                self.send_response(status)
+                if status == 302:
+                    self.send_header("Location", "http://127.0.0.1:1/other")
+                self.end_headers()
+                self.wfile.write(body)
+
+        with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory() as folder:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                parent = Path(folder)
+                request = parent / "input.json"
+                request.write_bytes(b'{"sources":[]}')
+                output = parent / "result"
+                with patch.dict(os.environ, {"FC_REPORT_BENCH_SESSION": "cookie-sample"}), contextlib.redirect_stdout(io.StringIO()):
+                    result = bench.main([
+                        "--origin", f"http://127.0.0.1:{server.server_port}", "--scenario", "factory-oee",
+                        "--request", str(request), "--output", str(output), "--samples", "3", "--warmups", "0",
+                        "--commit", "test", "--database-label", "disposable-test", "--confirm-disposable",
+                    ])
+                self.assertEqual(1, result)
+                self.assertEqual(2, len(calls))
+                self.assertEqual(bench.PREFIX + "factories/query", calls[0][0])
+                self.assertEqual("fc1.session=cookie-sample", calls[0][1])
+                self.assertEqual(request.read_bytes(), calls[0][3])
+                evidence = (output / "summary.json").read_text()
+                summary = json.loads(evidence)
+                self.assertIn(summary["samples"][0]["traceId"], calls[0][2])
+                self.assertFalse(summary["summary"]["allSucceeded"])
+                self.assertEqual(302, summary["samples"][1]["status"])
+                self.assertEqual(b'[{"oee":null}]', (output / "response-001.json").read_bytes())
+                self.assertFalse((output / "response-002.json").exists())
+                self.assertNotIn("cookie-sample", evidence)
+            finally:
+                server.shutdown()
+                thread.join()
+
+
+if __name__ == "__main__":
+    unittest.main()

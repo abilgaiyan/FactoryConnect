@@ -1,0 +1,107 @@
+# FC-PERF-01: fixed-state local reporting qualification
+
+The December 16 handover reported Factory OEE for two machines and one day at
+154 seconds and 425 full-history reads, plus downtime timeouts. PRs #530–532
+batch exact, revision-consistent evidence; #540 adds an opt-in completion-qualified
+period report. No real-data latency improvement is established by those merges.
+
+This diagnostic runner performs serial HTTP queries using Python 3.10+ standard
+library only. It makes no SQL connection, starts no services, performs no
+migration and never changes reporting timeout configuration. It has no production
+mode. It accepts only a literal loopback HTTP origin and explicitly allowlisted
+reporting POST queries; redirects are not followed. The operator must independently
+verify that the local API/gateway is connected to a disposable restored developer
+database. A loopback address and a database label do NOT prove the actual backend
+target. Do not run against a gateway forwarding to Gajra or any production database.
+
+## Fixed-state preflight
+
+1. On the developer machine, verify the running executable commit, SQL instance
+   and catalog, database restore identity, migration ledger, machine/processor
+   bindings, and effective configuration. Use separate equivalent disposable
+   clones for baseline/candidate. No production SQL or service changes.
+2. Keep acquisition and processing stopped for this exact-response comparison.
+   Start only the local reporting API (or Dashboard forwarding to that API).
+   Capture server logs with reporting timing enabled and Information level for
+   FactoryConnect.Reporting.Timing. See gg003-multi-shift-reporting.md for
+   environment and stable-cut validation details.
+3. Recover the original two-machine, one-day Factory OEE request body from
+   local browser Network or saved captures. Use actual commissioned machine,
+   processor, site and business-date identities. Save ONLY the JSON request
+   body; never save cookies or Authorization headers. Use the same bytes for
+   both runs. The factory-oee scenario uses the existing
+   /api/reporting/v1/operational-metrics/factories/query route; verify the
+   original capture used that exact route. If it did not, do not claim an
+   identical reproduction. The factory-downtime scenario uses
+   historical-factories-downtime/query; recover its own request and output.
+   The three individual-machine scenarios use shifts/query, production-days/query
+   and historical-machines-downtime/query respectively. Preserve selection,
+   filtering, pagination and revision identities.
+4. Use a private evidence folder outside the checkout. Reports may contain
+   confidential factory information. Set appropriate filesystem permissions.
+   If local authentication is required, use the existing authorized local
+   developer session cookie value (fc1.session) in the process environment
+   variable FC_REPORT_BENCH_SESSION. Do not put it on the command line, in
+   request JSON, or share it. Close/unset it after the local runs.
+
+## Run on the developer machine (PowerShell)
+
+From repository root, use actual local port, commit, and disposable clone label
+in place of the example values. Use a new output directory for each run; parent
+directory must already exist.
+
+```powershell
+# From the verified candidate checkout. The running API must match this HEAD.
+$commit = git rev-parse HEAD
+python scripts/diagnostics/reporting-benchmark/measure_reporting.py `
+  --origin http://127.0.0.1:5001 --scenario factory-oee `
+  --request F:\FCPerf\factory-oee-request.json `
+  --output F:\FCPerf\candidate-smoke --commit $commit `
+  --database-label FactoryConnect_V1_Perf_Candidate --confirm-disposable `
+  --warmups 1 --samples 3
+```
+
+Repeat for factory-downtime and its captured body. A 3-sample run is a smoke
+test, not P95 qualification. Run 20 measured samples plus warm-up for latency
+acceptance. Use --baseline F:\FCPerf\baseline\summary.json on the candidate
+run to compare against a successful fixed-state baseline captured using this
+same runner and exact request bytes. The runner can be copied separately to
+an older checkout for the baseline without rebuilding the old application.
+Confirm matched hardware, cache conditions, clone contents, service builds
+and workload; the supplied commit and database label are operator attestations.
+
+Each run saves request.json, successful response bodies and summary.json
+containing monotonic client request elapsed milliseconds (including body
+transfer), UTC times, response and structural SHA-256 fingerprints, W3C trace
+IDs, nearest-rank P95 of measured successful responses and target result.
+JSON canonical comparison ignores object property order and equivalent decimal
+spellings, preserves arbitrary decimal precision, null/zero, booleans, array
+order and all returned fields; it is not a substitute for validating report
+scope and numerical correctness. A changed response even during warmup fails
+fixed-state equivalence. Failures stop the run, and non-200 bodies are not
+persisted. The socket timeout is not an overall wall-clock deadline.
+
+Exit 0 means stable complete samples and no evaluated target/equivalence
+failure. A smoke or no-target run has latencyPassed=null, NOT performance PASS.
+Exit 1 indicates failed HTTP/response, unstable results, failed target or
+baseline mismatch. Exit 2 is refusal or incomplete local setup. A factory
+downtime latency target has not yet been agreed, so only timings are recorded.
+Factory OEE target is under 5000 ms; individual shift/day/downtime under 1000 ms.
+Only apply these to the specified roadmap workloads, not arbitrary queries.
+
+Use each sample trace ID in the server logs to compare started
+containment.publication.verify, historical.read.validate and historical.sql.execute
+spans (count only started spans; retries must remain visible). Verify the
+actual incoming trace ID reaches the API; if a gateway replaces it, correlate
+using server request logs instead. Record full-history read counts with the
+same instrumentation used for the original 425-read measurement, rather than
+equating all SQL commands or all spans with full-history loads. Capture server
+request duration, SQL command/row counts, SQL waits/blocking, transaction
+duration and CPU/memory separately. Do not sum overlapping nested spans.
+If original comparable evidence is missing, mark comparison unqualified.
+
+Concurrent acquisition/reporting is a separate controlled clone experiment:
+do not apply fixed-state response equality to advancing source cuts. Verify
+durable checkpoint progress, reporting correctness, contention and recovery
+independently. This runner does not qualify production, automatically verify
+database identity, or reproduce the Gajra-sized workload in CI.

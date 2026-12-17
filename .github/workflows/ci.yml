@@ -17,6 +17,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Verify reporting benchmark safeguards
+        run: python3 -m unittest discover -s scripts/diagnostics/reporting-benchmark -v
+
       - name: Verify Edge restart and absent recovery conformance
         shell: pwsh
         run: ./tests/deployment/Invoke-EdgeRestartConformance.ps1
