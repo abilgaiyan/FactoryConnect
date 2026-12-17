@@ -77,3 +77,23 @@ membership across a paired immutable reporting cut, verify affected shift/day an
 historical OEE results, and require separately authorized activation. The initial
 review policy uses a distinct active administrator, with no correction API
 exposed. Gajra reporting performance qualification remains open.
+
+## COR-03C — Paired-cut membership qualification
+
+An isolated reader binds a specified durable preparation to the caller's exact
+completed aggregation/reference-time pair. It reuses the original frozen
+supervisor standard proof and requires complete, resolved quantity and
+reference-time membership for the production day. The candidate replaces one
+population's complete good/rejected/ideal-duration operands in the shadow
+membership; all other day members retain their original identity and operands.
+Missing, mismatched, unresolved or duplicated membership fails closed.
+The original source identities remain stable, and no candidate metric input,
+outcome revision, aggregate, or activation is written. Historical preparations
+can be replayed by exact identity and pair without consulting the latest head.
+
+The SQL regression converges the real original reference-time authority, includes
+an unaffected second shift (100 pieces, 3000 ideal seconds), and checks the original
+500 / 600 shift/day quantities against prospective 480 / 580, along with ideal
+seconds 25000 / 28000 against 21600 / 24600. The canonical shift/day aggregate
+and reference-time cut remain unchanged. This is paired membership qualification,
+not final reporting/OEE qualification or activation.

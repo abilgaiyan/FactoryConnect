@@ -26,9 +26,12 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
         var line = new ProductionLineId("COR02-LINE");
         var occurrence = new ShiftOccurrenceId(day.SiteId, new ShiftScheduleAssignmentId("assignment"),
             new ShiftId("shift"), start, start.AddHours(8));
+        var otherOccurrence = new ShiftOccurrenceId(day.SiteId, occurrence.ShiftScheduleAssignmentId,
+            new ShiftId("shift-2"), occurrence.EndsAtUtc, occurrence.EndsAtUtc.AddHours(8));
         var roster = new MachineShiftOccurrenceRoster(new MachineId(machine), line, day,
             new MachineShiftOccurrenceRosterRevision(1),
-            [new MachineShiftOccurrenceOwnership(new MachineId(machine), line, occurrence, day)]);
+            [new MachineShiftOccurrenceOwnership(new MachineId(machine), line, occurrence, day),
+             new MachineShiftOccurrenceOwnership(new MachineId(machine), line, otherOccurrence, day)]);
         await new SqlServerMachineShiftOccurrenceRosterStore(database.ConnectionString)
             .CommitAsync(new MachineShiftOccurrenceRosterCommit(null, roster), CancellationToken.None);
         await using (var setup = new SqlCommand("""
@@ -100,6 +103,17 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
             inputs.Add(await inputStore.AppendAsync(new DurableMetricInputAppend(stream,
                 fact with { ShiftScheduleAssignmentId = occurrence.ShiftScheduleAssignmentId }, occurrence, day),
                 CancellationToken.None));
+        var otherQuantity = quantity with
+        {
+            Id = new ProductionQuantityEvidenceId("cor03-unaffected"),
+            ShiftId = otherOccurrence.ShiftId, PartId = new PartId("OTHER-PART"),
+            OccurredAtUtc = otherOccurrence.EndsAtUtc.AddTicks(-1),
+            PartCountIncrement = 100, GoodQuantity = 90, RejectedQuantity = 10
+        };
+        foreach (var fact in DurableMetricInputFactDeriver.Derive([], [otherQuantity]))
+            inputs.Add(await inputStore.AppendAsync(new DurableMetricInputAppend(stream,
+                fact with { ShiftScheduleAssignmentId = otherOccurrence.ShiftScheduleAssignmentId }, otherOccurrence, day),
+                CancellationToken.None));
         var processor = new MetricAggregationProcessorId("COR03-preview");
         var checkpoint = new MetricAggregationCheckpoint(processor, stream, inputs[^1].Position);
         var aggregateStore = new SqlServerMetricAggregationStore(database.ConnectionString);
@@ -160,6 +174,43 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
         Assert.Equal(51157, (await Assert.ThrowsAsync<SqlException>(() =>
             preparations.PrepareAsync(prepare with { PreparationId = Guid.NewGuid() }))).Number);
 
+        // A preparation alone is not a completed paired-cut qualification.
+        var paired = new SqlServerSupervisorReplacementPairedCutReader(database.ConnectionString);
+        var emptyCut = new ProductionReferenceTimePublicationCut(checkpoint, ProductionReferenceTimeAuthorityRevision.Empty);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => paired.ReadAsync(prepare.PreparationId, emptyCut));
+        var standards = new SqlServerProductionStandardAuthority(database.ConnectionString);
+        var standardCut = await standards.ReadCurrentCutAsync();
+        await standards.PublishAsync(new ProductionStandardVersion
+        {
+            VersionId = "cor03-unaffected-standard", SourceReference = "approved-other-standard",
+            CompanyId = otherQuantity.CompanyId, SiteId = otherQuantity.SiteId, MachineId = otherQuantity.MachineId,
+            PartId = new PartId("OTHER-PART"), OperationId = new OperationId("OP"),
+            SecondsPerUnit = 30m, EffectiveFromUtc = otherOccurrence.StartsAtUtc,
+            EffectiveToUtc = otherOccurrence.EndsAtUtc, PublishedRevision = standardCut.Revision + 1
+        });
+        var completedTransition = await new SqlServerProductionReferenceTimeConvergenceCoordinator(database.ConnectionString)
+            .ConvergeAsync(checkpoint, new MachineId(machine), null);
+        Assert.True(completedTransition.IsCompleted);
+        var referenceRevision = completedTransition.CompletedReferenceTimeRevision
+            ?? throw new InvalidDataException("Missing completed original reference-time revision.");
+        var exactPair = new ProductionReferenceTimePublicationCut(checkpoint, referenceRevision);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => paired.ReadAsync(prepare.PreparationId, emptyCut));
+
+        var pairedPreview = await paired.ReadAsync(prepare.PreparationId, exactPair);
+        Assert.Equal(exactPair, pairedPreview.Cut);
+        Assert.Equal(new SupervisorReplacementCutTotals(450, 50, 25000m), pairedPreview.OriginalShift);
+        Assert.Equal(new SupervisorReplacementCutTotals(460, 20, 21600m), pairedPreview.ProspectiveShift);
+        Assert.Equal(new SupervisorReplacementCutTotals(540, 60, 28000m), pairedPreview.OriginalDay);
+        Assert.Equal(new SupervisorReplacementCutTotals(550, 30, 24600m), pairedPreview.ProspectiveDay);
+        Assert.Equal(600L, pairedPreview.OriginalDay.Produced);
+        Assert.Equal(580L, pairedPreview.ProspectiveDay.Produced);
+        Assert.Equal(2, pairedPreview.ProspectiveDayMembers.Count);
+        var corrected = Assert.Single(pairedPreview.ProspectiveDayMembers, item => item.Occurrence == occurrence);
+        Assert.Equal(quantity.Id, corrected.OriginalSourceId);
+        Assert.Equal(request.CandidateId, corrected.ReplacementCandidateId);
+        var unaffected = Assert.Single(pairedPreview.OriginalDayMembers, item => item.Occurrence == otherOccurrence);
+        Assert.Equal(unaffected, Assert.Single(pairedPreview.ProspectiveDayMembers, item => item.Occurrence == otherOccurrence));
+
         // A new instance sees the same durable identity and retries without a new row.
         store = new SqlServerSupervisorPublicationReplacementStore(database.ConnectionString);
         Assert.False(await store.AppendAsync(request));
@@ -206,6 +257,15 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
         Assert.False(await preparations.PrepareAsync(prepare));
         Assert.Equal(prepared, await preparations.ReadAsync(prepare.PreparationId));
         Assert.False(await preparations.PrepareAsync(acceptedPreparation));
+        // Exact historical preparation replay remains separate from the newer candidate.
+        var oldPair = await new SqlServerSupervisorReplacementPairedCutReader(database.ConnectionString)
+            .ReadAsync(prepare.PreparationId, exactPair);
+        var newPair = await paired.ReadAsync(acceptedPreparation.PreparationId, exactPair);
+        Assert.Equal(pairedPreview.ProspectiveDay, oldPair.ProspectiveDay);
+        Assert.Equal(request.CandidateId, Assert.Single(oldPair.ProspectiveDayMembers,
+            item => item.Occurrence == occurrence).ReplacementCandidateId);
+        Assert.Equal(winner.CandidateId, Assert.Single(newPair.ProspectiveDayMembers,
+            item => item.Occurrence == occurrence).ReplacementCandidateId);
         var canonicalCut = await new SqlServerProductionQuantitySourceInventoryReader(database.ConnectionString)
             .ReadAsync(checkpoint, new MachineId(machine), occurrence);
         var canonicalSource = Assert.Single(canonicalCut.Sources);
@@ -216,6 +276,16 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
             CancellationToken.None);
         Assert.NotNull(shiftAggregate);
         Assert.Equal(500m, shiftAggregate.Value);
+        var dayAggregate = await aggregateStore.ReadProductionDayAggregateAsync(processor,
+            new ProductionDayMetricAggregateKey(new MachineId(machine), day, MetricInputFactKeys.PartCountIncrement),
+            CancellationToken.None);
+        Assert.NotNull(dayAggregate);
+        Assert.Equal(600m, dayAggregate.Value);
+        var preservedReference = await new SqlServerCompletedShiftIdealTimeReader(database.ConnectionString)
+            .ReadAtReferenceTimeCutAsync(checkpoint, new MachineId(machine), occurrence);
+        Assert.NotNull(preservedReference);
+        Assert.Equal(exactPair, preservedReference.Cut);
+        Assert.Equal(25000m, preservedReference.Completion.IdealProductionSeconds);
         Assert.False(await store.AppendAsync(request));
         Assert.True(await publisher.PublishAsync(completion));
 
