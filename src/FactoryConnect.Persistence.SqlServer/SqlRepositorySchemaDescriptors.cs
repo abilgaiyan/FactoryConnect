@@ -101,7 +101,37 @@ internal static class SqlRepositorySchemaDescriptors
                 })] }
             : table).ToImmutableArray());
 
-    public static SqlSchemaDescriptor Current { get; } = new([.. Post063.Tables, AdministrationUserAudit(), SupervisorPublicationReplacement()]);
+    public static SqlSchemaDescriptor Current { get; } = new([.. Post063.Tables, AdministrationUserAudit(), SupervisorPublicationReplacement(), SupervisorReplacementPreparation()]);
+
+    private static SqlTableDescriptor SupervisorReplacementPreparation() => Table("SupervisorReplacementPreparation",
+        columns: [Column("PreparationId", "uniqueidentifier"),
+            Column("OriginalPublicationId", "uniqueidentifier"), Column("CandidateId", "uniqueidentifier"),
+            Column("PreviousPreparationId", "uniqueidentifier", isNullable: true), Column("RevisionNumber", "int"),
+            Column("MetricAggregationProcessorRowId", "bigint"), Decimal("AggregationPosition", 20, 0),
+            Column("SiteId", "nvarchar", 256, collation: BinaryCollation),
+            Column("OriginalGood", "bigint"), Column("OriginalRejected", "bigint"),
+            Decimal("OriginalIdealCycleSeconds", 38, 12),
+            Column("ReplacementGood", "bigint"), Column("ReplacementRejected", "bigint"),
+            Decimal("ReplacementIdealCycleSeconds", 38, 12), Column("ReviewerUserId", "uniqueidentifier"),
+            Column("ReviewReason", "nvarchar", 2000, collation: BinaryCollation), DateTimeOffset("ReviewedAtUtc", 7)],
+        primaryKey: PrimaryKey("PK_SupervisorReplacementPreparation", "PreparationId"),
+        uniques: [Unique("UQ_SRP_RootPreparation", "OriginalPublicationId", "PreparationId"),
+            Unique("UQ_SRP_RootRevision", "OriginalPublicationId", "RevisionNumber"),
+            Unique("UQ_SRP_Predecessor", "OriginalPublicationId", "PreviousPreparationId"),
+            Unique("UQ_SRP_Candidate", "CandidateId")],
+        foreignKeys: [ForeignKey("FK_SRP_Candidate", ["OriginalPublicationId", "CandidateId"],
+                "SupervisorPublicationReplacement", ["OriginalPublicationId", "CandidateId"]),
+            ForeignKey("FK_SRP_Predecessor", ["OriginalPublicationId", "PreviousPreparationId"],
+                "SupervisorReplacementPreparation", ["OriginalPublicationId", "PreparationId"]),
+            ForeignKey("FK_SRP_Cut", ["MetricAggregationProcessorRowId", "AggregationPosition"],
+                "MetricAggregationRevision", ["MetricAggregationProcessorRowId", "Position"]),
+            ForeignKey("FK_SRP_Reviewer", ["ReviewerUserId"], "LocalUser", ["UserId"])],
+        checks: [Check("CK_SRP_Revision", "([RevisionNumber]>(0))"),
+            Check("CK_SRP_OriginalQuantity", "([OriginalGood]>=(0) AND [OriginalRejected]>=(0) AND [OriginalGood]<=((2147483647)-[OriginalRejected]))"),
+            Check("CK_SRP_ReplacementQuantity", "([ReplacementGood]>=(0) AND [ReplacementRejected]>=(0) AND [ReplacementGood]<=((2147483647)-[ReplacementRejected]))"),
+            Check("CK_SRP_Cycles", "([OriginalIdealCycleSeconds]>(0) AND [ReplacementIdealCycleSeconds]>(0))"),
+            Check("CK_SRP_Reason", "(len(ltrim(rtrim([ReviewReason])))>(0))"),
+            Check("CK_SRP_Utc", "(datepart(tzoffset,[ReviewedAtUtc])=(0))")]);
 
     private static SqlTableDescriptor SupervisorPublicationReplacement() => Table("SupervisorPublicationReplacement",
         columns: [Column("CandidateId", "uniqueidentifier"),

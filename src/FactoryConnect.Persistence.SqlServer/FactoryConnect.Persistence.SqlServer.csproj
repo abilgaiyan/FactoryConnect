@@ -8,6 +8,7 @@
     <EmbeddedResource Include="Sql\063_OperationalMetricDomainOutcome.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.063_OperationalMetricDomainOutcome.sql" />
     <EmbeddedResource Include="Sql\064_AdministrationUserAudit.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.064_AdministrationUserAudit.sql" />
     <EmbeddedResource Include="Sql\065_SupervisorPublicationReplacement.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.065_SupervisorPublicationReplacement.sql" />
+    <EmbeddedResource Include="Sql\066_SupervisorReplacementPreparation.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.066_SupervisorReplacementPreparation.sql" />
     <EmbeddedResource Include="Sql\056_AdministrationAuthorizationCatalog.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.056_AdministrationAuthorizationCatalog.sql" />
     <EmbeddedResource Include="Sql\057_AdministrationAudit.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.057_AdministrationAudit.sql" />
     <EmbeddedResource Include="Sql\058_AdministrationMachineAccess.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.058_AdministrationMachineAccess.sql" />

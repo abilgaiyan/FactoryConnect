@@ -56,3 +56,24 @@ This is a qualification foundation, not a durable effective-head transition.
 COR-03B must bind reviewed replacement membership to a durable transition and
 prove replay/rollback and reference-time revision behavior; reporting qualification
 remains separate. Do not route the preview to runtime reporting or production.
+
+## COR-03B — Durable reviewed transition preparation
+
+Migration 066 adds an isolated append-only preparation ledger. Each accepted
+preparation binds a current candidate, exact original aggregation revision
+(foreign-key backed), original/replacement operand snapshots and a distinct active
+administrator review. The expected previous prepared head is compared under the
+same transaction-owned exclusive lock as candidate append. Identical retries
+return the historical receipt without requalifying a superseded candidate;
+conflicting retries, self-review, duplicate or stale heads and unavailable proofs
+are rejected. A failed preparation transaction leaves no receipt.
+The prepared sequence is not an effective sequence: original publications,
+quantity input positions, aggregation facts and reference-time revisions are
+unchanged. An exact historical receipt can be read without consulting the current
+candidate head.
+
+Remaining before any activation: prove reference-time and quantity replacement
+membership across a paired immutable reporting cut, verify affected shift/day and
+historical OEE results, and require separately authorized activation. The initial
+review policy uses a distinct active administrator, with no correction API
+exposed. Gajra reporting performance qualification remains open.
