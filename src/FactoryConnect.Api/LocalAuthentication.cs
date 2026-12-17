@@ -69,18 +69,21 @@ internal static class LocalAuthentication
             options.AddPolicy("SupervisorWrite", policy => policy.RequireAuthenticatedUser().RequireClaim("fc.permission", "SupervisorWrite"));
             options.AddPolicy("AdministratorWrite", policy => policy.RequireAuthenticatedUser().RequireRole("Administrator").RequireClaim("fc.permission", "AdministratorWrite"));
         });
+        services.AddSingleton<PartitionedRateLimiter<string>>(_ => PartitionedRateLimiter.Create<string, string>(username =>
+            RateLimitPartition.GetFixedWindowLimiter(username.ToUpperInvariant(),
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })));
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = 429;
             options.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter(
                 context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
         });
     }
 
     internal static void MapLocalAuthentication(this WebApplication app)
     {
-        app.MapPost("/api/auth/v1/login", async (LoginRequest request, HttpContext http, IConfiguration config) =>
+        app.MapPost("/api/auth/v1/login", async (LoginRequest request, HttpContext http, IConfiguration config, PartitionedRateLimiter<string> accountLimiter) =>
         {
             http.Response.Headers.CacheControl = "no-store";
             if (http.Request.Headers["X-FC-Request"] != "login") return Results.BadRequest();
@@ -89,6 +92,8 @@ internal static class LocalAuthentication
                 !request.Username.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-') ||
                 request.Password.Length is < 1 or > 256)
                 return Results.Unauthorized();
+            using var accountLease = accountLimiter.AttemptAcquire(request.Username);
+            if (!accountLease.IsAcquired) return Results.StatusCode(StatusCodes.Status429TooManyRequests);
             var connection = LocalUsers.ConnectionString(config);
             if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503, title: "User database not configured");
             (Guid Id, string Username, string Role, Guid SessionVersion)? user;
