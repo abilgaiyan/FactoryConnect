@@ -16,6 +16,7 @@ public sealed class SqlRepositorySchemaAuthorityTests
         "AdministrationPermission",
         "AdministrationRole",
         "AdministrationRolePermission",
+        "AdministrationUserAudit",
         "AdministrationUserMachine",
         "AdministrationUserRole",
         "AssumedBreakAssessment",
@@ -95,7 +96,7 @@ public sealed class SqlRepositorySchemaAuthorityTests
     {
         var ownedTables = SqlRepositorySchemaAuthority.OwnedObjects.OwnedTables;
 
-        Assert.Equal(80, ownedTables.Length);
+        Assert.Equal(81, ownedTables.Length);
         Assert.All(ownedTables, static table => Assert.Equal("dbo", table.SchemaName));
         Assert.Equal(ExpectedOwnedTableNames, ownedTables.Select(static table => table.ObjectName));
     }
@@ -119,6 +120,7 @@ public sealed class SqlRepositorySchemaAuthorityTests
         var ownedObjects = SqlRepositorySchemaAuthority.OwnedObjects;
 
         Assert.True(ownedObjects.ContainsRepositoryIdentity(new SqlObjectName("dbo", "AcquisitionContactAuthority")));
+        Assert.True(ownedObjects.ContainsRepositoryIdentity(new SqlObjectName("dbo", "AdministrationUserAudit")));
         Assert.True(ownedObjects.ContainsRepositoryIdentity(new SqlObjectName("dbo", "MappingCoverageAuthority")));
         Assert.True(ownedObjects.ContainsRepositoryIdentity(new SqlObjectName("dbo", "MachineStateActivityAuthority")));
         Assert.True(ownedObjects.ContainsRepositoryIdentity(new SqlObjectName("dbo", "MetricInputFact")));
