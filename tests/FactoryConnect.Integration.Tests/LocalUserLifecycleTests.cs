@@ -67,4 +67,51 @@ public sealed class LocalUserLifecycleTests
         for (var i = 1; i < 5; i++) Assert.True(reader.IsDBNull(i));
         Assert.False(await reader.ReadAsync(ct));
     }
+
+    [Fact]
+    public async Task AuditFailureRollsBackEveryUserLifecycleMutation()
+    {
+        await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
+        await using var connection = new SqlConnection(database.ConnectionString);
+        await connection.OpenAsync();
+        var ct = CancellationToken.None;
+        await SqlServerMigrationEngine.CreateDefault().ApplyAsync(connection, TimeSpan.FromMinutes(2), ct);
+        var users = new LocalUsers(database.ConnectionString);
+        const string original = "Original-test-password-1";
+        const string replacement = "Replacement-test-password-2";
+        await users.CreateAdminAsync("admin", original, ct);
+        var admin = (await users.VerifyAsync("admin", original, ct))!.Value;
+        var id = await users.CreateAsync(admin.Id, "supervisor", original, "Supervisor", ct);
+        var session = (await users.VerifyAsync("supervisor", original, ct))!.Value;
+
+        await using var trigger = new SqlCommand("""
+            CREATE TRIGGER dbo.TestRejectUserAudit ON dbo.AdministrationUserAudit
+            AFTER INSERT AS
+            BEGIN
+                SET NOCOUNT ON;
+                THROW 51000, 'Test audit failure', 1;
+            END;
+            """, connection);
+        await trigger.ExecuteNonQueryAsync(ct);
+
+        var createError = await Assert.ThrowsAsync<SqlException>(
+            () => users.CreateAsync(admin.Id, "uncommitted", original, "Supervisor", ct));
+        Assert.Equal(51000, createError.Number);
+        var accessError = await Assert.ThrowsAsync<SqlException>(
+            () => users.ChangeAccessAsync(admin.Id, id, "Manager", false, ct));
+        Assert.Equal(51000, accessError.Number);
+        Assert.True(await users.IsActiveAsync(id, "Supervisor", session.SessionVersion, ct));
+        var passwordError = await Assert.ThrowsAsync<SqlException>(
+            () => users.ResetPasswordAsync(admin.Id, id, replacement, ct));
+        Assert.Equal(51000, passwordError.Number);
+
+        Assert.Equal(2, (await users.ListAsync(ct)).Count);
+        Assert.Null(await users.VerifyAsync("uncommitted", original, ct));
+        Assert.True(await users.IsActiveAsync(id, "Supervisor", session.SessionVersion, ct));
+        Assert.Null(await users.VerifyAsync("supervisor", replacement, ct));
+        var verified = (await users.VerifyAsync("supervisor", original, ct))!.Value;
+        Assert.Equal(session.SessionVersion, verified.SessionVersion);
+        await using var audit = new SqlCommand("SELECT COUNT(*) FROM dbo.AdministrationUserAudit", connection);
+        Assert.Equal(1, (int)(await audit.ExecuteScalarAsync(ct) ?? 0));
+    }
 }
