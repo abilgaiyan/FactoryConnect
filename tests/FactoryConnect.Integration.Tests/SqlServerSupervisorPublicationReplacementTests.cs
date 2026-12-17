@@ -1,5 +1,6 @@
 using System.Data;
 using FactoryConnect.Abstractions;
+using FactoryConnect.Core.Metrics;
 using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Data.SqlClient;
 
@@ -76,6 +77,50 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
             store.AppendAsync(request with { MachineId = Guid.NewGuid() }))).Number);
         await Assert.ThrowsAsync<ArgumentException>(() => store.AppendAsync(request with { GoodQuantity = -1 }));
         Assert.True(await store.AppendAsync(request));
+        // Establish the original canonical contribution ledger through real input
+        // and aggregation writers, not a fabricated preview or an additive candidate.
+        var quantity = new ProductionQuantityEvidence
+        {
+            Id = new ProductionQuantityEvidenceId($"supervisor-publication:{completion:D}"),
+            CompanyId = new CompanyId("COR02-COMPANY"), SiteId = day.SiteId, ProductionLineId = line,
+            MachineId = new MachineId(machine), ShiftId = occurrence.ShiftId,
+            ProductionContextAssignmentId = new ProductionContextAssignmentId("COR02-CONTEXT"),
+            ProductionOrderId = new ProductionOrderId("WO"), PartId = new PartId("PART"),
+            OperationId = new OperationId("OP"), OccurredAtUtc = occurrence.EndsAtUtc.AddTicks(-1),
+            PartCountIncrement = 500, GoodQuantity = 450, RejectedQuantity = 50
+        };
+        var inputStore = new SqlServerMetricInputStore(database.ConnectionString);
+        var stream = MetricInputStreamId.ForMachine(new MachineId(machine));
+        var inputs = new List<PositionedMetricInputFact>();
+        foreach (var fact in DurableMetricInputFactDeriver.Derive([], [quantity]))
+            inputs.Add(await inputStore.AppendAsync(new DurableMetricInputAppend(stream,
+                fact with { ShiftScheduleAssignmentId = occurrence.ShiftScheduleAssignmentId }, occurrence, day),
+                CancellationToken.None));
+        var processor = new MetricAggregationProcessorId("COR03-preview");
+        var checkpoint = new MetricAggregationCheckpoint(processor, stream, inputs[^1].Position);
+        var aggregateStore = new SqlServerMetricAggregationStore(database.ConnectionString);
+        await aggregateStore.CommitAsync(new MetricAggregationCommit(processor, null, checkpoint, inputs),
+            CancellationToken.None);
+
+        var previews = new SqlServerSupervisorPublicationReplacementPreviewReader(database.ConnectionString);
+        var preview = await previews.ReadAsync(checkpoint, new MachineId(machine), occurrence, completion, request.CandidateId);
+        Assert.Equal(500, preview.OriginalProduced);
+        Assert.Equal(480, preview.ReplacementProduced);
+        Assert.Equal(25000m, preview.OriginalIdealProductionSeconds);
+        Assert.Equal(21600m, preview.ReplacementIdealProductionSeconds);
+        Assert.Equal(460, preview.ReplacementGood);
+        Assert.Equal(20, preview.ReplacementRejected);
+        Assert.Equal(preview, await previews.ReadAsync(checkpoint, new MachineId(machine), occurrence,
+            completion, request.CandidateId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => previews.ReadAsync(checkpoint, new MachineId(machine),
+            occurrence, completion, Guid.NewGuid()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => previews.ReadAsync(checkpoint, new MachineId(machine),
+            occurrence, Guid.NewGuid(), request.CandidateId));
+        var wrongOccurrence = new ShiftOccurrenceId(day.SiteId, occurrence.ShiftScheduleAssignmentId,
+            occurrence.ShiftId, occurrence.StartsAtUtc, occurrence.EndsAtUtc.AddMinutes(1));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => previews.ReadAsync(checkpoint, new MachineId(machine),
+            wrongOccurrence, completion, request.CandidateId));
+
         // A new instance sees the same durable identity and retries without a new row.
         store = new SqlServerSupervisorPublicationReplacementStore(database.ConnectionString);
         Assert.False(await store.AppendAsync(request));
@@ -92,6 +137,22 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
         }
         var results = await Task.WhenAll(TryAppendAsync(second), TryAppendAsync(competing));
         Assert.Single(results, value => value);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => previews.ReadAsync(checkpoint, new MachineId(machine),
+            occurrence, completion, request.CandidateId));
+        var winner = results[0] ? second : competing;
+        var later = await previews.ReadAsync(checkpoint, new MachineId(machine), occurrence, completion, winner.CandidateId);
+        Assert.Equal(2, later.CandidateRevision);
+        Assert.Equal(480, later.ReplacementProduced);
+        var canonicalCut = await new SqlServerProductionQuantitySourceInventoryReader(database.ConnectionString)
+            .ReadAsync(checkpoint, new MachineId(machine), occurrence);
+        var canonicalSource = Assert.Single(canonicalCut.Sources);
+        Assert.Equal(quantity.Id, canonicalSource.Evidence.Id);
+        Assert.Equal(500, canonicalSource.Evidence.PartCountIncrement);
+        var shiftAggregate = await aggregateStore.ReadShiftAggregateAsync(processor,
+            new ShiftMetricAggregateKey(new MachineId(machine), occurrence, MetricInputFactKeys.PartCountIncrement),
+            CancellationToken.None);
+        Assert.NotNull(shiftAggregate);
+        Assert.Equal(500m, shiftAggregate.Value);
         Assert.False(await store.AppendAsync(request));
         Assert.True(await publisher.PublishAsync(completion));
 

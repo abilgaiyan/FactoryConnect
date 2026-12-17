@@ -37,3 +37,22 @@ no route or automatic candidate approval is introduced. Exact retries are no-ops
 conflicting IDs and stale candidate heads are rejected. COR-03 must establish qualified
 replacement membership and effective-head transition before any quantity activation.
 The reporting performance qualification remains open.
+
+## COR-03A — Exact-cut shadow operand proof
+
+The isolated preview reader requires the original frozen, approved supervisor
+publication to be the sole matching canonical quantity source at a specific
+historical aggregation checkpoint and exact machine/shift. Under the COR-02
+lineage lock it rechecks the root and requires the explicitly requested candidate
+to be the current lineage head. It returns distinct original and replacement
+operands, including the frozen cycle and prospective ideal production seconds.
+It never constructs a replacement metric-input fact or allocates a source cursor.
+The SQL test writes the original's real metric inputs and aggregation revision,
+then verifies 500 original, 480 prospective, 25,000 original ideal seconds and
+21,600 prospective ideal seconds, with the canonical cut and aggregate unchanged.
+A later candidate makes an older requested head stale.
+
+This is a qualification foundation, not a durable effective-head transition.
+COR-03B must bind reviewed replacement membership to a durable transition and
+prove replay/rollback and reference-time revision behavior; reporting qualification
+remains separate. Do not route the preview to runtime reporting or production.
