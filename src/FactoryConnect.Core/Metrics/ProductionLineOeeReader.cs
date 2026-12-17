@@ -156,7 +156,7 @@ public sealed class ProductionLineOeeReader(
     private sealed record OeeRow(OperationalMetricReportingSource Source, ProductionDayId ProductionDayId,
         ProductionLineId ProductionLineId, bool IsScheduled, AggregateOeeOperands? Operands, string? Blocker = null, ShiftOccurrenceId? ShiftOccurrenceId = null);
 
-    private static IReadOnlyList<OeeOccurrenceBlocker> Blockers(IEnumerable<OeeRow> rows) =>
+    private static OeeOccurrenceBlocker[] Blockers(IEnumerable<OeeRow> rows) =>
         rows.Where(x => x.Blocker is not null)
             .Select(x => new OeeOccurrenceBlocker(x.Blocker!, x.Source, x.ProductionDayId, x.ShiftOccurrenceId)).ToArray();
 
