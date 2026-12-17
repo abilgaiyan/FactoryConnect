@@ -5,8 +5,8 @@ CREATE TABLE dbo.AdministrationUserAudit
     ActorUserId uniqueidentifier NOT NULL CONSTRAINT FK_AdministrationUserAudit_Actor REFERENCES dbo.LocalUser(UserId),
     TargetUserId uniqueidentifier NOT NULL CONSTRAINT FK_AdministrationUserAudit_Target REFERENCES dbo.LocalUser(UserId),
     ActionCode nvarchar(32) COLLATE Latin1_General_100_BIN2 NOT NULL,
-    PreviousRole nvarchar(32) NULL,
-    NewRole nvarchar(32) NULL,
+    PreviousRole nvarchar(32) COLLATE Latin1_General_100_BIN2 NULL,
+    NewRole nvarchar(32) COLLATE Latin1_General_100_BIN2 NULL,
     PreviousIsActive bit NULL,
     NewIsActive bit NULL,
     CONSTRAINT CK_AdministrationUserAudit_Action CHECK
