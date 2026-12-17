@@ -69,6 +69,8 @@ public sealed class ProductionMetricInputWorkerIsolationTests
             await controlledStore.MachineBCommitted.WaitAsync(
                 TimeSpan.FromSeconds(5));
 
+            await controlledStore.MachineAFailed.WaitAsync(TimeSpan.FromSeconds(5));
+
             var checkpointA = await durableStore.ReadCheckpointAsync(
                 processorA,
                 streamA,
@@ -92,8 +94,11 @@ public sealed class ProductionMetricInputWorkerIsolationTests
                 await aggregationB.RunCycleAsync(CancellationToken.None));
 
             controlledStore.AllowMachineA();
+            // A failed producer intentionally backs off for up to 60 seconds.
+            // Keep the healthy-machine deadline strict, but allow recovery within
+            // one maximum retry interval plus the original scheduling allowance.
             await controlledStore.MachineACommitted.WaitAsync(
-                TimeSpan.FromSeconds(5));
+                TimeSpan.FromSeconds(60) + TimeSpan.FromSeconds(5));
 
             checkpointA = await durableStore.ReadCheckpointAsync(
                 processorA,
@@ -155,6 +160,8 @@ public sealed class ProductionMetricInputWorkerIsolationTests
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource<bool> _machineBCommitted =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<bool> _machineAFailed =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
         private volatile bool _allowMachineA;
 
         public ControllableProductionStore(
@@ -164,6 +171,8 @@ public sealed class ProductionMetricInputWorkerIsolationTests
             _inner = inner;
             _failingProcessor = failingProcessor;
         }
+
+        public Task MachineAFailed => _machineAFailed.Task;
 
         public Task MachineACommitted => _machineACommitted.Task;
 
@@ -187,6 +196,7 @@ public sealed class ProductionMetricInputWorkerIsolationTests
             if (commit.NextCheckpoint.ProcessorId == _failingProcessor &&
                 !_allowMachineA)
             {
+                _machineAFailed.TrySetResult(true);
                 throw new InvalidOperationException(
                     "Injected machine A producer failure.");
             }

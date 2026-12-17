@@ -3,6 +3,7 @@ import { useSessionIdentity } from "./SessionGate.tsx";
 import { type FormEvent, useEffect, useState } from "react";
 
 import UserMachineAssignments from "./UserMachineAssignments.tsx";
+import UserAuditHistory from "./UserAuditHistory.tsx";
 import UserRoleAssignments from "./UserRoleAssignments.tsx";
 
 interface User {
@@ -17,7 +18,7 @@ const base = "/api/auth/v1/users";
 export default function UserAdministration() {
   const identity = useSessionIdentity();
   const [confirmation, setConfirmation] = useState("");
-  const [view, setView] = useState<"list" | "create" | "detail">("list");
+  const [view, setView] = useState<"list" | "create" | "detail" | "audit">("list");
   const [tab, setTab] = useState<"account" | "roles" | "machines" | "password">("account");
   const [users, setUsers] = useState<User[] | null>(null);
   const catalog = useCatalogPage(users ?? [], (user, query) => [user.username, user.role].some(value => value.toLowerCase().includes(query)), user => user.isActive);
@@ -90,6 +91,7 @@ export default function UserAdministration() {
       setSaving(false);
     }
   }
+  if (view === "audit") return <section><button type="button" onClick={() => setView("list")}>Back to users</button><UserAuditHistory users={users ?? []} /></section>;
   if (view !== "list") return <section aria-label="User details">
     <button type="button" disabled={saving} onClick={() => { select(null, "create"); setView("list"); }}>Back to users</button>
     <h2>{view === "create" ? "Add user" : selected?.username}</h2>
@@ -114,6 +116,7 @@ export default function UserAdministration() {
   </section>;
   return <section aria-label="User administration">
     <h2>Users</h2>
+    <button type="button" onClick={() => setView("audit")}>View user audit history</button>
     <button type="button" onClick={() => { select(null, "create"); setView("create"); }}>Add user</button>
     {notice && <p role="status">{notice}</p>}
 
