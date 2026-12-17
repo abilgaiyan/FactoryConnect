@@ -14,7 +14,7 @@ public sealed record HistoricalFactoryOeeReport(
     SiteId SiteId, DateOnly From, DateOnly Through, int ExpectedOccurrences,
     int QualifiedOccurrences, AggregateOeeResult Metrics);
 
-public sealed record OeeOccurrenceBlocker(string Code, OperationalMetricReportingSource Source, ProductionDayId ProductionDayId);
+public sealed record OeeOccurrenceBlocker(string Code, OperationalMetricReportingSource Source, ProductionDayId ProductionDayId, ShiftOccurrenceId? ShiftOccurrenceId);
 
 public sealed record HistoricalMachineOeeReport(
     SiteId SiteId, MachineId MachineId, DateOnly From, DateOnly Through,
@@ -154,11 +154,11 @@ public sealed class ProductionLineOeeReader(
     }
 
     private sealed record OeeRow(OperationalMetricReportingSource Source, ProductionDayId ProductionDayId,
-        ProductionLineId ProductionLineId, bool IsScheduled, AggregateOeeOperands? Operands, string? Blocker = null);
+        ProductionLineId ProductionLineId, bool IsScheduled, AggregateOeeOperands? Operands, string? Blocker = null, ShiftOccurrenceId? ShiftOccurrenceId = null);
 
     private static IReadOnlyList<OeeOccurrenceBlocker> Blockers(IEnumerable<OeeRow> rows) =>
         rows.Where(x => x.Blocker is not null)
-            .Select(x => new OeeOccurrenceBlocker(x.Blocker!, x.Source, x.ProductionDayId)).ToArray();
+            .Select(x => new OeeOccurrenceBlocker(x.Blocker!, x.Source, x.ProductionDayId, x.ShiftOccurrenceId)).ToArray();
 
     private async ValueTask<IReadOnlyList<OeeRow>> ReadOperandsAsync(
         ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken, bool requireCompletion = false)
@@ -220,7 +220,7 @@ public sealed class ProductionLineOeeReader(
             }
         }
         return reports.Select((row, index) =>
-            new OeeRow(row.Source, row.ProductionDayId, row.ProductionLineId, true, operands[index], blockers[index]))
+            new OeeRow(row.Source, row.ProductionDayId, row.ProductionLineId, true, operands[index], blockers[index], row.ShiftOccurrenceId))
             .Concat(emptyRows).ToArray();
     }
 }
