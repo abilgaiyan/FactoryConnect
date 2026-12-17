@@ -185,12 +185,13 @@ internal sealed class LocalUsers(string connectionString)
             WHERE UserId = @id;
             INSERT dbo.AdministrationUserAudit (ActorUserId, TargetUserId, ActionCode, PreviousRole, NewRole, PreviousIsActive, NewIsActive)
             SELECT ActorUserId, TargetUserId, ActionCode, PreviousRole, NewRole, PreviousIsActive, NewIsActive FROM @audit;
+            SELECT COUNT(*) FROM @audit;
             """, db, tx);
         cmd.Parameters.Add("@role", System.Data.SqlDbType.NVarChar, 32).Value = role;
         cmd.Parameters.Add("@active", System.Data.SqlDbType.Bit).Value = active;
         cmd.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = userId;
         cmd.Parameters.Add("@actor", System.Data.SqlDbType.UniqueIdentifier).Value = actorId;
-        var changed = await cmd.ExecuteNonQueryAsync(ct) == 2;
+        var changed = (int)(await cmd.ExecuteScalarAsync(ct) ?? 0) == 1;
         await tx.CommitAsync(ct);
         return changed;
     }
