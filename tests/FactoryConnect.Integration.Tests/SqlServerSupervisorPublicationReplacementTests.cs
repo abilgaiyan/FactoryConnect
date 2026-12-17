@@ -20,6 +20,7 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
         var machine = Guid.NewGuid();
         var completion = Guid.NewGuid();
         var actor = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
         var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
         var day = new ProductionDayId(new SiteId("COR02-SITE"), new DateOnly(2026, 1, 1));
         var line = new ProductionLineId("COR02-LINE");
@@ -52,12 +53,15 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
             VALUES (@completion, @entry, @entry, @decision, 450, 50, 50);
             INSERT dbo.LocalUser (UserId, Username, PasswordSalt, PasswordHash, Iterations, RoleName, IsActive)
             VALUES (@actor, N'cor02-admin', CONVERT(binary(32), 0), CONVERT(binary(32), 0),
+                100000, N'Administrator', 1),
+                (@reviewer, N'cor03-reviewer', CONVERT(binary(32), 0), CONVERT(binary(32), 0),
                 100000, N'Administrator', 1);
             """, connection))
         {
             setup.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machine;
             setup.Parameters.Add("@completion", SqlDbType.UniqueIdentifier).Value = completion;
             setup.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actor;
+            setup.Parameters.Add("@reviewer", SqlDbType.UniqueIdentifier).Value = reviewer;
             await setup.ExecuteNonQueryAsync();
         }
 
@@ -121,6 +125,41 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => previews.ReadAsync(checkpoint, new MachineId(machine),
             wrongOccurrence, completion, request.CandidateId));
 
+        var preparations = new SqlServerSupervisorReplacementPreparationStore(database.ConnectionString);
+        var prepare = new SupervisorReplacementPreparationRequest(Guid.NewGuid(), completion, request.CandidateId,
+            null, checkpoint, new MachineId(machine), occurrence, reviewer, "Independent correction review");
+        Assert.Equal(51156, (await Assert.ThrowsAsync<SqlException>(() =>
+            preparations.PrepareAsync(prepare with { ReviewerUserId = actor }))).Number);
+        Assert.Null(await preparations.ReadAsync(prepare.PreparationId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            preparations.PrepareAsync(prepare with { Occurrence = wrongOccurrence }));
+        Assert.Null(await preparations.ReadAsync(prepare.PreparationId));
+        // Force a failure after INSERT, then verify the transaction did not leave a receipt.
+        await using (var inject = new SqlCommand("""
+            CREATE TRIGGER dbo.TR_COR03_TestPreparationFailure ON dbo.SupervisorReplacementPreparation
+            AFTER INSERT AS
+            BEGIN
+                THROW 51160, 'Injected preparation failure.', 1;
+            END
+            """, connection))
+            await inject.ExecuteNonQueryAsync();
+        await Assert.ThrowsAsync<SqlException>(() => preparations.PrepareAsync(prepare));
+        Assert.Null(await preparations.ReadAsync(prepare.PreparationId));
+        await using (var remove = new SqlCommand("DROP TRIGGER dbo.TR_COR03_TestPreparationFailure;", connection))
+            await remove.ExecuteNonQueryAsync();
+        Assert.True(await preparations.PrepareAsync(prepare));
+        preparations = new SqlServerSupervisorReplacementPreparationStore(database.ConnectionString);
+        Assert.False(await preparations.PrepareAsync(prepare));
+        var prepared = await preparations.ReadAsync(prepare.PreparationId);
+        Assert.NotNull(prepared);
+        Assert.Equal(prepare, prepared.Request);
+        Assert.Equal(1, prepared.RevisionNumber);
+        Assert.Equal(preview, prepared.Preview);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            preparations.PrepareAsync(prepare with { ReviewReason = "Conflicting retry" }));
+        Assert.Equal(51157, (await Assert.ThrowsAsync<SqlException>(() =>
+            preparations.PrepareAsync(prepare with { PreparationId = Guid.NewGuid() }))).Number);
+
         // A new instance sees the same durable identity and retries without a new row.
         store = new SqlServerSupervisorPublicationReplacementStore(database.ConnectionString);
         Assert.False(await store.AppendAsync(request));
@@ -143,6 +182,30 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
         var later = await previews.ReadAsync(checkpoint, new MachineId(machine), occurrence, completion, winner.CandidateId);
         Assert.Equal(2, later.CandidateRevision);
         Assert.Equal(480, later.ReplacementProduced);
+        var nextPreparation = prepare with { PreparationId = Guid.NewGuid(), CandidateId = winner.CandidateId,
+            ExpectedPreviousPreparationId = prepare.PreparationId };
+        Assert.Equal(51158, (await Assert.ThrowsAsync<SqlException>(() =>
+            preparations.PrepareAsync(nextPreparation with { ExpectedPreviousPreparationId = null }))).Number);
+        Assert.Null(await preparations.ReadAsync(nextPreparation.PreparationId));
+        // Two reviewers preparing the same current candidate cannot create two heads.
+        var competingPreparation = nextPreparation with { PreparationId = Guid.NewGuid() };
+        async Task<bool> TryPrepareAsync(SupervisorReplacementPreparationRequest item)
+        {
+            try { return await preparations.PrepareAsync(item); }
+            catch (SqlException error) when (error.Number is 51157 or 51158) { return false; }
+        }
+        var preparedResults = await Task.WhenAll(TryPrepareAsync(nextPreparation), TryPrepareAsync(competingPreparation));
+        Assert.Single(preparedResults, value => value);
+        var acceptedPreparation = preparedResults[0] ? nextPreparation : competingPreparation;
+        var rejectedPreparation = preparedResults[0] ? competingPreparation : nextPreparation;
+        Assert.Null(await preparations.ReadAsync(rejectedPreparation.PreparationId));
+        var preparedLater = await preparations.ReadAsync(acceptedPreparation.PreparationId);
+        Assert.NotNull(preparedLater);
+        Assert.Equal(2, preparedLater.RevisionNumber);
+        Assert.Equal(later, preparedLater.Preview);
+        Assert.False(await preparations.PrepareAsync(prepare));
+        Assert.Equal(prepared, await preparations.ReadAsync(prepare.PreparationId));
+        Assert.False(await preparations.PrepareAsync(acceptedPreparation));
         var canonicalCut = await new SqlServerProductionQuantitySourceInventoryReader(database.ConnectionString)
             .ReadAsync(checkpoint, new MachineId(machine), occurrence);
         var canonicalSource = Assert.Single(canonicalCut.Sources);
@@ -170,6 +233,7 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
             SELECT RevisionNumber, PreviousCandidateId, GoodQuantity + RejectedQuantity
             FROM dbo.SupervisorPublicationReplacement WHERE OriginalPublicationId = @root ORDER BY RevisionNumber;
             SELECT COUNT_BIG(*) FROM dbo.SupervisorAcceptedShiftProduction WHERE MachineId = @machine;
+            SELECT COUNT_BIG(*) FROM dbo.SupervisorReplacementPreparation WHERE OriginalPublicationId = @root;
             """, connection);
         check.Parameters.Add("@root", SqlDbType.UniqueIdentifier).Value = completion;
         check.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machine;
@@ -186,5 +250,8 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
         Assert.True(await rows.NextResultAsync());
         Assert.True(await rows.ReadAsync());
         Assert.Equal(1L, rows.GetInt64(0));
+        Assert.True(await rows.NextResultAsync());
+        Assert.True(await rows.ReadAsync());
+        Assert.Equal(2L, rows.GetInt64(0));
     }
 }

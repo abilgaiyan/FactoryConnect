@@ -61,6 +61,21 @@ public sealed class SqlServerSupervisorPublicationReplacementPreviewReader(strin
             """;
         await command.ExecuteNonQueryAsync(cancellationToken);
 
+        var preview = await ReadLockedAsync(connection, transaction, checkpoint, machineId, occurrence,
+            originalPublicationId, expectedCandidateId, frozen, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return preview;
+    }
+
+    internal static async Task<SupervisorReplacementQuantityPreview> ReadLockedAsync(
+        SqlConnection connection, SqlTransaction transaction, MetricAggregationCheckpoint checkpoint,
+        MachineId machineId, ShiftOccurrenceId occurrence, Guid originalPublicationId, Guid expectedCandidateId,
+        SqlServerCompletedShiftIdealTimeReader.Evidence frozen, CancellationToken cancellationToken)
+    {
+        if (frozen.PublicationId != originalPublicationId)
+            throw new InvalidOperationException("Original publication does not match the cut proof.");
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         var root = (await SqlServerSupervisorPublicationSourceReader.ReadCoreAsync(connection, transaction,
             machineId, 0, 1, originalPublicationId, cancellationToken)).SingleOrDefault();
         if (root is null || root.AssignmentId != occurrence.ShiftScheduleAssignmentId.Value ||
@@ -95,7 +110,6 @@ public sealed class SqlServerSupervisorPublicationReplacementPreviewReader(strin
             preview.ReplacementIdealCycleSeconds <= 0)
             throw new InvalidOperationException("Invalid shadow replacement operands.");
         _ = preview.ReplacementIdealProductionSeconds;
-        await transaction.CommitAsync(cancellationToken);
         return preview;
     }
 }
