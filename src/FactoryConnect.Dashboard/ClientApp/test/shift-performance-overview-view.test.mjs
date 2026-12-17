@@ -240,3 +240,18 @@ test("a recurring shift identifier retains every exact occurrence and suppresses
   assert.match(h.document.querySelector('section[aria-label="One"] details').textContent, /assignment-a/);
   assert.match(h.document.querySelector('section[aria-label="One"] details').textContent, /assignment-b/);
 });
+
+test("selected shift cards explain canonical evidence gaps without substituting zero or a result", () => {
+  const occurrence = shift({
+    availability: metric("availability", "calculated", {value: "0"}),
+    performance: metric("performance", "insufficient-evidence", {reasonCode: "MissingReferenceTime", reasonOperandName: "IdealProductionDuration"}),
+    quality: metric("quality", "unavailable", {reasonCode: "MissingOperand", reasonOperandName: "GoodQuantity"}),
+    oee: metric("oee", "unavailable", {reasonCode: "DependencyUnavailable", reasonOperandName: "Quality"}),
+  });
+  const html = render(overview([{groupName: "Line A", machines: [machine("M1", "Machine One", [occurrence])]}]));
+  assert.match(html, /Next action: Review qualified production quantities and applicable ideal cycle or reference-time evidence/);
+  assert.match(html, /Next action: Review production quantity evidence/);
+  assert.match(html, /DependencyUnavailable \/ Quality/);
+  assert.match(html, />0%<\/td>/);
+  assert.match(html, /<strong>Unavailable<\/strong>/);
+});

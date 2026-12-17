@@ -1,3 +1,4 @@
+import { metricEvidenceNextAction, supervisorEvidenceReviewTab } from "../application/metric-evidence-next-action.ts";
 import { SupervisorDemoOee } from "./SupervisorDemoOee.tsx";
 import { formatReportDate, formatReportTimestamp } from "./date-formatting.ts";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -199,6 +200,13 @@ function OccurrenceRead({ overview, runtime }: { readonly overview: ShiftPerform
             {([["Availability", selected.occurrence.availability], ["Performance", selected.occurrence.performance], ["Quality", selected.occurrence.quality], ["OEE", selected.occurrence.oee]] as const).map(([name, metric]) => (
               <li key={name}><strong>{name}:</strong> {metric.state === "calculated" ? "Qualified numeric result" : metric.state === "missing" ? "Not returned by reporting" : metric.state === "insufficient-evidence" ? "Insufficient evidence" : "Unavailable"}
                 {metric.state !== "calculated" && metric.state !== "missing" && metric.reasonCode && <> — {metric.reasonCode}{metric.reasonOperandName ? ` (${metric.reasonOperandName})` : ""}</>}
+                {(metric.state === "unavailable" || metric.state === "insufficient-evidence") &&
+                  <p>Next action: {metricEvidenceNextAction(metric.reasonCode, metric.reasonOperandName)} {(() => {
+                    const tab = supervisorEvidenceReviewTab(metric.reasonCode, metric.reasonOperandName);
+                    return tab === null ? null : <button type="button" onClick={() => setActiveView(tab)}>
+                      {tab === "production" ? "Review production entries" : tab === "cycle" ? "Review ideal cycle evidence" : "Review machine activity evidence"}
+                    </button>;
+                  })()}</p>}
               </li>
             ))}
           </ul>

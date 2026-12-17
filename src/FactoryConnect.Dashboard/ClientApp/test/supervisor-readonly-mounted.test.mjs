@@ -113,6 +113,17 @@ test('real mode reuses canonical reporting and exact overnight activity; inspect
   await selectOccurrence(h,2);
   assert.deepEqual(JSON.parse(requests[1].options.body),{fromInclusive:second.startsAtUtc,toExclusive:second.endsAtUtc});
   assert.match(text(h), /Assignment original-b/);
+  const checklist = h.document.querySelector('[aria-label="OEE evidence checklist"]');
+  assert.match(checklist.textContent, /MissingReferenceTime/);
+  assert.match(checklist.textContent, /Next action: Review qualified production quantities and applicable ideal cycle or reference-time evidence/);
+  assert.match(checklist.textContent, /MissingGoodQuantity/);
+  assert.match(checklist.textContent, /does not establish a specific corrective action/);
+  const cycleReview = [...checklist.querySelectorAll("button")].find(b => b.textContent.trim() === "Review ideal cycle evidence");
+  assert.ok(cycleReview);
+  assert.ok(![...checklist.querySelectorAll("button")].some(b => b.textContent.trim() === "Review production entries"));
+  await h.click(cycleReview);
+  assert.equal(button(h, "Ideal cycle time").getAttribute("aria-pressed"), "true");
+  assert.equal(control(h, "Exact shift occurrence").selectedIndex, 2);
 });
 
 test('above-100 availability stays conflicting and source context mismatch fails closed', async t => {

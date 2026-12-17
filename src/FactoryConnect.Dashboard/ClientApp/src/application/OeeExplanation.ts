@@ -1,4 +1,5 @@
 import { createElement as h, type ReactElement } from "react";
+import { metricEvidenceNextAction } from "./metric-evidence-next-action.ts";
 import type { ProductionDayMachineOverview, ProductionDayMetricDisplay } from "./production-day-presentation.ts";
 
 const formulas = {
@@ -33,7 +34,10 @@ export function OeeExplanation({ machine, productionDay }: {
                 ? "Unresolved evidence: " + (metric.reasonCode ?? "reason not supplied") +
                   (metric.reasonOperandName ? " (operand: " + metric.reasonOperandName + ")" : "")
                 : "Check source qualification.";
-          return h("p", { key }, label + ": " + detail);
+          return h("p", { key }, label + ": " + detail,
+            metric.kind === "unavailable" || metric.kind === "insufficient-evidence"
+              ? h("span", null, " Next action: " + metricEvidenceNextAction(metric.reasonCode, metric.reasonOperandName))
+              : null);
         })),
 
       h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 16rem), 1fr))", gap: "1rem" } },
@@ -60,7 +64,8 @@ function metricExplanation(key: keyof typeof formulas, metric: ProductionDayMetr
       : `Reported status: ${metric.kind}`),
     h("p", null, `Reported value: ${metric.kind === "calculated" ? `${String(metric.value)} ${metric.unit}` : "—"}`),
     metric.kind === "unavailable" || metric.kind === "insufficient-evidence"
-      ? h("p", null, `Reported reason: ${metric.reasonCode ?? "Not supplied"}; operand: ${metric.reasonOperandName ?? "Not supplied"}`) : null,
+      ? h("p", null, `Reported reason: ${metric.reasonCode ?? "Not supplied"}; operand: ${metric.reasonOperandName ?? "Not supplied"}`,
+          key === "oee" ? h("span", null, " Next action: " + metricEvidenceNextAction(metric.reasonCode, metric.reasonOperandName)) : null) : null,
   
   );
 }
