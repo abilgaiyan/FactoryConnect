@@ -118,7 +118,7 @@ internal sealed class LocalUsers(string connectionString)
         return users;
     }
 
-    internal async Task<Guid> CreateAsync(string username, string password, string role, CancellationToken ct)
+    internal async Task<Guid> CreateAsync(Guid actorId, string username, string password, string role, CancellationToken ct)
     {
         if (!ValidUsername(username) || password.Length is < 14 or > 256 ||
             role is not ("Administrator" or "Supervisor" or "Manager"))
@@ -130,10 +130,18 @@ internal sealed class LocalUsers(string connectionString)
         {
             await using var db = new SqlConnection(connectionString);
             await db.OpenAsync(ct);
+            await using var tx = (SqlTransaction)await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            await using var guard = new SqlCommand("""
+                SELECT COUNT_BIG(*) FROM dbo.LocalUser WITH (UPDLOCK, HOLDLOCK)
+                WHERE UserId = @actor AND RoleName = N'Administrator' AND IsActive = 1
+                """, db, tx);
+            guard.Parameters.Add("@actor", System.Data.SqlDbType.UniqueIdentifier).Value = actorId;
+            if ((long)(await guard.ExecuteScalarAsync(ct) ?? 0L) != 1)
+                throw new InvalidOperationException("Administrator access is no longer active.");
             await using var cmd = new SqlCommand("""
                 INSERT INTO dbo.LocalUser (UserId, Username, PasswordSalt, PasswordHash, Iterations, RoleName, IsActive)
                 VALUES (@id, @username, @salt, @hash, @iterations, @role, 1)
-                """, db);
+                """, db, tx);
             cmd.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = id;
             cmd.Parameters.Add("@username", System.Data.SqlDbType.NVarChar, 64).Value = username;
             cmd.Parameters.Add("@salt", System.Data.SqlDbType.VarBinary, SaltBytes).Value = salt;
@@ -141,6 +149,15 @@ internal sealed class LocalUsers(string connectionString)
             cmd.Parameters.Add("@iterations", System.Data.SqlDbType.Int).Value = Iterations;
             cmd.Parameters.Add("@role", System.Data.SqlDbType.NVarChar, 32).Value = role;
             await cmd.ExecuteNonQueryAsync(ct);
+            await using var audit = new SqlCommand("""
+                INSERT dbo.AdministrationUserAudit (ActorUserId, TargetUserId, ActionCode, NewRole, NewIsActive)
+                VALUES (@actor, @id, N'UserCreated', @role, 1)
+                """, db, tx);
+            audit.Parameters.Add("@actor", System.Data.SqlDbType.UniqueIdentifier).Value = actorId;
+            audit.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = id;
+            audit.Parameters.Add("@role", System.Data.SqlDbType.NVarChar, 32).Value = role;
+            await audit.ExecuteNonQueryAsync(ct);
+            await tx.CommitAsync(ct);
             return id;
         }
         finally { CryptographicOperations.ZeroMemory(salt); CryptographicOperations.ZeroMemory(hash); }
@@ -161,13 +178,19 @@ internal sealed class LocalUsers(string connectionString)
         if ((long)(await guard.ExecuteScalarAsync(ct) ?? 0L) != 1)
             throw new InvalidOperationException("Administrator access is no longer active.");
         await using var cmd = new SqlCommand("""
+            DECLARE @audit TABLE (ActorUserId uniqueidentifier, TargetUserId uniqueidentifier, ActionCode nvarchar(32), PreviousRole nvarchar(32), NewRole nvarchar(32), PreviousIsActive bit, NewIsActive bit);
             UPDATE dbo.LocalUser SET RoleName = @role, IsActive = @active, SessionVersion = NEWID()
-            WHERE UserId = @id
+            OUTPUT @actor, inserted.UserId, N'AccessChanged', deleted.RoleName, inserted.RoleName, deleted.IsActive, inserted.IsActive
+            INTO @audit
+            WHERE UserId = @id;
+            INSERT dbo.AdministrationUserAudit (ActorUserId, TargetUserId, ActionCode, PreviousRole, NewRole, PreviousIsActive, NewIsActive)
+            SELECT ActorUserId, TargetUserId, ActionCode, PreviousRole, NewRole, PreviousIsActive, NewIsActive FROM @audit;
             """, db, tx);
         cmd.Parameters.Add("@role", System.Data.SqlDbType.NVarChar, 32).Value = role;
         cmd.Parameters.Add("@active", System.Data.SqlDbType.Bit).Value = active;
         cmd.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = userId;
-        var changed = await cmd.ExecuteNonQueryAsync(ct) == 1;
+        cmd.Parameters.Add("@actor", System.Data.SqlDbType.UniqueIdentifier).Value = actorId;
+        var changed = await cmd.ExecuteNonQueryAsync(ct) == 2;
         await tx.CommitAsync(ct);
         return changed;
     }
@@ -201,6 +224,16 @@ internal sealed class LocalUsers(string connectionString)
             cmd.Parameters.Add("@hash", System.Data.SqlDbType.VarBinary, HashBytes).Value = hash;
             cmd.Parameters.Add("@iterations", System.Data.SqlDbType.Int).Value = Iterations;
             var changed = await cmd.ExecuteNonQueryAsync(ct) == 1;
+            if (changed)
+            {
+                await using var audit = new SqlCommand("""
+                    INSERT dbo.AdministrationUserAudit (ActorUserId, TargetUserId, ActionCode)
+                    VALUES (@actor, @id, N'PasswordReset')
+                    """, db, tx);
+                audit.Parameters.Add("@actor", System.Data.SqlDbType.UniqueIdentifier).Value = actorId;
+                audit.Parameters.Add("@id", System.Data.SqlDbType.UniqueIdentifier).Value = userId;
+                await audit.ExecuteNonQueryAsync(ct);
+            }
             await tx.CommitAsync(ct);
             return changed;
         }
