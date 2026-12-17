@@ -11,6 +11,46 @@ namespace FactoryConnect.Integration.Tests;
 
 public sealed class LocalAuthenticationEndpointTests
 {
+    [Fact]
+    public async Task LoginAttemptBudgetsIsolateAccountsAndRetainSharedCeiling()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["PersistenceProviders:SqlServer:ConnectionString"] = ""
+        });
+        builder.Services.AddLocalAuthentication();
+        await using var app = builder.Build();
+        app.UseRouting();
+        app.UseRateLimiter();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapLocalAuthentication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        async Task<HttpStatusCode> Attempt(string username)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/v1/login")
+            {
+                Content = JsonContent.Create(new { username, password = "test-password" })
+            };
+            request.Headers.Add("X-FC-Request", "login");
+            using var response = await client.SendAsync(request);
+            return response.StatusCode;
+        }
+
+        // No database: 503 proves the request reached the existing verification path.
+        for (var i = 0; i < 5; i++)
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, await Attempt("account-a"));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await Attempt("ACCOUNT-A"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, await Attempt("account-b"));
+        for (var i = 0; i < 53; i++)
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, await Attempt($"other-{i}"));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await Attempt("fresh-account"));
+    }
+
     [Theory]
     [InlineData(null, HttpStatusCode.Unauthorized)]
     [InlineData("Supervisor", HttpStatusCode.Forbidden)]
