@@ -214,3 +214,19 @@ test("arbitrary configured populations render without a seven-machine assumption
   assert.match(html, /Machine 50</);
   assert.equal(state.model.groups.flatMap((group) => group.machines).length, 50);
 });
+
+test("daily OEE details preserve canonical reasons and offer evidence-based next actions", () => {
+  const machineId = "11111111-1111-1111-1111-111111111111";
+  const state = derive({kind: "success", data: {items: [
+    nonCalculatedItem(machineId, "performance", "insufficient-evidence", "MissingReferenceTime", "IdealProductionDuration"),
+    nonCalculatedItem(machineId, "quality", "unavailable", "MissingOperand", "GoodQuantity"),
+    nonCalculatedItem(machineId, "oee", "unavailable", "DependencyUnavailable", "Quality"),
+  ]}}, [source(machineId, "Machine 1")]);
+  assert.equal(state.kind, "success");
+  const html = render(state.model);
+  assert.match(html, /MissingReferenceTime/);
+  assert.match(html, /GoodQuantity/);
+  assert.match(html, /Next action: Review qualified production quantities and applicable ideal cycle or reference-time evidence/);
+  assert.match(html, /Next action: Review production quantity evidence/);
+  assert.match(html, /Next action: Review the reported component/);
+});

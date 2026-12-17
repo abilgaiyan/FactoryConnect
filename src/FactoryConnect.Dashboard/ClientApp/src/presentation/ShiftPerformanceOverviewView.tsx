@@ -10,6 +10,7 @@ import type {
   ShiftPerformanceOverview,
   ShiftPerformanceShift,
 } from "./shift-performance-model.ts";
+import { metricEvidenceNextAction } from "../application/metric-evidence-next-action.ts";
 import { formatPresentedMetric } from "./shift-performance-view-formatting.ts";
 
 export interface ShiftPerformanceOverviewViewProps {
@@ -115,6 +116,8 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
           const text = performanceText(metric, selected[0]!.shift);
           return <article key={metric.metricKey} className="performance-kpi" data-state={text.conflict ? "conflict" : metric.state}>
             <h3>{metricLabel(metric.metricKey)}</h3><p>{text.primary}</p>{text.evidence && <small>{text.evidence}</small>}
+            {!text.conflict && (metric.state === "unavailable" || metric.state === "insufficient-evidence") &&
+              <p className="report-scope-note">Next action: {metricEvidenceNextAction(metric.reasonCode, metric.reasonOperandName)}</p>}
           </article>;
         })}
       </section>}
