@@ -78,7 +78,8 @@ public sealed class SqlMigrationCatalogTests
             migration => AssertMigration(migration, 60, "OrganizationAudit", SqlMigrationTransactionPolicy.EngineOwned),
             migration => AssertMigration(migration, 61, "AdministrationMachineAudit", SqlMigrationTransactionPolicy.EngineOwned),
             migration => AssertMigration(migration, 62, "PlanningScheduleRevision", SqlMigrationTransactionPolicy.EngineOwned),
-            migration => AssertMigration(migration, 63, "OperationalMetricDomainOutcome", SqlMigrationTransactionPolicy.EngineOwned));
+            migration => AssertMigration(migration, 63, "OperationalMetricDomainOutcome", SqlMigrationTransactionPolicy.EngineOwned),
+            migration => AssertMigration(migration, 64, "AdministrationUserAudit", SqlMigrationTransactionPolicy.EngineOwned));
     }
 
     [Fact]
