@@ -114,4 +114,39 @@ public sealed class LocalUserLifecycleTests
         await using var audit = new SqlCommand("SELECT COUNT(*) FROM dbo.AdministrationUserAudit", connection);
         Assert.Equal(1, (int)(await audit.ExecuteScalarAsync(ct) ?? 0));
     }
+
+    [Fact]
+    public async Task AuditHistoryIsBoundedOrderedAndFiltered()
+    {
+        await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
+        await using var connection = new SqlConnection(database.ConnectionString);
+        await connection.OpenAsync();
+        var ct = CancellationToken.None;
+        await SqlServerMigrationEngine.CreateDefault().ApplyAsync(connection, TimeSpan.FromMinutes(2), ct);
+        var users = new LocalUsers(database.ConnectionString);
+        const string password = "Original-test-password-1";
+        await users.CreateAdminAsync("admin", password, ct);
+        var admin = (await users.VerifyAsync("admin", password, ct))!.Value;
+        var first = await users.CreateAsync(admin.Id, "first", password, "Supervisor", ct);
+        var second = await users.CreateAsync(admin.Id, "second", password, "Manager", ct);
+        Assert.True(await users.ChangeAccessAsync(admin.Id, first, "Manager", false, ct));
+
+        var page = await users.ReadAuditAsync(null, null, 1, ct);
+        Assert.Equal(2, page.Length);
+        Assert.Equal("AccessChanged", page[0].ActionCode);
+        Assert.Equal(first, page[0].TargetUserId);
+        Assert.Equal(admin.Id, page[0].ActorUserId);
+        Assert.Equal(DateTimeKind.Utc, page[0].OccurredAtUtc.Kind);
+        var next = await users.ReadAuditAsync(null, page[0].AuditId, 2, ct);
+        Assert.Equal(2, next.Length);
+        Assert.Equal(second, next[0].TargetUserId);
+        Assert.Equal(first, next[1].TargetUserId);
+        Assert.True(next[0].AuditId > next[1].AuditId);
+        var filtered = await users.ReadAuditAsync(first, null, 25, ct);
+        Assert.Equal(2, filtered.Length);
+        Assert.All(filtered, entry => Assert.Equal(first, entry.TargetUserId));
+        Assert.Empty(await users.ReadAuditAsync(Guid.NewGuid(), null, 25, ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => users.ReadAuditAsync(null, null, 101, ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => users.ReadAuditAsync(null, 0, 25, ct));
+    }
 }
