@@ -21,9 +21,18 @@ public sealed class SqlServerSupervisorPublicationSourceReader(string connection
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var result = await ReadCoreAsync(connection, transaction, machineId, after, batchSize, null, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
+    }
+
+    internal static async Task<IReadOnlyList<Publication>> ReadCoreAsync(SqlConnection connection,
+        SqlTransaction transaction, MachineId machineId, long after, int batchSize, Guid? publicationId,
+        CancellationToken cancellationToken)
+    {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = """
+        const string readSql = """
             SELECT TOP (@limit) p.SupervisorSourcePosition, p.PublicationId,
                 p.ShiftScheduleAssignmentId, p.ShiftId, p.ShiftStartsAtUtc, p.ShiftEndsAtUtc,
                 p.ProductionOrder, p.PartNumber, p.Operation,
@@ -53,12 +62,16 @@ public sealed class SqlServerSupervisorPublicationSourceReader(string connection
                 AND p.Coverage = N'Complete' AND p.QuantityUnit = N'pieces'
             WHERE p.MachineId = @machine AND p.AuthorityReference = @authority
                 AND p.SupervisorSourcePosition > @after
-            ORDER BY p.SupervisorSourcePosition;
             """;
+        command.CommandText = publicationId is null
+            ? readSql + "\nORDER BY p.SupervisorSourcePosition;"
+            : readSql + "\nAND p.PublicationId = @publication ORDER BY p.SupervisorSourcePosition;";
         command.Parameters.Add("@limit", SqlDbType.Int).Value = batchSize;
         command.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machineId.Value;
         command.Parameters.Add("@authority", SqlDbType.NVarChar, 200).Value = SqlServerSupervisorAuthoritativePublicationWriter.Authority;
         command.Parameters.Add("@after", SqlDbType.BigInt).Value = after;
+        if (publicationId is not null)
+            command.Parameters.Add("@publication", SqlDbType.UniqueIdentifier).Value = publicationId.Value;
         var result = new List<Publication>();
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
@@ -79,7 +92,6 @@ public sealed class SqlServerSupervisorPublicationSourceReader(string connection
                 after = position;
             }
         }
-        await transaction.CommitAsync(cancellationToken);
         return result;
     }
 }

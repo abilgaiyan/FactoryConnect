@@ -88,7 +88,8 @@ public sealed class SqlRepositorySchemaAuthorityTests
         "SupervisorProductionEntry",
         "SupervisorProductionEntryReview",
         "SupervisorProductionEntryRevision",
-                "SupervisorProductionEntryRevisionReview"
+        "SupervisorProductionEntryRevisionReview",
+        "SupervisorPublicationReplacement"
     ];
 
     [Fact]

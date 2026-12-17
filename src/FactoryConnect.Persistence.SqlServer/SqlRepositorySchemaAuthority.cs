@@ -84,7 +84,8 @@ internal static class SqlRepositorySchemaAuthority
         Table("SupervisorProductionEntry"),
         Table("SupervisorProductionEntryReview"),
         Table("SupervisorProductionEntryRevision"),
-        Table("SupervisorProductionEntryRevisionReview")
+        Table("SupervisorProductionEntryRevisionReview"),
+        Table("SupervisorPublicationReplacement")
     ]);
 
     private static SqlObjectName Table(string tableName) => new("dbo", tableName);

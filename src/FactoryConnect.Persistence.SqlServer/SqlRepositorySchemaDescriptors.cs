@@ -101,7 +101,32 @@ internal static class SqlRepositorySchemaDescriptors
                 })] }
             : table).ToImmutableArray());
 
-    public static SqlSchemaDescriptor Current { get; } = new([.. Post063.Tables, AdministrationUserAudit()]);
+    public static SqlSchemaDescriptor Current { get; } = new([.. Post063.Tables, AdministrationUserAudit(), SupervisorPublicationReplacement()]);
+
+    private static SqlTableDescriptor SupervisorPublicationReplacement() => Table("SupervisorPublicationReplacement",
+        columns: [Column("CandidateId", "uniqueidentifier"),
+            Column("OriginalPublicationId", "uniqueidentifier"),
+            Column("PreviousCandidateId", "uniqueidentifier", isNullable: true),
+            Column("RevisionNumber", "int"),
+            Column("GoodQuantity", "bigint"),
+            Column("RejectedQuantity", "bigint"),
+            Decimal("IdealCycleSeconds", 38, 12),
+            Column("ActorUserId", "uniqueidentifier"),
+            Column("Reason", "nvarchar", 2000, collation: BinaryCollation),
+            DateTimeOffset("RecordedAtUtc", 7)],
+        primaryKey: PrimaryKey("PK_SupervisorPublicationReplacement", "CandidateId"),
+        uniques: [Unique("UQ_SPR_RootCandidate", "OriginalPublicationId", "CandidateId"),
+            Unique("UQ_SPR_RootRevision", "OriginalPublicationId", "RevisionNumber"),
+            Unique("UQ_SPR_Predecessor", "OriginalPublicationId", "PreviousCandidateId")],
+        foreignKeys: [ForeignKey("FK_SPR_Original", ["OriginalPublicationId"], "SupervisorAcceptedShiftProduction", ["PublicationId"]),
+            ForeignKey("FK_SPR_Actor", ["ActorUserId"], "LocalUser", ["UserId"]),
+            ForeignKey("FK_SPR_Predecessor", ["OriginalPublicationId", "PreviousCandidateId"],
+                "SupervisorPublicationReplacement", ["OriginalPublicationId", "CandidateId"])],
+        checks: [Check("CK_SPR_Revision", "([RevisionNumber]>(0))"),
+            Check("CK_SPR_Quantity", "([GoodQuantity]>=(0) AND [RejectedQuantity]>=(0) AND [GoodQuantity]<=((2147483647)-[RejectedQuantity]))"),
+            Check("CK_SPR_Cycle", "([IdealCycleSeconds]>(0))"),
+            Check("CK_SPR_Reason", "(len(ltrim(rtrim([Reason])))>(0))"),
+            Check("CK_SPR_Utc", "(datepart(tzoffset,[RecordedAtUtc])=(0))")]);
 
     private static SqlTableDescriptor AdministrationUserAudit() => Table("AdministrationUserAudit",
         columns: [IdentityBigInt("AuditId"),
