@@ -115,3 +115,23 @@ occurrence has no quantity population or when its requested roster revision is
 no longer current; it does not invent zero evidence or claim historical roster
 storage. This is a machine-day qualification, not line/factory/API activation
 or Gajra performance qualification. No schema or runtime wiring changes.
+
+## COR-03E — Published selected reporting qualification
+
+Qualify the reviewed replacement against actual persisted shift reporting
+summaries and exact dependency/operand details on a bounded, rectangular
+machine-day selection. Bind each selected source to its completed pair and
+current roster revision, compare published operands against canonical historical
+components and reconcile shift/day membership. Substitute only the reviewed
+occurrence, preserving all other selected operands. Calculate line/day,
+site/day, historical line/site and selected weighted OEE with the existing
+calculator. The selected site is not an assertion of complete factory inventory.
+
+Regression publishes original projections via the normal evaluation/processing
+runtime, includes a second machine on an unaffected line, rejects duplicate
+selection and wrong reference revision, and verifies selected total 800 -> 780
+and original reporting remains unchanged. Missing, empty or changed roster,
+unavailable operands and incomplete selection fail closed. This qualification
+does not activate replacement processing or expose a public correction route.
+Full multi-day, empty roster and restored Gajra performance qualification remain
+open; no migration or production deployment.

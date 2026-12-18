@@ -86,40 +86,54 @@ public sealed class SqlServerSupervisorReplacementOeeQualificationReader(string 
         async Task<SupervisorReplacementOeePeriodPreview> ReadPeriodAsync(
             OperationalMetricPeriodId period, SupervisorReplacementCutTotals original, SupervisorReplacementCutTotals prospective)
         {
-            var key = new OperationalMetricEvaluationKey(machine, period, BuiltInOperationalMetricDefinitions.OeeId,
-                OperationalMetricEvaluationContextKey.Unpartitioned);
-            var snapshot = await aggregateStore.ReadAtRevisionAsync(
-                new OperationalMetricComponentSnapshotRequest(key, cut.MetricAggregationProcessorId,
-                    RequiredOperands, includeAvailabilityScopeConflictEvidence: true),
-                cut.AggregationRevision, cancellationToken);
-            if (snapshot.Revision != cut.AggregationRevision || snapshot.EvaluationKey != key ||
-                snapshot.AvailabilityScopeConflictEvidence is not null)
-                throw new InvalidOperationException("Unqualified historical OEE component snapshot.");
-            decimal Read(string componentKey)
-            {
-                var requirement = RequiredOperands.Single(item =>
-                    ((OperationalMetricOperandSource.Component)item.Source).ComponentKey == componentKey);
-                var component = snapshot.Components.SingleOrDefault(item =>
-                    OperationalMetricComponentKeyMapping.Matches(componentKey, item.SourceIdentity.ComponentKey));
-                if (component is null || component.Dimension != requirement.RequiredDimension ||
-                    component.Aggregate.Unit != requirement.RequiredUnit)
-                    throw new InvalidOperationException("Missing or inconsistent historical OEE operand: " + componentKey);
-                return component.Aggregate.Value;
-            }
-
-            var actual = Read(MetricInputKeys.ActualProductionTime);
-            var planned = Read(MetricInputKeys.PlannedOperatingTime);
-            if (actual < 0 || planned < actual ||
-                Read(MetricInputKeys.GoodQuantity) != original.Good ||
-                Read(MetricInputKeys.ProducedQuantity) != original.Produced ||
-                Read(MetricInputKeys.ProductionReferenceTime) != original.IdealProductionSeconds)
+            var canonical = await ReadCanonicalOperandsAsync(aggregateStore, cut, period, cancellationToken);
+            if (canonical.GoodQuantity != original.Good ||
+                canonical.TotalQuantity != original.Produced ||
+                canonical.IdealProductionDuration != original.IdealProductionSeconds)
                 throw new InvalidOperationException("Historical OEE operands disagree with the paired membership.");
-            return new(period, new(actual, planned, original.IdealProductionSeconds, original.Good, original.Produced),
-                new(actual, planned, prospective.IdealProductionSeconds, prospective.Good, prospective.Produced));
+            return new(period, canonical,
+                new(canonical.ActualProductionTime, canonical.PlannedOperatingTime,
+                    prospective.IdealProductionSeconds, prospective.Good, prospective.Produced));
         }
     }
 
-    private static AggregateOeeOperands Sum(IEnumerable<AggregateOeeOperands> operands)
+    internal static async Task<AggregateOeeOperands> ReadCanonicalOperandsAsync(
+        SqlServerMetricAggregationStore aggregateStore, ProductionReferenceTimePublicationCut cut,
+        OperationalMetricPeriodId period, CancellationToken cancellationToken)
+    {
+        var machine = cut.MetricInputStreamId.MachineId;
+        var key = new OperationalMetricEvaluationKey(machine, period, BuiltInOperationalMetricDefinitions.OeeId,
+            OperationalMetricEvaluationContextKey.Unpartitioned);
+        var snapshot = await aggregateStore.ReadAtRevisionAsync(
+            new OperationalMetricComponentSnapshotRequest(key, cut.MetricAggregationProcessorId,
+                RequiredOperands, includeAvailabilityScopeConflictEvidence: true),
+            cut.AggregationRevision, cancellationToken);
+        if (snapshot.Revision != cut.AggregationRevision || snapshot.EvaluationKey != key ||
+            snapshot.AvailabilityScopeConflictEvidence is not null)
+            throw new InvalidOperationException("Unqualified historical OEE component snapshot.");
+        decimal Read(string componentKey)
+        {
+            var requirement = RequiredOperands.Single(item =>
+                ((OperationalMetricOperandSource.Component)item.Source).ComponentKey == componentKey);
+            var component = snapshot.Components.SingleOrDefault(item =>
+                OperationalMetricComponentKeyMapping.Matches(componentKey, item.SourceIdentity.ComponentKey));
+            if (component is null || component.Dimension != requirement.RequiredDimension ||
+                component.Aggregate.Unit != requirement.RequiredUnit)
+                throw new InvalidOperationException("Missing or inconsistent historical OEE operand: " + componentKey);
+            return component.Aggregate.Value;
+        }
+
+        var actual = Read(MetricInputKeys.ActualProductionTime);
+        var planned = Read(MetricInputKeys.PlannedOperatingTime);
+        var good = Read(MetricInputKeys.GoodQuantity);
+        var produced = Read(MetricInputKeys.ProducedQuantity);
+        var ideal = Read(MetricInputKeys.ProductionReferenceTime);
+        if (actual < 0 || planned < actual || good < 0 || produced < good || ideal < 0)
+            throw new InvalidOperationException("Historical OEE operands outside the qualified domain.");
+        return new(actual, planned, ideal, good, produced);
+    }
+
+    internal static AggregateOeeOperands Sum(IEnumerable<AggregateOeeOperands> operands)
     {
         var sum = new AggregateOeeOperands(0, 0, 0, 0, 0);
         foreach (var item in operands)
