@@ -1,5 +1,6 @@
 using System.Data;
 using FactoryConnect.Abstractions;
+using FactoryConnect.Core;
 using FactoryConnect.Core.Metrics;
 using FactoryConnect.Persistence.SqlServer;
 using Microsoft.Data.SqlClient;
@@ -258,6 +259,116 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
             item => item.Period == new OperationalMetricPeriodId.Shift(otherOccurrence));
         Assert.Equal(otherOee.Original, otherOee.Prospective);
         Assert.Equal(otherOee.OriginalOee, otherOee.ProspectiveOee);
+
+        // Publish the original, real evaluated reporting projections through the
+        // normal processing runtime; qualify the correction against reporting evidence.
+        var catalog = new OperationalMetricDefinitionCatalog(BuiltInOperationalMetricDefinitions.All);
+        async Task<OperationalMetricReportingSource> PublishOriginalAsync(MetricAggregationCheckpoint sourceCut)
+        {
+            var projectionId = new OperationalMetricProjectionProcessorId("cor03-report:" + sourceCut.StreamId.MachineId.Value);
+            var batchSource = new CoherentOperationalMetricEvaluationBatchSource(catalog, aggregateStore, aggregateStore,
+                sourceCut.ProcessorId, sourceCut.StreamId, OperationalMetricEvaluationContextKey.Unpartitioned);
+            var runtime = new OperationalMetricProjectionProcessingRuntime(projectionId, sourceCut.ProcessorId,
+                sourceCut.StreamId, batchSource, new OperationalMetricProjectionFactory(catalog, projectionId),
+                new SqlServerOperationalMetricProjectionStore(database.ConnectionString));
+            Assert.True(await runtime.RunCycleAsync() > 0);
+            return new OperationalMetricReportingSource(sourceCut.StreamId.MachineId, projectionId);
+        }
+        var reportingSource = await PublishOriginalAsync(checkpoint);
+        var selectedCorrection = new ProductionDayShiftReportingSource(reportingSource, day);
+        var selected = new SupervisorReplacementReportingSelection(selectedCorrection, exactPair, roster.Revision);
+
+        // A second machine on another line contributes untouched canonical reporting.
+        var remoteMachine = new MachineId(Guid.NewGuid());
+        var remoteLine = new ProductionLineId("COR03-OTHER-LINE");
+        var remoteRoster = new MachineShiftOccurrenceRoster(remoteMachine, remoteLine, day,
+            new MachineShiftOccurrenceRosterRevision(1),
+            [new MachineShiftOccurrenceOwnership(remoteMachine, remoteLine, occurrence, day)]);
+        await new SqlServerMachineShiftOccurrenceRosterStore(database.ConnectionString)
+            .CommitAsync(new MachineShiftOccurrenceRosterCommit(null, remoteRoster), CancellationToken.None);
+        var remoteQuantity = otherQuantity with
+        {
+            Id = new ProductionQuantityEvidenceId("cor03-other-machine"),
+            MachineId = remoteMachine, ProductionLineId = remoteLine, ShiftId = occurrence.ShiftId,
+            OccurredAtUtc = occurrence.EndsAtUtc.AddTicks(-1),
+            PartCountIncrement = 200, GoodQuantity = 180, RejectedQuantity = 20
+        };
+        var remoteRunning = new ProductionTimeEligibilityInterval
+        {
+            Id = new ProductionTimeEligibilityIntervalId("cor03-remote-running"),
+            SourceContextualizedActivityIntervalId = new ContextualizedActivityIntervalId("cor03-remote-running"),
+            CompanyId = quantity.CompanyId, SiteId = day.SiteId, ProductionLineId = remoteLine,
+            MachineId = remoteMachine, State = MachineState.Running, ShiftId = occurrence.ShiftId,
+            ShiftScheduleAssignmentId = occurrence.ShiftScheduleAssignmentId,
+            StartsAtUtc = occurrence.StartsAtUtc, EndsAtUtc = occurrence.StartsAtUtc.AddSeconds(10000),
+            IsPlannedProductionTime = true,
+            PlannedProductionScheduleAssignmentId = new PlannedProductionScheduleAssignmentId("cor03-remote-planned")
+        };
+        var remoteIdle = remoteRunning with
+        {
+            Id = new ProductionTimeEligibilityIntervalId("cor03-remote-idle"),
+            SourceContextualizedActivityIntervalId = new ContextualizedActivityIntervalId("cor03-remote-idle"),
+            State = MachineState.Idle, StartsAtUtc = remoteRunning.EndsAtUtc,
+            EndsAtUtc = occurrence.StartsAtUtc.AddSeconds(20000)
+        };
+        var remoteStream = MetricInputStreamId.ForMachine(remoteMachine);
+        var remoteInputs = new List<PositionedMetricInputFact>();
+        foreach (var fact in DurableMetricInputFactDeriver.Derive([remoteRunning, remoteIdle], [remoteQuantity]))
+            remoteInputs.Add(await inputStore.AppendAsync(new DurableMetricInputAppend(remoteStream,
+                fact with { ShiftScheduleAssignmentId = occurrence.ShiftScheduleAssignmentId }, occurrence, day),
+                CancellationToken.None));
+        var remoteProcessor = new MetricAggregationProcessorId("COR03-other-machine");
+        var remoteCheckpoint = new MetricAggregationCheckpoint(remoteProcessor, remoteStream, remoteInputs[^1].Position);
+        await aggregateStore.CommitAsync(new MetricAggregationCommit(remoteProcessor, null, remoteCheckpoint, remoteInputs),
+            CancellationToken.None);
+        var remoteStandardCut = await standards.ReadCurrentCutAsync();
+        await standards.PublishAsync(new ProductionStandardVersion
+        {
+            VersionId = "cor03-other-machine-standard", SourceReference = "approved-remote-standard",
+            CompanyId = quantity.CompanyId, SiteId = day.SiteId, MachineId = remoteMachine,
+            PartId = new PartId("OTHER-PART"), OperationId = new OperationId("OP"),
+            SecondsPerUnit = 30m, EffectiveFromUtc = occurrence.StartsAtUtc,
+            EffectiveToUtc = occurrence.EndsAtUtc, PublishedRevision = remoteStandardCut.Revision + 1
+        });
+        var remoteTransition = await new SqlServerProductionReferenceTimeConvergenceCoordinator(database.ConnectionString)
+            .ConvergeAsync(remoteCheckpoint, remoteMachine, null);
+        Assert.True(remoteTransition.IsCompleted);
+        var remotePair = new ProductionReferenceTimePublicationCut(remoteCheckpoint,
+            remoteTransition.CompletedReferenceTimeRevision ?? throw new InvalidDataException("Missing remote reference cut."));
+        var remoteSource = new ProductionDayShiftReportingSource(await PublishOriginalAsync(remoteCheckpoint), day);
+        var remoteSelection = new SupervisorReplacementReportingSelection(remoteSource, remotePair, remoteRoster.Revision);
+
+        var wider = new SqlServerSupervisorReplacementReportingQualificationReader(database.ConnectionString);
+        await Assert.ThrowsAsync<ArgumentException>(() => wider.ReadAsync(prepare.PreparationId, selectedCorrection,
+            [selected, selected]));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => wider.ReadAsync(prepare.PreparationId, selectedCorrection,
+            [selected, remoteSelection with { Cut = new ProductionReferenceTimePublicationCut(remoteCheckpoint,
+                ProductionReferenceTimeAuthorityRevision.Empty) }]));
+        var widerResult = await wider.ReadAsync(prepare.PreparationId, selectedCorrection, [selected, remoteSelection]);
+        Assert.Equal(3, widerResult.Selected.Occurrences);
+        Assert.Single(widerResult.Occurrences, item => item.IsReplacement);
+        Assert.Equal(new AggregateOeeOperands(45000, 68000, 34000, 720, 800), widerResult.Selected.Original);
+        Assert.Equal(new AggregateOeeOperands(45000, 68000, 30600, 730, 780), widerResult.Selected.Prospective);
+        Assert.Equal(widerResult.Selected, Assert.Single(widerResult.SiteDays).Totals);
+        Assert.Equal(widerResult.Selected, Assert.Single(widerResult.HistoricalSites).Totals);
+        var correctedLine = Assert.Single(widerResult.HistoricalLines, item => item.Line == line);
+        Assert.Equal(oee.Day.OriginalOee, correctedLine.Totals.OriginalOee);
+        Assert.Equal(oee.Day.ProspectiveOee, correctedLine.Totals.ProspectiveOee);
+        var remoteReport = Assert.Single(widerResult.HistoricalLines, item => item.Line == remoteLine);
+        Assert.Equal(new AggregateOeeOperands(10000, 20000, 6000, 180, 200), remoteReport.Totals.Original);
+        Assert.Equal(remoteReport.Totals.Original, remoteReport.Totals.Prospective);
+        Assert.Equal(remoteReport.Totals.OriginalOee, remoteReport.Totals.ProspectiveOee);
+
+        // The standard reporting reader must still return only the original results.
+        var reportReader = new OperationalMetricReportReader(new SqlServerOperationalMetricProjectionQueryReader(database.ConnectionString));
+        var standardReporting = new ProductionLineOeeReader(
+            new ProductionDayShiftOperationalMetricReader(new SqlServerMachineShiftOccurrenceRosterStore(database.ConnectionString), reportReader),
+            new AggregateOeeEvidenceReader(reportReader));
+        var reportQuery = new ProductionDayShiftOperationalMetricQuery([selectedCorrection, remoteSource],
+            OperationalMetricEvaluationContextKey.Unpartitioned);
+        var originalSelected = await standardReporting.ReadHistoricalSelectedAsync(reportQuery, CancellationToken.None);
+        Assert.NotNull(originalSelected);
+        Assert.Equal(widerResult.Selected.OriginalOee, originalSelected.Metrics);
 
         // A new instance sees the same durable identity and retries without a new row.
         store = new SqlServerSupervisorPublicationReplacementStore(database.ConnectionString);
