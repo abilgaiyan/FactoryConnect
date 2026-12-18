@@ -22,11 +22,24 @@ internal sealed partial class SqlServerMetricAggregationStore
         CancellationToken cancellationToken) =>
         ReadHistoricalSnapshotAsync(request, requiredRevision, true, cancellationToken);
 
+    // Qualification only: an empty roster must not conceal any committed day fact,
+    // including facts that are not operands of the built-in OEE definitions.
+    internal async Task RequireEmptyDayAtRevisionAsync(ProductionDayId day,
+        MetricAggregationCheckpoint revision, CancellationToken cancellationToken)
+    {
+        var key = new OperationalMetricEvaluationKey(revision.StreamId.MachineId,
+            new OperationalMetricPeriodId.ProductionDay(day), BuiltInOperationalMetricDefinitions.OeeId,
+            OperationalMetricEvaluationContextKey.Unpartitioned);
+        await ReadHistoricalSnapshotAsync(new OperationalMetricComponentSnapshotRequest(key, revision.ProcessorId, []),
+            revision, false, cancellationToken, requireEmptyPeriod: true);
+    }
+
     private async ValueTask<OperationalMetricComponentSnapshot> ReadHistoricalSnapshotAsync(
         OperationalMetricComponentSnapshotRequest request,
         MetricAggregationCheckpoint requiredRevision,
         bool periodScoped,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool requireEmptyPeriod = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(requiredRevision);
@@ -80,6 +93,8 @@ internal sealed partial class SqlServerMetricAggregationStore
                     accumulator.Append(input);
                 return belongs;
             });
+        if (requireEmptyPeriod && inputs.Count != 0)
+            throw new InvalidOperationException("An empty roster cannot conceal committed production-day contributions.");
         // The immutable cut is fully materialized; return the connection to the pool
         // before reference-time resolution opens its own SQL connections.
         await connection.CloseAsync();

@@ -135,3 +135,22 @@ unavailable operands and incomplete selection fail closed. This qualification
 does not activate replacement processing or expose a public correction route.
 Full multi-day, empty roster and restored Gajra performance qualification remain
 open; no migration or production deployment.
+
+## COR-03F — Multi-day and explicit unscheduled coverage
+
+A bounded rectangular selection may now include authoritative empty rosters.
+An empty machine-day is qualified only at its current published checkpoint and
+exact completed pair, with no day contribution (including non-OEE facts) or
+published day report. Missing rosters, stale pairs that could hide later
+production, overlaps across days, and empty rosters concealing production fail
+closed. Empty rosters remain explicit in the qualification; they extend line/site
+date coverage, but add no occurrence or OEE denominator. Empty-only groups have
+zero operands and unavailable OEE. No production reporting path is changed.
+
+SQL regression establishes two explicit empty machine-days, then advances a
+remote machine's aggregation/reference-time/reporting revision for the second
+day. Its stale and conflicting empty roster selections are rejected; after
+normal roster reconciliation the selected historical production is 1100 original
+versus 1080 prospective, with 300 unaffected pieces on the second day and only
+one corrected occurrence. Normal historical reporting remains original.
+Gajra restored reporting performance remains open; no activation or deployment.
