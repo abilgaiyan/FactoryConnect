@@ -674,6 +674,66 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
             }
         }
 
+        // Recompose the stores to prove the durable current head is distinct
+        // from historical receipts; old valid preparations remain replayable.
+        preparations = new SqlServerSupervisorReplacementPreparationStore(database.ConnectionString);
+        wider = new SqlServerSupervisorReplacementReportingQualificationReader(database.ConnectionString);
+        var currentReceipt = await preparations.ReadCurrentAsync(preparationHead);
+        Assert.NotNull(currentReceipt);
+        Assert.Equal(candidateHead, currentReceipt.Request.CandidateId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => preparations.ReadCurrentAsync(prepare.PreparationId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => wider.ReadCurrentAsync(prepare.PreparationId,
+            selectedCorrection, [selected, remoteSelection, originalEmptySelection, nextRemoteSelection]));
+        var currentQualified = await wider.ReadCurrentAsync(preparationHead, selectedCorrection,
+            [selected, remoteSelection, originalEmptySelection, nextRemoteSelection]);
+        Assert.Equal(1080m, currentQualified.Selected.Prospective.TotalQuantity);
+
+        // Current authority is distinct from historical audit provenance.
+        async Task SetReviewerActiveAsync(bool active)
+        {
+            await using var update = new SqlCommand("UPDATE dbo.LocalUser SET IsActive = @active WHERE UserId = @id;", connection);
+            update.Parameters.Add("@active", SqlDbType.Bit).Value = active;
+            update.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = reviewer;
+            Assert.Equal(1, await update.ExecuteNonQueryAsync());
+        }
+        await SetReviewerActiveAsync(false);
+        Assert.Equal(currentReceipt, await preparations.ReadAsync(preparationHead));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => preparations.ReadCurrentAsync(preparationHead));
+        await SetReviewerActiveAsync(true);
+        Assert.Equal(currentReceipt, await preparations.ReadCurrentAsync(preparationHead));
+
+        // Simulate retained-state corruption on this disposable SQL database.
+        // A corrupt historical operand must block both historical and current
+        // qualification, and prevent a new preparation from committing.
+        async Task SetHistoricalGoodAsync(int good)
+        {
+            await using var update = new SqlCommand(
+                "UPDATE dbo.SupervisorReplacementPreparation SET ReplacementGood = @good WHERE PreparationId = @id;", connection);
+            update.Parameters.Add("@good", SqlDbType.BigInt).Value = good;
+            update.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = prepare.PreparationId;
+            Assert.Equal(1, await update.ExecuteNonQueryAsync());
+        }
+        await SetHistoricalGoodAsync(461);
+        await Assert.ThrowsAsync<InvalidDataException>(() => preparations.ReadAsync(prepare.PreparationId));
+        await Assert.ThrowsAsync<InvalidDataException>(() => paired.ReadAsync(prepare.PreparationId, exactPair));
+        await Assert.ThrowsAsync<InvalidDataException>(() => preparations.ReadCurrentAsync(preparationHead));
+        await Assert.ThrowsAsync<InvalidDataException>(() => preparations.PrepareAsync(prepare));
+
+        var recoveryCandidate = request with { CandidateId = Guid.NewGuid(), ExpectedPredecessorId = candidateHead };
+        Assert.True(await store.AppendAsync(recoveryCandidate));
+        var recoveryPreparation = prepare with { PreparationId = Guid.NewGuid(), CandidateId = recoveryCandidate.CandidateId,
+            ExpectedPreviousPreparationId = preparationHead };
+        await Assert.ThrowsAsync<InvalidDataException>(() => preparations.PrepareAsync(recoveryPreparation));
+        Assert.Null(await preparations.ReadAsync(recoveryPreparation.PreparationId));
+        await SetHistoricalGoodAsync(460);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => preparations.ReadCurrentAsync(preparationHead));
+        Assert.Equal(currentReceipt, await preparations.ReadAsync(preparationHead));
+        Assert.True(await preparations.PrepareAsync(recoveryPreparation));
+        Assert.False(await preparations.PrepareAsync(recoveryPreparation));
+        var recovered = await wider.ReadCurrentAsync(recoveryPreparation.PreparationId, selectedCorrection,
+            [selected, remoteSelection, originalEmptySelection, nextRemoteSelection]);
+        Assert.Equal(multiDay.Selected, recovered.Selected);
+
         var oldQualified = await wider.ReadAsync(prepare.PreparationId, selectedCorrection,
             [selected, remoteSelection, originalEmptySelection, nextRemoteSelection]);
         Assert.Equal(multiDay.Selected, oldQualified.Selected);

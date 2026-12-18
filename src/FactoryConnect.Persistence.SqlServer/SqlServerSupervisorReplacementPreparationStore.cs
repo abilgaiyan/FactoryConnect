@@ -135,22 +135,52 @@ public sealed class SqlServerSupervisorReplacementPreparationStore(string connec
         AddCycle(command, "@rc", preview.ReplacementIdealCycleSeconds);
         command.Parameters.Add("@reason", SqlDbType.NVarChar, 2000).Value = request.ReviewReason;
         await command.ExecuteNonQueryAsync(cancellationToken);
+        // Validate the entire retained prefix and read back the exact inserted
+        // receipt before commit; a corrupt predecessor cannot acquire a successor.
+        var persisted = await ReadCoreAsync(connection, transaction, request.PreparationId, cancellationToken);
+        if (persisted is null || persisted.Request != request || persisted.Preview != preview || persisted.RevisionNumber != revision)
+            throw new InvalidDataException("Replacement preparation readback did not match the reviewed request.");
         await transaction.CommitAsync(cancellationToken);
         return true;
     }
 
-    public async Task<SupervisorReplacementPreparation?> ReadAsync(Guid preparationId,
-        CancellationToken cancellationToken = default)
+    public Task<SupervisorReplacementPreparation?> ReadAsync(Guid preparationId,
+        CancellationToken cancellationToken = default) =>
+        ReadWithLineageLockAsync(preparationId, false, cancellationToken);
+
+    /// <summary>Point-in-time current-head qualification, not activation authority.
+    /// Historical reads remain available after supersession or actor deactivation.</summary>
+    public Task<SupervisorReplacementPreparation?> ReadCurrentAsync(Guid preparationId,
+        CancellationToken cancellationToken = default) =>
+        ReadWithLineageLockAsync(preparationId, true, cancellationToken);
+
+    private async Task<SupervisorReplacementPreparation?> ReadWithLineageLockAsync(Guid preparationId,
+        bool requireCurrent, CancellationToken cancellationToken)
     {
         if (preparationId == Guid.Empty)
             throw new ArgumentException("Preparation identity required.", nameof(preparationId));
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
-        return await ReadCoreAsync(connection, null, preparationId, cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+        await using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                DECLARE @lockResult int;
+                EXEC @lockResult = sys.sp_getapplock @Resource = N'FactoryConnect.SupervisorPublicationPosition',
+                    @LockMode = 'Shared', @LockOwner = 'Transaction', @LockTimeout = 10000;
+                IF @lockResult < 0 THROW 51150, 'Supervisor publication lineage unavailable.', 1;
+                """;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        var result = await ReadCoreAsync(connection, transaction, preparationId, cancellationToken, requireCurrent);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
     }
 
     private static async Task<SupervisorReplacementPreparation?> ReadCoreAsync(SqlConnection connection,
-        SqlTransaction? transaction, Guid id, CancellationToken cancellationToken)
+        SqlTransaction transaction, Guid id, CancellationToken cancellationToken, bool requireCurrent = false)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -160,7 +190,47 @@ public sealed class SqlServerSupervisorReplacementPreparationStore(string connec
                 t.SiteId, o.ShiftScheduleAssignmentId, o.ShiftId, o.ShiftStartsAtUtc, o.ShiftEndsAtUtc,
                 c.RevisionNumber, t.OriginalGood, t.OriginalRejected, t.OriginalIdealCycleSeconds,
                 t.ReplacementGood, t.ReplacementRejected, t.ReplacementIdealCycleSeconds,
-                t.ReviewerUserId, t.ReviewReason, t.ReviewedAtUtc
+                t.ReviewerUserId, t.ReviewReason, t.ReviewedAtUtc,
+                CAST(CASE WHEN EXISTS (
+                    SELECT 1 FROM dbo.SupervisorPublicationReplacement x
+                    LEFT JOIN dbo.SupervisorPublicationReplacement prev
+                        ON prev.OriginalPublicationId = x.OriginalPublicationId
+                        AND prev.CandidateId = x.PreviousCandidateId
+                    WHERE x.OriginalPublicationId = t.OriginalPublicationId AND x.RevisionNumber <= c.RevisionNumber
+                    AND ((x.RevisionNumber = 1 AND x.PreviousCandidateId IS NOT NULL)
+                        OR (x.RevisionNumber > 1 AND (prev.CandidateId IS NULL
+                            OR prev.RevisionNumber <> x.RevisionNumber - 1)))
+                ) OR EXISTS (
+                    SELECT 1 FROM dbo.SupervisorReplacementPreparation x
+                    JOIN dbo.SupervisorPublicationReplacement xc ON xc.CandidateId = x.CandidateId
+                        AND xc.OriginalPublicationId = x.OriginalPublicationId
+                    LEFT JOIN dbo.SupervisorReplacementPreparation prev
+                        ON prev.OriginalPublicationId = x.OriginalPublicationId
+                        AND prev.PreparationId = x.PreviousPreparationId
+                    LEFT JOIN dbo.SupervisorPublicationReplacement pc ON pc.CandidateId = prev.CandidateId
+                    WHERE x.OriginalPublicationId = t.OriginalPublicationId AND x.RevisionNumber <= t.RevisionNumber
+                    AND (x.OriginalGood <> t.OriginalGood OR x.OriginalRejected <> t.OriginalRejected
+                        OR x.OriginalIdealCycleSeconds <> t.OriginalIdealCycleSeconds
+                        OR x.ReplacementGood <> xc.GoodQuantity OR x.ReplacementRejected <> xc.RejectedQuantity
+                        OR x.ReplacementIdealCycleSeconds <> xc.IdealCycleSeconds OR x.ReviewerUserId = xc.ActorUserId
+                        OR (x.RevisionNumber = 1 AND x.PreviousPreparationId IS NOT NULL)
+                        OR (x.RevisionNumber > 1 AND (prev.PreparationId IS NULL
+                            OR prev.RevisionNumber <> x.RevisionNumber - 1
+                            OR pc.RevisionNumber >= xc.RevisionNumber)))
+                ) THEN 0 ELSE 1 END AS bit),
+                CAST(CASE WHEN NOT EXISTS (
+                    SELECT 1 FROM dbo.SupervisorPublicationReplacement newer
+                    WHERE newer.OriginalPublicationId = t.OriginalPublicationId AND newer.RevisionNumber > c.RevisionNumber
+                ) AND NOT EXISTS (
+                    SELECT 1 FROM dbo.SupervisorReplacementPreparation newer
+                    WHERE newer.OriginalPublicationId = t.OriginalPublicationId AND newer.RevisionNumber > t.RevisionNumber
+                ) AND EXISTS (
+                    SELECT 1 FROM dbo.LocalUser actor
+                    WHERE actor.UserId = c.ActorUserId AND actor.IsActive = 1 AND actor.RoleName = N'Administrator'
+                ) AND EXISTS (
+                    SELECT 1 FROM dbo.LocalUser reviewer
+                    WHERE reviewer.UserId = t.ReviewerUserId AND reviewer.IsActive = 1 AND reviewer.RoleName = N'Administrator'
+                ) THEN 1 ELSE 0 END AS bit)
             FROM dbo.SupervisorReplacementPreparation t
             JOIN dbo.SupervisorPublicationReplacement c ON c.CandidateId = t.CandidateId
                 AND c.OriginalPublicationId = t.OriginalPublicationId
@@ -186,7 +256,21 @@ public sealed class SqlServerSupervisorReplacementPreparationStore(string connec
             request.OriginalPublicationId, request.CandidateId, reader.GetInt32(14),
             checked((int)reader.GetInt64(15)), checked((int)reader.GetInt64(16)), reader.GetDecimal(17),
             checked((int)reader.GetInt64(18)), checked((int)reader.GetInt64(19)), reader.GetDecimal(20));
-        return new SupervisorReplacementPreparation(request, reader.GetInt32(4), preview, reader.GetDateTimeOffset(23));
+        if (!reader.GetBoolean(24))
+            throw new InvalidDataException("Replacement preparation lineage or operand evidence is inconsistent.");
+        if (requireCurrent && !reader.GetBoolean(25))
+            throw new InvalidOperationException("Replacement preparation is stale or current administrator authority is unavailable.");
+        var result = new SupervisorReplacementPreparation(request, reader.GetInt32(4), preview, reader.GetDateTimeOffset(23));
+        await reader.DisposeAsync();
+
+        // Rebind the durable snapshot to the original qualified publication,
+        // not just the same root identifier or total produced quantity.
+        var original = (await SqlServerSupervisorPublicationSourceReader.ReadCoreAsync(connection, transaction,
+            machine, 0, 1, request.OriginalPublicationId, cancellationToken)).SingleOrDefault();
+        if (original is null || original.GoodQuantity != preview.OriginalGood ||
+            original.RejectedQuantity != preview.OriginalRejected || original.IdealCycleSeconds != preview.OriginalIdealCycleSeconds)
+            throw new InvalidDataException("Replacement preparation original operands disagree with the qualified publication.");
+        return result;
     }
 
     private static void AddCycle(SqlCommand command, string name, decimal value)

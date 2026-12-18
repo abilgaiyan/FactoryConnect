@@ -173,3 +173,28 @@ OEE remain unavailable, not synthetic zeros. All-rejected production has a
 defined zero quality/OEE. Every case substitutes the original population once,
 and preserves unrelated machine-day operands, previous preparation replay and
 normal published reporting. No effective quantity or reporting activation.
+
+## COR-03H — Durable preparation integrity and current-head qualification
+
+Historical preparation reads use a short serializable transaction and the same
+transaction-owned lineage lock as append (shared for readers). They verify the
+retained candidate/preparation predecessor prefixes, revision progression, exact
+original and replacement operands, and reviewer separation. The original is
+rebound to the existing qualified publication; a new preparation is read back
+and validated before commit. Structural or operand corruption fails closed and a
+failed successor write rolls back. Historical valid receipts remain readable
+after a successor or principal deactivation; this is consistency verification,
+not cryptographic tamper protection.
+
+A separate current-head read requires both the latest candidate and latest
+preparation, and active administrator actor/reviewer authority. Current reporting
+qualification checks this before and after the isolated report read. These
+checks are point-in-time observations, not a durable activation permit or
+a substitute for a future atomic effective-head transition. No reporting worker,
+API or UI is wired to this path.
+
+Regression recomposes the stores, rejects stale receipts for current use while
+retaining historical replay, distinguishes revoked reviewer authority from audit
+history, injects inconsistent retained operands in an isolated database, proves
+successor preparation rollback, and requalifies after repair. No original
+quantity, reporting or migration changes.
