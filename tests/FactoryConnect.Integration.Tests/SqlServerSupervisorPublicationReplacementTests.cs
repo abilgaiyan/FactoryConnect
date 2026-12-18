@@ -370,6 +370,114 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
         Assert.NotNull(originalSelected);
         Assert.Equal(widerResult.Selected.OriginalOee, originalSelected.Metrics);
 
+        // Explicitly empty next-day rosters extend historical date coverage without
+        // adding zero-valued synthetic occurrences or changing the weighted result.
+        var nextDay = new ProductionDayId(day.SiteId, day.BusinessDate.AddDays(1));
+        var nextOccurrence = new ShiftOccurrenceId(day.SiteId, occurrence.ShiftScheduleAssignmentId,
+            occurrence.ShiftId, occurrence.StartsAtUtc.AddDays(1), occurrence.EndsAtUtc.AddDays(1));
+        var emptyRoster = new MachineShiftOccurrenceRoster(new MachineId(machine), line, nextDay,
+            new MachineShiftOccurrenceRosterRevision(1), []);
+        var remoteEmpty = new MachineShiftOccurrenceRoster(remoteMachine, remoteLine, nextDay,
+            new MachineShiftOccurrenceRosterRevision(1), []);
+        var originalEmptySelection = new SupervisorReplacementReportingSelection(
+            new ProductionDayShiftReportingSource(reportingSource, nextDay), exactPair, emptyRoster.Revision);
+        var remoteEmptySelection = new SupervisorReplacementReportingSelection(
+            new ProductionDayShiftReportingSource(remoteSource.Source, nextDay), remotePair, remoteEmpty.Revision);
+        var rosterWriter = new SqlServerMachineShiftOccurrenceRosterStore(database.ConnectionString);
+        await rosterWriter.CommitAsync(new MachineShiftOccurrenceRosterCommit(null, emptyRoster), CancellationToken.None);
+        await Assert.ThrowsAsync<ArgumentException>(() => wider.ReadAsync(prepare.PreparationId, selectedCorrection,
+            [selected, remoteSelection, originalEmptySelection]));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => wider.ReadAsync(prepare.PreparationId, selectedCorrection,
+            [selected, remoteSelection, originalEmptySelection, remoteEmptySelection]));
+        await rosterWriter.CommitAsync(new MachineShiftOccurrenceRosterCommit(null, remoteEmpty), CancellationToken.None);
+        var withEmpty = await wider.ReadAsync(prepare.PreparationId, selectedCorrection,
+            [selected, remoteSelection, originalEmptySelection, remoteEmptySelection]);
+        Assert.Equal(widerResult.Selected, withEmpty.Selected);
+        Assert.Equal(2, withEmpty.UnscheduledDays.Count);
+        Assert.Equal(3, withEmpty.Occurrences.Count);
+        var emptySite = Assert.Single(withEmpty.SiteDays, item => item.From == nextDay.BusinessDate);
+        Assert.Equal(0, emptySite.Totals.Occurrences);
+        Assert.Equal(new AggregateOeeResult(null, null, null, null), emptySite.Totals.OriginalOee);
+        Assert.Equal(emptySite.Totals.OriginalOee, emptySite.Totals.ProspectiveOee);
+        Assert.Equal(nextDay.BusinessDate, Assert.Single(withEmpty.HistoricalSites).Through);
+        Assert.All(withEmpty.HistoricalLines, item => Assert.Equal(nextDay.BusinessDate, item.Through));
+
+        // Advance only the remote machine with real next-day quantity and duration
+        // contributions. Its old empty roster must not hide the new publication,
+        // even if the caller tries to use the earlier completed reference-time pair.
+        var nextRemoteQuantity = remoteQuantity with
+        {
+            Id = new ProductionQuantityEvidenceId("cor03-remote-next-day"),
+            OccurredAtUtc = nextOccurrence.EndsAtUtc.AddTicks(-1),
+            PartCountIncrement = 300, GoodQuantity = 270, RejectedQuantity = 30
+        };
+        var nextRunning = remoteRunning with
+        {
+            Id = new ProductionTimeEligibilityIntervalId("cor03-remote-next-running"),
+            SourceContextualizedActivityIntervalId = new ContextualizedActivityIntervalId("cor03-remote-next-running"),
+            StartsAtUtc = remoteRunning.StartsAtUtc.AddDays(1), EndsAtUtc = remoteRunning.EndsAtUtc.AddDays(1)
+        };
+        var nextIdle = remoteIdle with
+        {
+            Id = new ProductionTimeEligibilityIntervalId("cor03-remote-next-idle"),
+            SourceContextualizedActivityIntervalId = new ContextualizedActivityIntervalId("cor03-remote-next-idle"),
+            StartsAtUtc = remoteIdle.StartsAtUtc.AddDays(1), EndsAtUtc = remoteIdle.EndsAtUtc.AddDays(1)
+        };
+        var nextInputs = new List<PositionedMetricInputFact>();
+        foreach (var fact in DurableMetricInputFactDeriver.Derive([nextRunning, nextIdle], [nextRemoteQuantity]))
+            nextInputs.Add(await inputStore.AppendAsync(new DurableMetricInputAppend(remoteStream,
+                fact with { ShiftScheduleAssignmentId = nextOccurrence.ShiftScheduleAssignmentId }, nextOccurrence, nextDay),
+                CancellationToken.None));
+        var nextCheckpoint = new MetricAggregationCheckpoint(remoteProcessor, remoteStream, nextInputs[^1].Position);
+        await aggregateStore.CommitAsync(new MetricAggregationCommit(remoteProcessor, remoteCheckpoint, nextCheckpoint, nextInputs),
+            CancellationToken.None);
+        var nextStandardCut = await standards.ReadCurrentCutAsync();
+        await standards.PublishAsync(new ProductionStandardVersion
+        {
+            VersionId = "cor03-remote-next-standard", SourceReference = "approved-next-standard",
+            CompanyId = quantity.CompanyId, SiteId = day.SiteId, MachineId = remoteMachine,
+            PartId = new PartId("OTHER-PART"), OperationId = new OperationId("OP"),
+            SecondsPerUnit = 30m, EffectiveFromUtc = nextOccurrence.StartsAtUtc,
+            EffectiveToUtc = nextOccurrence.EndsAtUtc, PublishedRevision = nextStandardCut.Revision + 1
+        });
+        var nextTransition = await new SqlServerProductionReferenceTimeConvergenceCoordinator(database.ConnectionString)
+            .ConvergeAsync(nextCheckpoint, remoteMachine, remoteCheckpoint.Position);
+        Assert.True(nextTransition.IsCompleted);
+        var nextPair = new ProductionReferenceTimePublicationCut(nextCheckpoint,
+            nextTransition.CompletedReferenceTimeRevision ?? throw new InvalidDataException("Missing next-day reference cut."));
+        Assert.Equal(remoteSource.Source, await PublishOriginalAsync(nextCheckpoint));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => wider.ReadAsync(prepare.PreparationId, selectedCorrection,
+            [selected, remoteSelection, originalEmptySelection, remoteEmptySelection]));
+        var nextRemoteSelection = remoteEmptySelection with { Cut = nextPair };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => wider.ReadAsync(prepare.PreparationId, selectedCorrection,
+            [selected, remoteSelection, originalEmptySelection, nextRemoteSelection]));
+
+        // Correct the remote roster, not the original corrected machine. The
+        // second day now contributes 300 unchanged pieces, while the original
+        // correction still replaces exactly one occurrence at its historical pair.
+        var nextRoster = new MachineShiftOccurrenceRoster(remoteMachine, remoteLine, nextDay,
+            new MachineShiftOccurrenceRosterRevision(2),
+            [new MachineShiftOccurrenceOwnership(remoteMachine, remoteLine, nextOccurrence, nextDay)]);
+        await rosterWriter.CommitAsync(new MachineShiftOccurrenceRosterCommit(remoteEmpty.Revision, nextRoster), CancellationToken.None);
+        nextRemoteSelection = nextRemoteSelection with { RosterRevision = nextRoster.Revision };
+        var multiDay = await wider.ReadAsync(prepare.PreparationId, selectedCorrection,
+            [selected, remoteSelection, originalEmptySelection, nextRemoteSelection]);
+        Assert.Single(multiDay.UnscheduledDays);
+        Assert.Equal(4, multiDay.Selected.Occurrences);
+        Assert.Single(multiDay.Occurrences, item => item.IsReplacement);
+        Assert.Equal(new AggregateOeeOperands(55000, 88000, 43000, 990, 1100), multiDay.Selected.Original);
+        Assert.Equal(new AggregateOeeOperands(55000, 88000, 39600, 1000, 1080), multiDay.Selected.Prospective);
+        var nextSite = Assert.Single(multiDay.SiteDays, item => item.From == nextDay.BusinessDate);
+        Assert.Equal(300m, nextSite.Totals.Original.TotalQuantity);
+        Assert.Equal(nextSite.Totals.Original, nextSite.Totals.Prospective);
+        Assert.Equal(nextSite.Totals.OriginalOee, nextSite.Totals.ProspectiveOee);
+        var multiQuery = new ProductionDayShiftOperationalMetricQuery(
+            [selectedCorrection, remoteSource, originalEmptySelection.Source, nextRemoteSelection.Source],
+            OperationalMetricEvaluationContextKey.Unpartitioned);
+        var normalMultiDay = await standardReporting.ReadHistoricalSelectedAsync(multiQuery, CancellationToken.None);
+        Assert.NotNull(normalMultiDay);
+        Assert.Equal(multiDay.Selected.OriginalOee, normalMultiDay.Metrics);
+
         // A new instance sees the same durable identity and retries without a new row.
         store = new SqlServerSupervisorPublicationReplacementStore(database.ConnectionString);
         Assert.False(await store.AppendAsync(request));
