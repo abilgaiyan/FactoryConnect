@@ -38,6 +38,22 @@ public sealed record SupervisorReplacementReportingQualification(
 /// </summary>
 public sealed class SqlServerSupervisorReplacementReportingQualificationReader(string connectionString)
 {
+    /// <summary>Checks current candidate/review heads before and after the isolated
+    /// reporting qualification. This observation is not a durable activation permit.</summary>
+    public async Task<SupervisorReplacementReportingQualification> ReadCurrentAsync(Guid preparationId,
+        ProductionDayShiftReportingSource correctedSource,
+        IReadOnlyList<SupervisorReplacementReportingSelection> selection, CancellationToken cancellationToken = default)
+    {
+        var store = new SqlServerSupervisorReplacementPreparationStore(connectionString);
+        var initial = await store.ReadCurrentAsync(preparationId, cancellationToken)
+            ?? throw new InvalidOperationException("Current replacement preparation unavailable.");
+        var result = await ReadAsync(preparationId, correctedSource, selection, cancellationToken);
+        var final = await store.ReadCurrentAsync(preparationId, cancellationToken);
+        if (initial != final)
+            throw new InvalidOperationException("Replacement preparation changed during reporting qualification.");
+        return result;
+    }
+
     public async Task<SupervisorReplacementReportingQualification> ReadAsync(Guid preparationId,
         ProductionDayShiftReportingSource correctedSource,
         IReadOnlyList<SupervisorReplacementReportingSelection> selection, CancellationToken cancellationToken = default)
