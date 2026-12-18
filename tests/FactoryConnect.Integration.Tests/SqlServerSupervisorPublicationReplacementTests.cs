@@ -595,5 +595,92 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
         Assert.True(await rows.NextResultAsync());
         Assert.True(await rows.ReadAsync());
         Assert.Equal(2L, rows.GetInt64(0));
+        await rows.DisposeAsync();
+
+        // Evidence may retain a precise but currently unrepresentable candidate;
+        // preparation must reject it atomically without overwriting its predecessor.
+        var candidateHead = winner.CandidateId;
+        var preparationHead = acceptedPreparation.PreparationId;
+        foreach (var cycle in new[] { 0.0000001m, 99999999999999m })
+        {
+            var invalid = request with { CandidateId = Guid.NewGuid(), ExpectedPredecessorId = candidateHead,
+                IdealCycleSeconds = cycle, Reason = "Unrepresentable reference-time candidate" };
+            Assert.True(await store.AppendAsync(invalid));
+            Assert.False(await store.AppendAsync(invalid));
+            candidateHead = invalid.CandidateId;
+            var invalidPreparation = prepare with { PreparationId = Guid.NewGuid(), CandidateId = candidateHead,
+                ExpectedPreviousPreparationId = preparationHead };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => preparations.PrepareAsync(invalidPreparation));
+            Assert.Null(await preparations.ReadAsync(invalidPreparation.PreparationId));
+        }
+
+        // All cases replace the original, never the previous candidate's quantity.
+        // Each is a durable new candidate and independently reviewed preparation.
+        var cases = new[]
+        {
+            (Good: 520, Rejected: 30, Cycle: 40m, Ideal: 22000m), // increase
+            (Good: 480, Rejected: 20, Cycle: 50m, Ideal: 25000m), // quality only
+            (Good: 450, Rejected: 50, Cycle: 40m, Ideal: 20000m), // cycle only
+            (Good: 0, Rejected: 0, Cycle: 45m, Ideal: 0m), // scheduled zero production
+            (Good: 0, Rejected: 500, Cycle: 50m, Ideal: 25000m), // all rejected
+            (Good: 460, Rejected: 20, Cycle: 45.125001m, Ideal: 21660.000480m) // exact fractional standard
+        };
+        foreach (var item in cases)
+        {
+            var candidate = request with { CandidateId = Guid.NewGuid(), ExpectedPredecessorId = candidateHead,
+                GoodQuantity = item.Good, RejectedQuantity = item.Rejected, IdealCycleSeconds = item.Cycle };
+            Assert.True(await store.AppendAsync(candidate));
+            Assert.False(await store.AppendAsync(candidate));
+            var review = prepare with { PreparationId = Guid.NewGuid(), CandidateId = candidate.CandidateId,
+                ExpectedPreviousPreparationId = preparationHead };
+            Assert.True(await preparations.PrepareAsync(review));
+            Assert.False(await preparations.PrepareAsync(review));
+            candidateHead = candidate.CandidateId;
+            preparationHead = review.PreparationId;
+
+            var total = item.Good + item.Rejected;
+            var membership = await paired.ReadAsync(review.PreparationId, exactPair);
+            Assert.Equal(new SupervisorReplacementCutTotals(450, 50, 25000m), membership.OriginalShift);
+            Assert.Equal(new SupervisorReplacementCutTotals(item.Good, item.Rejected, item.Ideal), membership.ProspectiveShift);
+            Assert.Equal(2, membership.ProspectiveDayMembers.Count);
+            var member = Assert.Single(membership.ProspectiveDayMembers, row => row.Occurrence == occurrence);
+            Assert.Equal(quantity.Id, member.OriginalSourceId);
+            Assert.Equal(candidate.CandidateId, member.ReplacementCandidateId);
+
+            var qualified = await wider.ReadAsync(review.PreparationId, selectedCorrection,
+                [selected, remoteSelection, originalEmptySelection, nextRemoteSelection]);
+            Assert.Equal(multiDay.Selected.Original, qualified.Selected.Original);
+            Assert.Equal(4, qualified.Selected.Occurrences);
+            Assert.Single(qualified.UnscheduledDays);
+            var correctedRow = Assert.Single(qualified.Occurrences, row => row.IsReplacement);
+            var operands = new AggregateOeeOperands(25000, 28000, item.Ideal, item.Good, total);
+            Assert.Equal(operands, correctedRow.Prospective);
+            Assert.Equal(new AggregateOeeOperands(55000, 88000, 18000m + item.Ideal, 540 + item.Good, 600 + total),
+                qualified.Selected.Prospective);
+            Assert.All(qualified.Occurrences.Where(row => !row.IsReplacement),
+                row => Assert.Equal(row.Original, row.Prospective));
+            var shiftResult = AggregateOeeCalculator.Calculate([correctedRow.Prospective]);
+            if (total == 0)
+            {
+                Assert.Equal(0m, shiftResult.Performance);
+                Assert.Null(shiftResult.Quality);
+                Assert.Null(shiftResult.Oee);
+                Assert.NotNull(qualified.Selected.ProspectiveOee.Oee);
+            }
+            else if (item.Good == 0)
+            {
+                Assert.Equal(0m, shiftResult.Quality);
+                Assert.Equal(0m, shiftResult.Oee);
+            }
+        }
+
+        var oldQualified = await wider.ReadAsync(prepare.PreparationId, selectedCorrection,
+            [selected, remoteSelection, originalEmptySelection, nextRemoteSelection]);
+        Assert.Equal(multiDay.Selected, oldQualified.Selected);
+        var finalPublished = await standardReporting.ReadHistoricalSelectedAsync(multiQuery, CancellationToken.None);
+        Assert.NotNull(finalPublished);
+        Assert.Equal(normalMultiDay.Metrics, finalPublished.Metrics);
+        Assert.Equal(original, Assert.Single(await reader.ReadAsync(new MachineId(machine), null, 10)));
+        Assert.Empty(await reader.ReadAsync(new MachineId(machine), original.Position, 10));
     }
 }

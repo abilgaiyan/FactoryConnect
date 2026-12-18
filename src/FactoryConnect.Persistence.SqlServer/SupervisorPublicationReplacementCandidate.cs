@@ -31,6 +31,21 @@ public static class SupervisorPublicationReplacementCandidate
         ValidateOperands(replacement);
     }
 
+    // Candidate storage retains up to 12 decimal places for audit, but the
+    // existing approved standard and resolved outcome both use decimal(20,6).
+    // Qualification must not silently round a cycle or overflow the outcome.
+    internal static decimal RequireReferenceTimeRepresentable(int produced, decimal cycleSeconds)
+    {
+        const decimal exclusiveLimit = 100000000000000m;
+        if (produced < 0 || cycleSeconds <= 0 || cycleSeconds >= exclusiveLimit ||
+            decimal.Round(cycleSeconds, 6, MidpointRounding.ToZero) != cycleSeconds)
+            throw new InvalidOperationException("Replacement cycle is outside the exact reference-time authority domain.");
+        var idealSeconds = checked(produced * cycleSeconds);
+        if (idealSeconds >= exclusiveLimit)
+            throw new InvalidOperationException("Replacement ideal duration exceeds the exact reference-time authority domain.");
+        return idealSeconds;
+    }
+
     private static void ValidateOperands(SqlServerSupervisorPublicationSourceReader.Publication publication)
     {
         if (publication.StartsAtUtc.Offset != TimeSpan.Zero || publication.EndsAtUtc.Offset != TimeSpan.Zero ||

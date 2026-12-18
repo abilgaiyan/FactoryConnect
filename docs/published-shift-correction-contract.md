@@ -154,3 +154,22 @@ normal roster reconciliation the selected historical production is 1100 original
 versus 1080 prospective, with 300 unaffected pieces on the second day and only
 one corrected occurrence. Normal historical reporting remains original.
 Gajra restored reporting performance remains open; no activation or deployment.
+
+## COR-03G — Replacement operand acceptance and reference-time precision
+
+The non-effective candidate ledger preserves its original decimal(38,12)
+cycle evidence. Qualification now rejects a candidate whose cycle or derived
+ideal duration cannot be represented exactly in the existing standard and
+reference-time outcome decimal(20,6) authority. A failed preparation leaves no
+receipt; the raw candidate remains auditable and a later valid successor may
+be prepared. Historical qualification also uses this guard. No schema change or
+automatic rounding is introduced.
+
+SQL regression traverses durable reviewed successors for increased production,
+unchanged total with changed quality, cycle-only changes, scheduled zero
+production, all rejected production and exact fractional cycle. Zero production
+retains its scheduled occurrence and running/planned operands; quality and shift
+OEE remain unavailable, not synthetic zeros. All-rejected production has a
+defined zero quality/OEE. Every case substitutes the original population once,
+and preserves unrelated machine-day operands, previous preparation replay and
+normal published reporting. No effective quantity or reporting activation.

@@ -17,7 +17,8 @@ public sealed record SupervisorReplacementQuantityPreview(
     public int OriginalProduced => checked(OriginalGood + OriginalRejected);
     public int ReplacementProduced => checked(ReplacementGood + ReplacementRejected);
     public decimal OriginalIdealProductionSeconds => checked(OriginalProduced * OriginalIdealCycleSeconds);
-    public decimal ReplacementIdealProductionSeconds => checked(ReplacementProduced * ReplacementIdealCycleSeconds);
+    public decimal ReplacementIdealProductionSeconds =>
+        SupervisorPublicationReplacementCandidate.RequireReferenceTimeRepresentable(ReplacementProduced, ReplacementIdealCycleSeconds);
 }
 
 /// <summary>
