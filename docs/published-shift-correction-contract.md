@@ -97,3 +97,21 @@ an unaffected second shift (100 pieces, 3000 ideal seconds), and checks the orig
 seconds 25000 / 28000 against 21600 / 24600. The canonical shift/day aggregate
 and reference-time cut remain unchanged. This is paired membership qualification,
 not final reporting/OEE qualification or activation.
+
+## COR-03D — Isolated reporting/OEE operand qualification
+
+Read the exact historical SQL component snapshots for every occurrence in the
+specified current roster revision and the production day. Require complete
+non-overlapping membership, reject availability-scope conflicts, and cross-check
+canonical good/produced/ideal-duration operands with COR-03C. Preserve running
+and planned time in the shadow view and require shift sums to reconcile with
+the direct day operands. Use the existing weighted historical OEE calculator
+for both populations; never publish the shadow as an effective metric.
+
+The regression covers original/corrected shift OEE and weighted day OEE,
+unaffected occurrence identity, wrong pair/roster rejection, and historical
+preparation replay. The implementation deliberately fails closed when a roster
+occurrence has no quantity population or when its requested roster revision is
+no longer current; it does not invent zero evidence or claim historical roster
+storage. This is a machine-day qualification, not line/factory/API activation
+or Gajra performance qualification. No schema or runtime wiring changes.

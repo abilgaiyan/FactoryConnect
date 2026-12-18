@@ -114,6 +114,33 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
             inputs.Add(await inputStore.AppendAsync(new DurableMetricInputAppend(stream,
                 fact with { ShiftScheduleAssignmentId = otherOccurrence.ShiftScheduleAssignmentId }, otherOccurrence, day),
                 CancellationToken.None));
+        // Real duration inputs at the same committed cut, with unchanged time
+        // populations on both occurrences. No fabricated OEE projection.
+        foreach (var (shift, runningSeconds, plannedSeconds) in new[]
+                 { (occurrence, 25000, 28000), (otherOccurrence, 10000, 20000) })
+        {
+            var running = new ProductionTimeEligibilityInterval
+            {
+                Id = new ProductionTimeEligibilityIntervalId(shift.ShiftId.Value + "-running"),
+                SourceContextualizedActivityIntervalId = new ContextualizedActivityIntervalId(shift.ShiftId.Value + "-running"),
+                CompanyId = quantity.CompanyId, SiteId = day.SiteId, ProductionLineId = line,
+                MachineId = new MachineId(machine), State = MachineState.Running, ShiftId = shift.ShiftId,
+                ShiftScheduleAssignmentId = shift.ShiftScheduleAssignmentId,
+                StartsAtUtc = shift.StartsAtUtc, EndsAtUtc = shift.StartsAtUtc.AddSeconds(runningSeconds),
+                IsPlannedProductionTime = true,
+                PlannedProductionScheduleAssignmentId = new PlannedProductionScheduleAssignmentId("cor03-planned")
+            };
+            var idle = running with
+            {
+                Id = new ProductionTimeEligibilityIntervalId(shift.ShiftId.Value + "-idle"),
+                SourceContextualizedActivityIntervalId = new ContextualizedActivityIntervalId(shift.ShiftId.Value + "-idle"),
+                State = MachineState.Idle, StartsAtUtc = running.EndsAtUtc,
+                EndsAtUtc = shift.StartsAtUtc.AddSeconds(plannedSeconds)
+            };
+            foreach (var fact in DurableMetricInputFactDeriver.Derive([running, idle], []))
+                inputs.Add(await inputStore.AppendAsync(new DurableMetricInputAppend(stream, fact, shift, day),
+                    CancellationToken.None));
+        }
         var processor = new MetricAggregationProcessorId("COR03-preview");
         var checkpoint = new MetricAggregationCheckpoint(processor, stream, inputs[^1].Position);
         var aggregateStore = new SqlServerMetricAggregationStore(database.ConnectionString);
@@ -211,6 +238,27 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
         var unaffected = Assert.Single(pairedPreview.OriginalDayMembers, item => item.Occurrence == otherOccurrence);
         Assert.Equal(unaffected, Assert.Single(pairedPreview.ProspectiveDayMembers, item => item.Occurrence == otherOccurrence));
 
+        var oeeReader = new SqlServerSupervisorReplacementOeeQualificationReader(database.ConnectionString);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => oeeReader.ReadAsync(prepare.PreparationId,
+            emptyCut, roster.Revision));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => oeeReader.ReadAsync(prepare.PreparationId,
+            exactPair, new MachineShiftOccurrenceRosterRevision(2)));
+        var oee = await oeeReader.ReadAsync(prepare.PreparationId, exactPair, roster.Revision);
+        Assert.Equal(new AggregateOeeOperands(25000, 28000, 25000, 450, 500), oee.Shift.Original);
+        Assert.Equal(new AggregateOeeOperands(25000, 28000, 21600, 460, 480), oee.Shift.Prospective);
+        Assert.Equal(new AggregateOeeResult(0.89285714m, 1m, 0.9m, 0.80357143m), oee.Shift.OriginalOee);
+        Assert.Equal(new AggregateOeeResult(0.89285714m, 0.864m, 0.95833333m, 0.73928571m), oee.Shift.ProspectiveOee);
+        Assert.Equal(new AggregateOeeOperands(35000, 48000, 28000, 540, 600), oee.Day.Original);
+        Assert.Equal(new AggregateOeeOperands(35000, 48000, 24600, 550, 580), oee.Day.Prospective);
+        Assert.Equal(new AggregateOeeResult(0.72916667m, 0.8m, 0.9m, 0.525m), oee.Day.OriginalOee);
+        Assert.Equal(new AggregateOeeResult(0.72916667m, 0.70285714m, 0.94827586m, 0.48599138m), oee.Day.ProspectiveOee);
+        Assert.Equal(oee.Day.OriginalOee, oee.OriginalHistoricalDay);
+        Assert.Equal(oee.Day.ProspectiveOee, oee.ProspectiveHistoricalDay);
+        var otherOee = Assert.Single(oee.HistoricalDayOccurrences,
+            item => item.Period == new OperationalMetricPeriodId.Shift(otherOccurrence));
+        Assert.Equal(otherOee.Original, otherOee.Prospective);
+        Assert.Equal(otherOee.OriginalOee, otherOee.ProspectiveOee);
+
         // A new instance sees the same durable identity and retries without a new row.
         store = new SqlServerSupervisorPublicationReplacementStore(database.ConnectionString);
         Assert.False(await store.AppendAsync(request));
@@ -262,6 +310,11 @@ public sealed class SqlServerSupervisorPublicationReplacementTests
             .ReadAsync(prepare.PreparationId, exactPair);
         var newPair = await paired.ReadAsync(acceptedPreparation.PreparationId, exactPair);
         Assert.Equal(pairedPreview.ProspectiveDay, oldPair.ProspectiveDay);
+        var historicalOee = await new SqlServerSupervisorReplacementOeeQualificationReader(database.ConnectionString)
+            .ReadAsync(prepare.PreparationId, exactPair, roster.Revision);
+        Assert.Equal(oee.Shift, historicalOee.Shift);
+        Assert.Equal(oee.Day, historicalOee.Day);
+
         Assert.Equal(request.CandidateId, Assert.Single(oldPair.ProspectiveDayMembers,
             item => item.Occurrence == occurrence).ReplacementCandidateId);
         Assert.Equal(winner.CandidateId, Assert.Single(newPair.ProspectiveDayMembers,
