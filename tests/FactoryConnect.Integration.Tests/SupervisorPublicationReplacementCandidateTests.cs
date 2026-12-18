@@ -72,6 +72,22 @@ public sealed class SupervisorPublicationReplacementCandidateTests
             machine, machine, original, replacement, original.PublicationId, " "));
     }
 
+    [Fact]
+    public void ReferenceTimeQualificationRequiresExactAuthorityRepresentation()
+    {
+        Assert.Equal(0m, SupervisorPublicationReplacementCandidate.RequireReferenceTimeRepresentable(0, 45m));
+        Assert.Equal(21660.000480m, SupervisorPublicationReplacementCandidate.RequireReferenceTimeRepresentable(480, 45.125001m));
+        Assert.Equal(99999999999999.999999m, SupervisorPublicationReplacementCandidate.RequireReferenceTimeRepresentable(1, 99999999999999.999999m));
+        Assert.Throws<InvalidOperationException>(() =>
+            SupervisorPublicationReplacementCandidate.RequireReferenceTimeRepresentable(0, 0.0000001m));
+        Assert.Throws<InvalidOperationException>(() =>
+            SupervisorPublicationReplacementCandidate.RequireReferenceTimeRepresentable(500, 0.0000001m));
+        Assert.Throws<InvalidOperationException>(() =>
+            SupervisorPublicationReplacementCandidate.RequireReferenceTimeRepresentable(1, 100000000000000m));
+        Assert.Throws<InvalidOperationException>(() =>
+            SupervisorPublicationReplacementCandidate.RequireReferenceTimeRepresentable(2, 50000000000000m));
+    }
+
     private static SqlServerSupervisorPublicationSourceReader.Publication Original()
     {
         var start = new DateTimeOffset(2026, 10, 28, 2, 0, 0, TimeSpan.Zero);
