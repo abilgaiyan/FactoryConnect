@@ -23,14 +23,16 @@ public sealed class DowntimeReportReader(
         if (!Enum.IsDefined(level))
             throw new ArgumentOutOfRangeException(nameof(level));
         var rows = await ReadOperandsAsync(query, cancellationToken);
-        return rows.GroupBy(x => (x.Report.ProductionDayId.SiteId,
-                Machine: level == DowntimeReportLevel.Machine ? (MachineId?)x.Report.Source.MachineId : null,
-                Line: level == DowntimeReportLevel.Line ? (ProductionLineId?)x.Report.ProductionLineId : null))
+        return rows.GroupBy(x => (x.ProductionDayId.SiteId,
+                Machine: level == DowntimeReportLevel.Machine ? (MachineId?)x.Source.MachineId : null,
+                Line: level == DowntimeReportLevel.Line ? (ProductionLineId?)x.ProductionLineId : null))
             .Select(group => new DowntimeReport(group.Key.SiteId, group.Key.Machine, group.Key.Line,
-                group.Min(x => x.Report.ProductionDayId.BusinessDate),
-                group.Max(x => x.Report.ProductionDayId.BusinessDate),
-                group.Count(), group.Count(x => x.Operands is not null),
-                DowntimeAggregateCalculator.Calculate(group.Select(x => x.Operands).ToArray()))).ToArray();
+                group.Min(x => x.ProductionDayId.BusinessDate),
+                group.Max(x => x.ProductionDayId.BusinessDate),
+                group.Count(x => x.IsScheduled),
+                group.Count(x => x.Operands is not null),
+                DowntimeAggregateCalculator.Calculate(group.Where(x => x.IsScheduled)
+                    .Select(x => x.Operands).ToArray()))).ToArray();
     }
 
     private static void ValidateHistoricalSelection(ProductionDayShiftOperationalMetricQuery query)
@@ -47,7 +49,14 @@ public sealed class DowntimeReportReader(
         }
     }
 
-    private async ValueTask<IReadOnlyList<(ProductionDayShiftOperationalMetricReport Report, DowntimeReconciliationResult? Operands)>> ReadOperandsAsync(
+    private sealed record DowntimeRow(
+        OperationalMetricReportingSource Source,
+        ProductionDayId ProductionDayId,
+        ProductionLineId ProductionLineId,
+        bool IsScheduled,
+        DowntimeReconciliationResult? Operands);
+
+    private async ValueTask<IReadOnlyList<DowntimeRow>> ReadOperandsAsync(
         ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -55,19 +64,16 @@ public sealed class DowntimeReportReader(
             query.Metrics is not null || query.Statuses is not null)
             throw new ArgumentException("Aggregate reporting requires unfiltered, unpartitioned shift evidence.", nameof(query));
 
-        var reports = await shifts.ReadAsync(query, cancellationToken);
-        var selected = query.Sources.Select(x => (x.Source, x.ProductionDayId)).ToHashSet();
-        if (reports.Any(x => !selected.Contains((x.Source, x.ProductionDayId)) ||
-            x.ContextKey != query.ContextKey) ||
-            reports.GroupBy(x => (x.Source.MachineId, x.ShiftOccurrenceId)).Any(g => g.Count() > 1))
-            throw new InvalidDataException("Aggregate reporting received foreign or duplicate shift occurrences.");
+        var covered = await shifts.ReadWithRosterCoverageAsync(
+            query, cancellationToken).ConfigureAwait(false);
+        var reports = covered.Reports;
+        var emptyDays = AggregateRosterCoverage.Validate(
+            query, covered, cancellationToken);
 
-        // An empty machine roster cannot establish line membership from shift rows.
-        // Withhold results rather than silently excluding an expected machine.
-        if (!selected.SetEquals(reports.Select(x => (x.Source, x.ProductionDayId))))
+        if (emptyDays is null)
             return [];
 
-        var results = new List<(ProductionDayShiftOperationalMetricReport, DowntimeReconciliationResult?)>();
+        var results = new List<DowntimeRow>();
         foreach (var row in reports)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -75,8 +81,13 @@ public sealed class DowntimeReportReader(
                 new ShiftOperationalMetricReport(row.Source.ProcessorId, row.Source.MachineId,
                     row.ShiftOccurrenceId, row.ContextKey, row.SourceRevision, row.Metrics),
                 cancellationToken);
-            results.Add((row, operands));
+            results.Add(new(row.Source, row.ProductionDayId,
+                row.ProductionLineId, true, operands));
         }
+        results.AddRange(emptyDays.Select(day =>
+            new DowntimeRow(day.Source, day.ProductionDayId,
+                day.ProductionLineId, false, null)));
+
         return results;
     }
 }

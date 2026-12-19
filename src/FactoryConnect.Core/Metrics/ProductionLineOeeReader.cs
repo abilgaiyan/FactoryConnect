@@ -170,28 +170,15 @@ public sealed class ProductionLineOeeReader(
 
         var covered = await shifts.ReadWithRosterCoverageAsync(query, cancellationToken).ConfigureAwait(false);
         var reports = covered.Reports;
-        var selected = query.Sources.Select(x => (x.Source, x.ProductionDayId)).ToHashSet();
-        if (reports.Any(x => !selected.Contains((x.Source, x.ProductionDayId)) ||
-            x.ContextKey != query.ContextKey) ||
-            reports.GroupBy(x => (x.Source.MachineId, x.ShiftOccurrenceId)).Any(g => g.Count() > 1))
-            throw new InvalidDataException("Aggregate reporting received foreign or duplicate shift occurrences.");
+        var emptyDays = AggregateRosterCoverage.Validate(
+            query, covered, cancellationToken);
 
-        // Only explicit, persisted empty roster coverage establishes a non-production day.
-        // An absent row without such evidence still blocks the entire selection.
-        var represented = reports.Select(x => (x.Source, x.ProductionDayId)).ToHashSet();
-        var sourceByDay = query.Sources.ToDictionary(x => (x.Source.MachineId, x.ProductionDayId));
-        var emptyRows = new List<OeeRow>();
-        foreach (var roster in covered.EmptyRosters)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (roster.Occurrences.Count != 0 ||
-                !sourceByDay.TryGetValue((roster.MachineId, roster.ProductionDayId), out var selection) ||
-                !represented.Add((selection.Source, roster.ProductionDayId)))
-                throw new InvalidDataException("Aggregate reporting received foreign or conflicting empty roster coverage.");
-            emptyRows.Add(new(selection.Source, roster.ProductionDayId, roster.ProductionLineId, false, null));
-        }
-        if (!selected.SetEquals(represented))
+        if (emptyDays is null)
             return [];
+
+        var emptyRows = emptyDays.Select(day =>
+            new OeeRow(day.Source, day.ProductionDayId,
+                day.ProductionLineId, false, null)).ToArray();
 
         var occurrences = reports.Select(row => row.SourceRevision is null ? null :
             new ShiftOperationalMetricReport(row.Source.ProcessorId, row.Source.MachineId,
