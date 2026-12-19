@@ -168,25 +168,71 @@ public sealed class SqlServerSupervisorShiftTargetStore
         IReadOnlyList<(Guid MachineId, string AssignmentId, DateTimeOffset StartsAtUtc,
             DateTimeOffset EndsAtUtc)> requests, CancellationToken cancellationToken = default)
     {
+        var snapshot = ValidateAndSnapshotRequests(
+            requests, cancellationToken);
+
+        if (snapshot.Length == 0)
+            return [];
+
+        try
+        {
+            await using var connection = new SqlConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+
+            return await ListManyAsync(
+                connection, null, snapshot, cancellationToken);
+        }
+        catch (SqlException exception)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(
+                "Historical evidence batch read was cancelled.",
+                exception,
+                cancellationToken);
+        }
+    }
+
+
+    private static (Guid MachineId, string AssignmentId, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc)[] ValidateAndSnapshotRequests(
+        IReadOnlyList<(Guid MachineId, string AssignmentId, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc)> requests,
+        CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(requests);
         cancellationToken.ThrowIfCancellationRequested();
-        foreach (var key in requests)
+
+        var snapshot = requests.ToArray();
+
+        foreach (var key in snapshot)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (key.MachineId == Guid.Empty || string.IsNullOrWhiteSpace(key.AssignmentId) ||
                 key.AssignmentId.Length > 200 || key.StartsAtUtc.Offset != TimeSpan.Zero ||
                 key.EndsAtUtc.Offset != TimeSpan.Zero || key.EndsAtUtc <= key.StartsAtUtc)
                 throw new ArgumentException("Invalid exact shift occurrence.");
         }
-        if (requests.Count == 0)
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return snapshot;
+    }
+    internal static async Task<IReadOnlyList<IReadOnlyList<SupervisorShiftTargetRevision>>> ListManyAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        IReadOnlyList<(Guid MachineId, string AssignmentId, DateTimeOffset StartsAtUtc,
+            DateTimeOffset EndsAtUtc)> requests, CancellationToken cancellationToken)
+    {
+        var snapshot = ValidateAndSnapshotRequests(
+            requests, cancellationToken);
+
+        if (snapshot.Length == 0)
             return [];
 
         var results = new Dictionary<(Guid, string, DateTimeOffset, DateTimeOffset),
             IReadOnlyList<SupervisorShiftTargetRevision>>();
-        await using var connection = new SqlConnection(_connectionString);
-        await connection.OpenAsync(cancellationToken);
-        foreach (var batch in requests.Distinct().Chunk(128))
+        foreach (var batch in snapshot.Distinct().Chunk(128))
         {
             await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
             var statements = new List<string>();
             for (var i = 0; i < batch.Length; i++)
             {
@@ -229,7 +275,7 @@ public sealed class SqlServerSupervisorShiftTargetStore
             if (await reader.NextResultAsync(cancellationToken))
                 throw new InvalidOperationException("Unexpected target batch result set.");
         }
-        return requests.Select(key => results[key]).ToArray();
+        return snapshot.Select(key => results[key]).ToArray();
     }
 
     public async Task<SupervisorShiftTargetRevision?> ReadCurrentAsync(

@@ -221,33 +221,74 @@ internal sealed class SqlServerMachineShiftOccurrenceRosterStore :
         IReadOnlyList<(MachineId MachineId, ProductionDayId ProductionDayId)> requests,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(requests);
-        cancellationToken.ThrowIfCancellationRequested();
-        var snapshot = requests.ToArray();
-        foreach (var request in snapshot)
-        {
-            if (request.MachineId.IsEmpty)
-            {
-                throw new ArgumentException("Machine ID is required.", nameof(requests));
-            }
-
-            ArgumentNullException.ThrowIfNull(request.ProductionDayId);
-        }
+        var snapshot = ValidateAndSnapshotRequests(
+            requests, cancellationToken);
 
         if (snapshot.Length == 0)
-        {
             return [];
-        }
 
-        var results = new Dictionary<(MachineId, ProductionDayId), MachineShiftOccurrenceRoster?>();
         try
         {
             await using var connection = new SqlConnection(_connectionString);
             await connection.OpenAsync(cancellationToken);
+
+            return await ReadManyAsync(
+                connection, null, snapshot, cancellationToken);
+        }
+        catch (SqlException exception)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(
+                "Historical evidence batch read was cancelled.",
+                exception,
+                cancellationToken);
+        }
+    }
+
+
+    private static (MachineId MachineId, ProductionDayId ProductionDayId)[] ValidateAndSnapshotRequests(
+        IReadOnlyList<(MachineId MachineId, ProductionDayId ProductionDayId)> requests,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var snapshot = requests.ToArray();
+
+        foreach (var request in snapshot)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (request.MachineId.IsEmpty)
+                throw new ArgumentException("Machine ID is required.", nameof(requests));
+
+            ArgumentNullException.ThrowIfNull(request.ProductionDayId);
+            _ = StringOrderKeyV2Codec.Encode(request.ProductionDayId.SiteId.Value);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return snapshot;
+    }
+    internal static async ValueTask<IReadOnlyList<MachineShiftOccurrenceRoster?>> ReadManyAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        IReadOnlyList<(MachineId MachineId, ProductionDayId ProductionDayId)> requests,
+        CancellationToken cancellationToken)
+    {
+        var snapshot = ValidateAndSnapshotRequests(
+            requests, cancellationToken);
+
+        if (snapshot.Length == 0)
+            return [];
+
+        var results = new Dictionary<(MachineId, ProductionDayId), MachineShiftOccurrenceRoster?>();
+        try
+        {
             foreach (var batch in snapshot.Distinct().Chunk(128))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 await using var command = connection.CreateCommand();
+                command.Transaction = transaction;
                 var statements = new string[batch.Length];
                 for (var index = 0; index < batch.Length; index++)
                 {

@@ -69,22 +69,73 @@ public sealed class SqlServerAcceptedShiftProductionReader
             DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc)> requests,
         CancellationToken cancellationToken = default)
     {
+        var snapshot = ValidateAndSnapshotRequests(
+            requests, cancellationToken);
+
+        if (snapshot.Length == 0)
+            return [];
+
         try
         {
-            ArgumentNullException.ThrowIfNull(requests);
-            cancellationToken.ThrowIfCancellationRequested();
-            foreach (var request in requests)
-                Validate(request.MachineId, request.AssignmentId, request.ShiftId,
-                    request.StartsAtUtc, request.EndsAtUtc);
-            if (requests.Count == 0) return [];
-            var results = new Dictionary<(Guid, string, string, DateTimeOffset, DateTimeOffset),
-                AcceptedShiftProductionRead?>();
             await using var connection = new SqlConnection(_connectionString);
             await connection.OpenAsync(cancellationToken);
-            foreach (var batch in requests.Distinct().Chunk(128))
+
+            return await ReadManyAsync(
+                connection, null, snapshot, cancellationToken);
+        }
+        catch (SqlException exception)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(
+                "Historical evidence batch read was cancelled.",
+                exception,
+                cancellationToken);
+        }
+    }
+
+
+    private static (Guid MachineId, string AssignmentId, string ShiftId, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc)[] ValidateAndSnapshotRequests(
+        IReadOnlyList<(Guid MachineId, string AssignmentId, string ShiftId, DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc)> requests,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var snapshot = requests.ToArray();
+
+        foreach (var request in snapshot)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            Validate(request.MachineId, request.AssignmentId, request.ShiftId,
+                request.StartsAtUtc, request.EndsAtUtc);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return snapshot;
+    }
+    internal static async Task<IReadOnlyList<AcceptedShiftProductionRead?>> ReadManyAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        IReadOnlyList<(Guid MachineId, string AssignmentId, string ShiftId,
+            DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc)> requests,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var snapshot = ValidateAndSnapshotRequests(
+                requests, cancellationToken);
+
+            if (snapshot.Length == 0)
+                return [];
+
+            var results = new Dictionary<(Guid, string, string, DateTimeOffset, DateTimeOffset),
+                AcceptedShiftProductionRead?>();
+            foreach (var batch in snapshot.Distinct().Chunk(128))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 await using var command = connection.CreateCommand();
+                command.Transaction = transaction;
                 var statements = new string[batch.Length];
                 for (var i = 0; i < batch.Length; i++)
                 {
@@ -111,7 +162,7 @@ public sealed class SqlServerAcceptedShiftProductionReader
                         throw new InvalidOperationException("Accepted production batch result alignment failed.");
                 }
             }
-            return requests.Select(request => results[request]).ToArray();
+            return snapshot.Select(request => results[request]).ToArray();
 
         }
         catch (SqlException exception)
