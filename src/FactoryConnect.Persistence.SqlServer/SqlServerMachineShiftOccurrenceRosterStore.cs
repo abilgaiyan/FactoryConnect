@@ -35,7 +35,30 @@ internal sealed class SqlServerMachineShiftOccurrenceRosterStore :
             await using var connection = new SqlConnection(_connectionString);
             await connection.OpenAsync(cancellationToken);
             await using var command = connection.CreateCommand();
-            command.CommandText = """
+            command.CommandText = ReadRosterSql;
+            command.Parameters.Add("@MachineId", SqlDbType.UniqueIdentifier).Value = machineId.Value;
+            command.Parameters.Add(
+                "@ProductionDaySiteOrderKey",
+                SqlDbType.VarBinary,
+                StringOrderKeyV2Codec.MaximumEncodedLength).Value = expectedSiteOrderKey;
+            AddString(command, "@ProductionDaySiteId", productionDayId.SiteId.Value);
+            command.Parameters.Add("@ProductionBusinessDate", SqlDbType.Date).Value =
+                productionDayId.BusinessDate.ToDateTime(TimeOnly.MinValue);
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            return await MaterializeAsync(reader, machineId, productionDayId,
+                expectedSiteOrderKey, cancellationToken);
+        }
+        catch (SqlException exception) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(
+                "Machine-shift occurrence roster read was cancelled.",
+                exception,
+                cancellationToken);
+        }
+    }
+
+    private const string ReadRosterSql = """
                 SELECT
                     r.MachineShiftOccurrenceRosterRowId,
                     r.MachineId,
@@ -84,124 +107,192 @@ internal sealed class SqlServerMachineShiftOccurrenceRosterStore :
                     o.ShiftScheduleAssignmentOrderKey,
                     o.ShiftOrderKey;
                 """;
-            command.Parameters.Add("@MachineId", SqlDbType.UniqueIdentifier).Value = machineId.Value;
-            command.Parameters.Add(
-                "@ProductionDaySiteOrderKey",
-                SqlDbType.VarBinary,
-                StringOrderKeyV2Codec.MaximumEncodedLength).Value = expectedSiteOrderKey;
-            AddString(command, "@ProductionDaySiteId", productionDayId.SiteId.Value);
-            command.Parameters.Add("@ProductionBusinessDate", SqlDbType.Date).Value =
-                productionDayId.BusinessDate.ToDateTime(TimeOnly.MinValue);
 
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            if (!await reader.ReadAsync(cancellationToken))
-            {
-                return null;
-            }
+    private static async ValueTask<MachineShiftOccurrenceRoster?> MaterializeAsync(
+        SqlDataReader reader,
+        MachineId machineId,
+        ProductionDayId productionDayId,
+        byte[] expectedSiteOrderKey,
+        CancellationToken cancellationToken)
+    {
+    if (!await reader.ReadAsync(cancellationToken))
+    {
+        return null;
+    }
 
-            try
-            {
-                var rosterRowId = reader.GetInt64(0);
-                var persistedMachineId = new MachineId(reader.GetGuid(1));
-                var persistedSiteId = reader.GetString(2);
-                var persistedSiteOrderKey = (byte[])reader[3];
-                var persistedBusinessDate = DateOnly.FromDateTime(reader.GetDateTime(4));
-                var productionLineId = new ProductionLineId(reader.GetString(5));
-                var revision = new MachineShiftOccurrenceRosterRevision(
-                    SqlServerUInt64.Materialize(reader.GetDecimal(6)));
+    try
+    {
+        var rosterRowId = reader.GetInt64(0);
+        var persistedMachineId = new MachineId(reader.GetGuid(1));
+        var persistedSiteId = reader.GetString(2);
+        var persistedSiteOrderKey = (byte[])reader[3];
+        var persistedBusinessDate = DateOnly.FromDateTime(reader.GetDateTime(4));
+        var productionLineId = new ProductionLineId(reader.GetString(5));
+        var revision = new MachineShiftOccurrenceRosterRevision(
+            SqlServerUInt64.Materialize(reader.GetDecimal(6)));
 
-                ValidateParentIdentity(
-                    machineId,
-                    productionDayId,
-                    expectedSiteOrderKey,
-                    persistedMachineId,
-                    persistedSiteId,
-                    persistedSiteOrderKey,
-                    persistedBusinessDate,
-                    productionLineId);
+        ValidateParentIdentity(
+            machineId,
+            productionDayId,
+            expectedSiteOrderKey,
+            persistedMachineId,
+            persistedSiteId,
+            persistedSiteOrderKey,
+            persistedBusinessDate,
+            productionLineId);
 
-                var occurrences = new List<MachineShiftOccurrenceOwnership>();
-                do
-                {
-                    if (reader.GetInt64(0) != rosterRowId)
-                    {
-                        throw Corruption(
-                            "Persisted machine-shift occurrence roster has conflicting rows for one semantic identity.");
-                    }
-
-                    if (reader.IsDBNull(7))
-                    {
-                        if (!reader.IsDBNull(8) ||
-                            !reader.IsDBNull(9) ||
-                            !reader.IsDBNull(10) ||
-                            !reader.IsDBNull(11) ||
-                            !reader.IsDBNull(12))
-                        {
-                            throw Corruption(
-                                "Persisted roster occurrence has an incomplete identity.");
-                        }
-
-                        continue;
-                    }
-
-                    var assignmentIdText = reader.GetString(7);
-                    var assignmentOrderKey = (byte[])reader[8];
-                    var shiftIdText = reader.GetString(9);
-                    var shiftOrderKey = (byte[])reader[10];
-                    ValidateOrderKey(
-                        assignmentIdText,
-                        assignmentOrderKey,
-                        "shift schedule assignment");
-                    ValidateOrderKey(shiftIdText, shiftOrderKey, "shift");
-
-                    if (reader.GetBoolean(13))
-                    {
-                        throw Corruption(
-                            "Persisted shift occurrence is owned by conflicting production days.");
-                    }
-
-                    var occurrenceId = new ShiftOccurrenceId(
-                        productionDayId.SiteId,
-                        new ShiftScheduleAssignmentId(assignmentIdText),
-                        new ShiftId(shiftIdText),
-                        reader.GetFieldValue<DateTimeOffset>(11),
-                        reader.GetFieldValue<DateTimeOffset>(12));
-                    occurrences.Add(new MachineShiftOccurrenceOwnership(
-                        machineId,
-                        productionLineId,
-                        occurrenceId,
-                        productionDayId));
-                }
-                while (await reader.ReadAsync(cancellationToken));
-
-                return new MachineShiftOccurrenceRoster(
-                    machineId,
-                    productionLineId,
-                    productionDayId,
-                    revision,
-                    occurrences);
-            }
-            catch (InvalidOperationException)
-            {
-                throw;
-            }
-            catch (Exception exception) when (
-                exception is ArgumentException or
-                OverflowException or
-                InvalidCastException)
+        var occurrences = new List<MachineShiftOccurrenceOwnership>();
+        do
+        {
+            if (reader.GetInt64(0) != rosterRowId)
             {
                 throw Corruption(
-                    "Persisted machine-shift occurrence roster is invalid.",
-                    exception);
+                    "Persisted machine-shift occurrence roster has conflicting rows for one semantic identity.");
+            }
+
+            if (reader.IsDBNull(7))
+            {
+                if (!reader.IsDBNull(8) ||
+                    !reader.IsDBNull(9) ||
+                    !reader.IsDBNull(10) ||
+                    !reader.IsDBNull(11) ||
+                    !reader.IsDBNull(12))
+                {
+                    throw Corruption(
+                        "Persisted roster occurrence has an incomplete identity.");
+                }
+
+                continue;
+            }
+
+            var assignmentIdText = reader.GetString(7);
+            var assignmentOrderKey = (byte[])reader[8];
+            var shiftIdText = reader.GetString(9);
+            var shiftOrderKey = (byte[])reader[10];
+            ValidateOrderKey(
+                assignmentIdText,
+                assignmentOrderKey,
+                "shift schedule assignment");
+            ValidateOrderKey(shiftIdText, shiftOrderKey, "shift");
+
+            if (reader.GetBoolean(13))
+            {
+                throw Corruption(
+                    "Persisted shift occurrence is owned by conflicting production days.");
+            }
+
+            var occurrenceId = new ShiftOccurrenceId(
+                productionDayId.SiteId,
+                new ShiftScheduleAssignmentId(assignmentIdText),
+                new ShiftId(shiftIdText),
+                reader.GetFieldValue<DateTimeOffset>(11),
+                reader.GetFieldValue<DateTimeOffset>(12));
+            occurrences.Add(new MachineShiftOccurrenceOwnership(
+                machineId,
+                productionLineId,
+                occurrenceId,
+                productionDayId));
+        }
+        while (await reader.ReadAsync(cancellationToken));
+
+        return new MachineShiftOccurrenceRoster(
+            machineId,
+            productionLineId,
+            productionDayId,
+            revision,
+            occurrences);
+    }
+    catch (InvalidOperationException)
+    {
+        throw;
+    }
+    catch (Exception exception) when (
+        exception is ArgumentException or
+        OverflowException or
+        InvalidCastException)
+    {
+        throw Corruption(
+            "Persisted machine-shift occurrence roster is invalid.",
+            exception);
+    }
+    }
+
+    public async ValueTask<IReadOnlyList<MachineShiftOccurrenceRoster?>> ReadManyAsync(
+        IReadOnlyList<(MachineId MachineId, ProductionDayId ProductionDayId)> requests,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        cancellationToken.ThrowIfCancellationRequested();
+        var snapshot = requests.ToArray();
+        foreach (var request in snapshot)
+        {
+            if (request.MachineId.IsEmpty)
+            {
+                throw new ArgumentException("Machine ID is required.", nameof(requests));
+            }
+
+            ArgumentNullException.ThrowIfNull(request.ProductionDayId);
+        }
+
+        if (snapshot.Length == 0)
+        {
+            return [];
+        }
+
+        var results = new Dictionary<(MachineId, ProductionDayId), MachineShiftOccurrenceRoster?>();
+        try
+        {
+            await using var connection = new SqlConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+            foreach (var batch in snapshot.Distinct().Chunk(128))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await using var command = connection.CreateCommand();
+                var statements = new string[batch.Length];
+                for (var index = 0; index < batch.Length; index++)
+                {
+                    var (machineId, day) = batch[index];
+                    var suffix = index.ToString(CultureInfo.InvariantCulture);
+                    statements[index] = ReadRosterSql
+                        .Replace("@MachineId", "@MachineId" + suffix, StringComparison.Ordinal)
+                        .Replace("@ProductionDaySiteOrderKey", "@ProductionDaySiteOrderKey" + suffix, StringComparison.Ordinal)
+                        .Replace("@ProductionDaySiteId", "@ProductionDaySiteId" + suffix, StringComparison.Ordinal)
+                        .Replace("@ProductionBusinessDate", "@ProductionBusinessDate" + suffix, StringComparison.Ordinal);
+                    command.Parameters.Add("@MachineId" + suffix, SqlDbType.UniqueIdentifier).Value = machineId.Value;
+                    command.Parameters.Add("@ProductionDaySiteOrderKey" + suffix, SqlDbType.VarBinary,
+                        StringOrderKeyV2Codec.MaximumEncodedLength).Value = StringOrderKeyV2Codec.Encode(day.SiteId.Value);
+                    AddString(command, "@ProductionDaySiteId" + suffix, day.SiteId.Value);
+                    command.Parameters.Add("@ProductionBusinessDate" + suffix, SqlDbType.Date).Value =
+                        day.BusinessDate.ToDateTime(TimeOnly.MinValue);
+                }
+
+                command.CommandText = string.Join("\n", statements);
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                for (var index = 0; index < batch.Length; index++)
+                {
+                    if (index != 0 && !await reader.NextResultAsync(cancellationToken))
+                    {
+                        throw Corruption("Missing roster batch result set.");
+                    }
+
+                    var (machineId, day) = batch[index];
+                    results.Add(batch[index], await MaterializeAsync(reader, machineId, day,
+                        StringOrderKeyV2Codec.Encode(day.SiteId.Value), cancellationToken));
+                }
+
+                if (await reader.NextResultAsync(cancellationToken))
+                {
+                    throw Corruption("Unexpected roster batch result set.");
+                }
             }
         }
         catch (SqlException exception) when (cancellationToken.IsCancellationRequested)
         {
-            throw new OperationCanceledException(
-                "Machine-shift occurrence roster read was cancelled.",
-                exception,
-                cancellationToken);
+            throw new OperationCanceledException("Machine-shift occurrence roster read was cancelled.",
+                exception, cancellationToken);
         }
+
+        return snapshot.Select(request => results[request]).ToArray();
     }
 
     public async ValueTask CommitAsync(

@@ -171,6 +171,23 @@ public interface IMachineShiftOccurrenceRosterStore
         ProductionDayId productionDayId,
         CancellationToken cancellationToken);
 
+    async ValueTask<IReadOnlyList<MachineShiftOccurrenceRoster?>> ReadManyAsync(
+        IReadOnlyList<(MachineId MachineId, ProductionDayId ProductionDayId)> requests,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        cancellationToken.ThrowIfCancellationRequested();
+        var results = new MachineShiftOccurrenceRoster?[requests.Count];
+        for (var index = 0; index < requests.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            results[index] = await ReadAsync(
+                requests[index].MachineId, requests[index].ProductionDayId, cancellationToken);
+        }
+
+        return results;
+    }
+
     ValueTask CommitAsync(
         MachineShiftOccurrenceRosterCommit commit,
         CancellationToken cancellationToken);

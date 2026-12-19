@@ -63,6 +63,8 @@ public sealed class SqlServerMachineShiftOccurrenceRosterStoreOrderKeyCorruption
         var readException = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await store.ReadAsync(machineId, day, CancellationToken.None));
         Assert.Contains("identity", readException.Message, StringComparison.OrdinalIgnoreCase);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await store.ReadManyAsync([(machineId, day)], CancellationToken.None));
 
         var replacement = new MachineShiftOccurrenceRoster(
             machineId,

@@ -158,10 +158,14 @@ public sealed class SqlServerMachineShiftOccurrenceRosterStoreBoundaryIntegratio
             "conflicting production days",
             exception.Message,
             StringComparison.OrdinalIgnoreCase);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await store.ReadManyAsync([(machineA, dayA)], CancellationToken.None));
     }
 
-    [Fact]
-    public async Task BlockedReadPropagatesInFlightCancellation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BlockedReadPropagatesInFlightCancellation(bool batch)
     {
         var machineId = MachineId.New();
         var day = Day("E2-CANCEL-READ", 17);
@@ -179,7 +183,9 @@ public sealed class SqlServerMachineShiftOccurrenceRosterStoreBoundaryIntegratio
         await HoldRosterWriteLockAsync(blocker, transaction, machineId, day);
         using var cancellation = new CancellationTokenSource();
 
-        var readTask = store.ReadAsync(machineId, day, cancellation.Token).AsTask();
+        Task readTask = batch
+            ? store.ReadManyAsync([(machineId, day)], cancellation.Token).AsTask()
+            : store.ReadAsync(machineId, day, cancellation.Token).AsTask();
         await Task.Delay(TimeSpan.FromMilliseconds(150));
         Assert.False(readTask.IsCompleted);
         cancellation.Cancel();

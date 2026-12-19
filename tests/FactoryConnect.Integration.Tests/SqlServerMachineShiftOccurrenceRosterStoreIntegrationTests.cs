@@ -342,6 +342,10 @@ public sealed class SqlServerMachineShiftOccurrenceRosterStoreIntegrationTests :
         var childException = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await store.ReadAsync(childMachine, childDay, CancellationToken.None));
         Assert.Contains("order key", childException.Message, StringComparison.OrdinalIgnoreCase);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await store.ReadManyAsync([(childMachine, childDay)], CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await store.ReadManyAsync([(parentMachine, parentDay)], CancellationToken.None));
     }
 
     [Fact]
