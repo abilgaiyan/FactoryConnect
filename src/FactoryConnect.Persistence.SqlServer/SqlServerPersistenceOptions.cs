@@ -6,6 +6,10 @@ public sealed class SqlServerPersistenceOptions
 
     public string? ConnectionString { get; set; }
 
+    public bool ReportingShadowVerification { get; set; }
+
+    public bool ReportingPublishedCandidate { get; set; }
+
     public SqlServerStartupOptions Startup { get; set; } = new();
 
     internal string GetRequiredConnectionString()

@@ -142,6 +142,32 @@ internal sealed class SqlServerProductionReferenceTimeOutcomeStore
         return result;
     }
 
+    internal sealed record OutcomeRequest(MetricAggregationProcessorId ProcessorId,
+        ProductionReferenceTimeAuthorityRevision Revision, ProductionQuantityEvidenceId SourceId);
+
+    internal async Task<IReadOnlyList<PublishedProductionReferenceTimeOutcome?>> ReadManyAsync(
+        IReadOnlyList<OutcomeRequest> requests, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        cancellationToken.ThrowIfCancellationRequested();
+        var results = new PublishedProductionReferenceTimeOutcome?[requests.Count];
+        foreach (var group in requests.Select((request, index) => (Request: request, Index: index))
+            .GroupBy(item => (item.Request.ProcessorId, item.Request.Revision)))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var outcomes = await ReadAtRevisionAsync(group.Key.ProcessorId, group.Key.Revision,
+                cancellationToken, group.Select(item => item.Request.SourceId).Distinct().ToArray());
+            var bySource = outcomes.ToLookup(outcome => outcome.SourceQuantityEvidenceId);
+            foreach (var item in group)
+            {
+                // Match the single-source completion reader: exactly one outcome is required.
+                var matches = bySource[item.Request.SourceId];
+                results[item.Index] = matches.Count() == 1 ? matches.Single() : null;
+            }
+        }
+        return results;
+    }
+
     private static async Task<long> ReadProcessorRowIdAsync(
         SqlConnection connection, SqlTransaction? transaction,
         MetricAggregationProcessorId processorId, CancellationToken cancellationToken)

@@ -95,6 +95,87 @@ public sealed class SqlServerProductionReferenceTimeOutcomeStoreIntegrationTests
     }
 
     [Fact]
+    public async Task GroupedOutcomeReadsIsolateProcessorsWithIdenticalSourceAndRevision()
+    {
+        var firstProcessor = await CreateAuthorityAsync();
+        var secondProcessor = await CreateAuthorityAsync();
+        var store = new SqlServerProductionReferenceTimeOutcomeStore(_fixture.ConnectionString);
+        var source = $"shared-{Guid.NewGuid():N}";
+        var first = CreateOutcome(source, 1, ProductionReferenceTimeResolutionStatus.Resolved);
+        var second = CreateOutcome(source, 1, ProductionReferenceTimeResolutionStatus.AmbiguousStandard);
+        var exclusive = CreateOutcome($"exclusive-{Guid.NewGuid():N}", 2, ProductionReferenceTimeResolutionStatus.Resolved);
+        await store.PublishAsync(firstProcessor, new(1), first, CancellationToken.None);
+        await store.PublishAsync(secondProcessor, new(1), second, CancellationToken.None);
+        await store.PublishAsync(firstProcessor, new(2), exclusive, CancellationToken.None);
+        var requests = new[]
+        {
+            new SqlServerProductionReferenceTimeOutcomeStore.OutcomeRequest(secondProcessor, new(1), first.SourceQuantityEvidenceId),
+            new SqlServerProductionReferenceTimeOutcomeStore.OutcomeRequest(firstProcessor, new(1), first.SourceQuantityEvidenceId),
+            new SqlServerProductionReferenceTimeOutcomeStore.OutcomeRequest(secondProcessor, new(1), exclusive.SourceQuantityEvidenceId),
+            new SqlServerProductionReferenceTimeOutcomeStore.OutcomeRequest(firstProcessor, new(2), exclusive.SourceQuantityEvidenceId),
+            new SqlServerProductionReferenceTimeOutcomeStore.OutcomeRequest(firstProcessor, new(1), exclusive.SourceQuantityEvidenceId)
+        };
+        var actual = await store.ReadManyAsync(requests, CancellationToken.None);
+        Assert.Equal(requests.Length, actual.Count);
+        Assert.Equal(ProductionReferenceTimeResolutionStatus.AmbiguousStandard, actual[0]!.Resolution.Status);
+        Assert.Equal(ProductionReferenceTimeResolutionStatus.Resolved, actual[1]!.Resolution.Status);
+        Assert.Null(actual[2]);
+        Assert.Equal(exclusive.SourceQuantityEvidenceId, actual[3]!.SourceQuantityEvidenceId);
+        Assert.Null(actual[4]);
+        for (var i = 0; i < requests.Length; i++)
+        {
+            var request = requests[i];
+            var expected = await store.ReadAtRevisionAsync(request.ProcessorId, request.Revision,
+                CancellationToken.None, [request.SourceId]);
+            if (expected.Count == 0)
+                Assert.Null(actual[i]);
+            else
+            {
+                var single = Assert.Single(expected);
+                Assert.NotNull(actual[i]);
+                Assert.Equal(single.SourceQuantityEvidenceId, actual[i]!.SourceQuantityEvidenceId);
+                Assert.Equal(single.Resolution.Status, actual[i]!.Resolution.Status);
+                Assert.Equal(single.Resolution.MachineId, actual[i]!.Resolution.MachineId);
+                Assert.Equal(single.Resolution.IdealDurationSeconds, actual[i]!.Resolution.IdealDurationSeconds);
+            }
+        }
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadManyAsync(
+            [requests[1], requests[0] with { Revision = new(2) }], CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task GroupedOutcomeReadsPreserveExactAuthorityAndRequestOrder()
+    {
+        var processor = await CreateAuthorityAsync();
+        var store = new SqlServerProductionReferenceTimeOutcomeStore(_fixture.ConnectionString);
+        var first = CreateOutcome("group-first", 1, ProductionReferenceTimeResolutionStatus.Resolved);
+        var second = CreateOutcome("group-second", 2, ProductionReferenceTimeResolutionStatus.AmbiguousStandard);
+        await store.PublishAsync(processor, new(1), first, CancellationToken.None);
+        await store.PublishAsync(processor, new(2), second, CancellationToken.None);
+        var requests = new[]
+        {
+            new SqlServerProductionReferenceTimeOutcomeStore.OutcomeRequest(processor, new(2), second.SourceQuantityEvidenceId),
+            new SqlServerProductionReferenceTimeOutcomeStore.OutcomeRequest(processor, new(1), second.SourceQuantityEvidenceId),
+            new SqlServerProductionReferenceTimeOutcomeStore.OutcomeRequest(processor, new(1), first.SourceQuantityEvidenceId),
+            new SqlServerProductionReferenceTimeOutcomeStore.OutcomeRequest(processor, new(2), second.SourceQuantityEvidenceId)
+        };
+        var results = await store.ReadManyAsync(requests, CancellationToken.None);
+        Assert.Equal(requests.Length, results.Count);
+        Assert.Null(results[1]);
+        Assert.Equal(first.SourceQuantityEvidenceId, results[2]!.SourceQuantityEvidenceId);
+        Assert.Equal(first.Resolution.IdealDurationSeconds, results[2]!.Resolution.IdealDurationSeconds);
+        Assert.Equal(second.SourceQuantityEvidenceId, results[0]!.SourceQuantityEvidenceId);
+        Assert.Equal(second.Resolution.ConflictingStandardVersionIds, results[0]!.Resolution.ConflictingStandardVersionIds);
+        Assert.Same(results[0], results[3]);
+        Assert.Empty(await store.ReadManyAsync([], CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadManyAsync(
+            [requests[0] with { Revision = new(3) }], CancellationToken.None));
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.ReadManyAsync(requests, cancelled.Token));
+    }
+
+    [Fact]
     public async Task MissingAggregationRevisionRollsBackReferenceTimePublication()
     {
         var processor = await CreateAuthorityAsync();

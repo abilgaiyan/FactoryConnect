@@ -24,6 +24,7 @@ param(
     [string]$ConnectionStringEnvironmentVariable,
     [string]$OeeProcessingSettingsPath,
     [switch]$SqlOeeProcessing,
+    [switch]$ReportingOnly,
     [guid]$OrganizationSiteId = [guid]::Empty,
     [string]$PlanningBusinessDate
 )
@@ -212,7 +213,7 @@ if (-not $SqlOeeProcessing -and -not $PSBoundParameters.ContainsKey('OeeProcessi
         $OeeProcessingSettingsPath = $defaultOeeSettings
     }
 }
-$startOeeProcessing = $SqlOeeProcessing -or -not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath)
+$startOeeProcessing = (-not $ReportingOnly) -and ($SqlOeeProcessing -or -not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath))
 if ($startOeeProcessing -and -not $SqlOeeProcessing -and -not [IO.Path]::IsPathRooted($OeeProcessingSettingsPath)) {
     $OeeProcessingSettingsPath = Join-Path $PSScriptRoot $OeeProcessingSettingsPath
 }

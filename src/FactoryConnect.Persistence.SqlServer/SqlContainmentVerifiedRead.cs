@@ -1,5 +1,6 @@
 using System.Data;
 using FactoryConnect.Abstractions;
+using FactoryConnect.Core.Metrics;
 using Microsoft.Data.SqlClient;
 using static FactoryConnect.Persistence.SqlServer.ContainmentRetainedState;
 
@@ -165,7 +166,7 @@ internal static class SqlContainmentVerifiedRead
         retainedTiming?.Dispose();
         using var archiveTiming = OperationalMetricReportingDiagnostics.Source.StartActivity("containment.publication.archive.verify");
         var verifiedById = new Dictionary<string, SqlContainmentArchiveTransaction.VerifiedProjectionHandoff>(StringComparer.Ordinal);
-        foreach (var cutGroup in retainedResults.GroupBy(static item => item.Cut))
+        foreach (var cutGroup in retainedResults.GroupBy(static item => item.Cut).OrderBy(static group => group.Key.Position.Value))
         {
             token.ThrowIfCancellationRequested();
             using var cutTiming = OperationalMetricReportingDiagnostics.Source.StartActivity("containment.publication.archive.cut.verify");
@@ -285,5 +286,222 @@ internal static class SqlContainmentVerifiedRead
             return await Read(command, token);
         }
     }
+    // Qualification-only candidate. Never used by production reporting or publication.
+    internal static async Task<byte[]?> ReadPublishedCandidateAsync(SqlConnection connection,
+        SqlTransaction transaction, OperationalMetricProjectionProcessorId processor,
+        OperationalMetricEvaluationKey key, CancellationToken token)
+    {
+        var results = await ReadPublishedCandidatesAsync(connection, transaction, processor, [key], token);
+        return results.GetValueOrDefault(key);
+    }
+
+    // Bounded exact-key batches; the caller supplies the requested period/metric identities.
+    internal static async Task<IReadOnlyDictionary<OperationalMetricEvaluationKey, byte[]>> ReadPublishedCandidatesAsync(
+        SqlConnection connection, SqlTransaction transaction, OperationalMetricProjectionProcessorId processor,
+        IReadOnlyList<OperationalMetricEvaluationKey> keys, CancellationToken token)
+    {
+        SqlContainmentHistoricalContributionReader.RequireStableTransaction(connection, transaction);
+        if (!IsContainmentIdentity(processor) || keys.Any(key => processor != AvailabilityContainmentV1.ProjectionProcessorId(key.MachineId)))
+            throw Integrity("Candidate requires an exact containment machine identity.");
+        await SqlServerOperationalMetricProjectionProcessorGate.AcquireAsync(connection, transaction, processor,
+            OperationalMetricProjectionProcessorGateMode.Shared, token);
+        var output = new Dictionary<OperationalMetricEvaluationKey, byte[]>();
+        var source = await SqlServerOperationalMetricProjectionCommitTransaction.ReadCheckpointHeaderAsync(connection, transaction, processor, token);
+        foreach (var chunk in keys.Distinct().Chunk(128))
+        {
+            token.ThrowIfCancellationRequested();
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.Parameters.Add("@Processor", SqlDbType.VarBinary, StringOrderKeyV2Codec.MaximumEncodedLength).Value =
+                StringOrderKeyV2Codec.Encode(processor.Value);
+            var names = new List<string>();
+            for (var i = 0; i < chunk.Length; i++)
+            {
+                var name = "@Hash" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                names.Add(name);
+                command.Parameters.Add(name, SqlDbType.Binary, 32).Value = OperationalMetricEvaluationKeyV1Codec.ComputeHash(
+                    OperationalMetricEvaluationKeyV1Codec.Encode(chunk[i]));
+            }
+            var selection = " FROM dbo.OperationalMetricProjectionProcessor pp INNER JOIN dbo.OperationalMetricProjection p " +
+                "ON p.OperationalMetricProjectionProcessorRowId=pp.OperationalMetricProjectionProcessorRowId ";
+            var predicate = " WHERE pp.ProcessorKeyBinary=@Processor AND p.EvaluationKeyHash IN (" + string.Join(",", names) + ");";
+            command.CommandText = "SELECT p.*, a.ResultPayload AS CandidatePayload" + selection +
+                "LEFT JOIN dbo.OperationalMetricPublicationResultArchive a ON a.ResultId=p.ContainmentResultId " +
+                "AND a.OperationalMetricProjectionProcessorRowId=p.OperationalMetricProjectionProcessorRowId" + predicate;
+            var rows = await Read(command, token);
+            command.CommandText = "SELECT e.*" + selection +
+                "INNER JOIN dbo.OperationalMetricProjectionEvidence e ON e.OperationalMetricProjectionRowId=p.OperationalMetricProjectionRowId" + predicate;
+            var evidenceByRow = (await Read(command, token)).GroupBy(r => (long)r["OperationalMetricProjectionRowId"]!)
+                .ToDictionary(g => g.Key, g => g.OrderBy(r => (byte)r["EvidenceKind"]!).ThenBy(r => (int)r["EvidenceOrdinal"]!).ToArray());
+            var requested = chunk.ToHashSet();
+            foreach (var row in rows)
+            {
+                token.ThrowIfCancellationRequested();
+                if (row["CandidatePayload"] is not byte[] payload || row["ContainmentResultId"] is not byte[] resultId)
+                    throw Integrity("Candidate archive binding is missing.");
+                var batch = ContainmentArchiveBatch.Preflight([(ReadOnlyMemory<byte>)payload]);
+                var result = batch.Results[0];
+                if (source is null || batch.Processor != processor || !requested.Contains(result.Document.Key) ||
+                    !result.Id.AsSpan().SequenceEqual(resultId) || batch.Cut.ProcessorId != source.AggregationProcessorId ||
+                    batch.Cut.StreamId != source.StreamId || batch.Cut.Position > source.Position)
+                    throw Integrity("Candidate archive contradicts the requested identity or checkpoint.");
+                var id = (long)row["OperationalMetricProjectionProcessorRowId"]!;
+                row.Remove("CandidatePayload");
+                Projection(id, result).Match(row);
+                var rowId = (long)row["OperationalMetricProjectionRowId"]!;
+                var evidence = evidenceByRow.GetValueOrDefault(rowId) ?? [];
+                var expected = Evidence(rowId, result.Document);
+                if (expected.Length != evidence.Length) throw Integrity("Candidate evidence inventory differs from canonical evidence.");
+                for (var i = 0; i < expected.Length; i++) expected[i].Match(evidence[i]);
+                if (!output.TryAdd(result.Document.Key, payload)) throw Integrity("Duplicate candidate evaluation identity.");
+            }
+        }
+        return output;
+    }
+
+    // Qualification-only window selection. Shift windows select by UTC start, not overlap.
+    internal static Task<IReadOnlyDictionary<OperationalMetricEvaluationKey, byte[]>> ReadPublishedDayWindowAsync(
+        SqlConnection connection, SqlTransaction transaction, OperationalMetricProjectionProcessorId processor,
+        DateOnly fromInclusive, DateOnly toExclusive, CancellationToken token)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(toExclusive, fromInclusive);
+        return ReadPublishedWindowAsync(connection, transaction, processor,
+            "p.PeriodKind=2 AND p.ProductionBusinessDate>=@From AND p.ProductionBusinessDate<@To",
+            new SqlParameter("@From", SqlDbType.Date) { Value = fromInclusive.ToDateTime(TimeOnly.MinValue) },
+            new SqlParameter("@To", SqlDbType.Date) { Value = toExclusive.ToDateTime(TimeOnly.MinValue) },
+            key => key.PeriodId is OperationalMetricPeriodId.ProductionDay day &&
+                day.ProductionDayId.BusinessDate >= fromInclusive && day.ProductionDayId.BusinessDate < toExclusive, token);
+    }
+
+    internal static Task<IReadOnlyDictionary<OperationalMetricEvaluationKey, byte[]>> ReadPublishedShiftWindowAsync(
+        SqlConnection connection, SqlTransaction transaction, OperationalMetricProjectionProcessorId processor,
+        DateTimeOffset fromInclusive, DateTimeOffset toExclusive, CancellationToken token)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(toExclusive, fromInclusive);
+        return ReadPublishedWindowAsync(connection, transaction, processor,
+            "p.PeriodKind=1 AND p.ShiftStartsAtUtc>=@From AND p.ShiftStartsAtUtc<@To",
+            new SqlParameter("@From", SqlDbType.DateTimeOffset) { Value = fromInclusive.ToUniversalTime() },
+            new SqlParameter("@To", SqlDbType.DateTimeOffset) { Value = toExclusive.ToUniversalTime() },
+            key => key.PeriodId is OperationalMetricPeriodId.Shift shift &&
+                shift.ShiftOccurrenceId.StartsAtUtc >= fromInclusive && shift.ShiftOccurrenceId.StartsAtUtc < toExclusive, token);
+    }
+
+    private static async Task<IReadOnlyDictionary<OperationalMetricEvaluationKey, byte[]>> ReadPublishedWindowAsync(
+        SqlConnection connection, SqlTransaction transaction, OperationalMetricProjectionProcessorId processor,
+        string periodPredicate, SqlParameter from, SqlParameter to,
+        Func<OperationalMetricEvaluationKey, bool> matches, CancellationToken token)
+    {
+        SqlContainmentHistoricalContributionReader.RequireStableTransaction(connection, transaction);
+        if (!IsContainmentIdentity(processor)) throw Integrity("Candidate requires an exact containment identity.");
+        await SqlServerOperationalMetricProjectionProcessorGate.AcquireAsync(connection, transaction, processor,
+            OperationalMetricProjectionProcessorGateMode.Shared, token);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT p.OperationalMetricProjectionRowId,p.ContainmentResultId,a.ResultPayload " +
+            "FROM dbo.OperationalMetricProjectionProcessor pp INNER JOIN dbo.OperationalMetricProjection p " +
+            "ON p.OperationalMetricProjectionProcessorRowId=pp.OperationalMetricProjectionProcessorRowId " +
+            "LEFT JOIN dbo.OperationalMetricPublicationResultArchive a ON a.ResultId=p.ContainmentResultId " +
+            "AND a.OperationalMetricProjectionProcessorRowId=p.OperationalMetricProjectionProcessorRowId " +
+            "WHERE pp.ProcessorKeyBinary=@Processor AND " + periodPredicate + ";";
+        command.Parameters.Add("@Processor", SqlDbType.VarBinary, StringOrderKeyV2Codec.MaximumEncodedLength).Value =
+            StringOrderKeyV2Codec.Encode(processor.Value);
+        command.Parameters.Add(from);
+        command.Parameters.Add(to);
+        var selected = new Dictionary<OperationalMetricEvaluationKey, byte[]>();
+        foreach (var row in await Read(command, token))
+        {
+            token.ThrowIfCancellationRequested();
+            if (row["ResultPayload"] is not byte[] payload || row["ContainmentResultId"] is not byte[] resultId)
+                throw Integrity("Candidate window archive binding is missing.");
+            var batch = ContainmentArchiveBatch.Preflight([(ReadOnlyMemory<byte>)payload]);
+            var result = batch.Results[0];
+            if (batch.Processor != processor || !matches(result.Document.Key) ||
+                !result.Id.AsSpan().SequenceEqual(resultId) || !selected.TryAdd(result.Document.Key, payload))
+                throw Integrity("Candidate window identity is contradictory.");
+        }
+        var verified = await ReadPublishedCandidatesAsync(connection, transaction, processor, selected.Keys.ToArray(), token);
+        if (verified.Count != selected.Count || selected.Any(pair => !verified.TryGetValue(pair.Key, out var payload) ||
+            !payload.AsSpan().SequenceEqual(pair.Value)))
+            throw Integrity("Candidate window differs from exact-key retrieval.");
+        return verified;
+    }
+
+    // Qualification only: provenance is not a new historical membership proof.
+    internal static IReadOnlyList<OperationalMetricProjectionSummary> MaterializePublishedCandidateSummaries(
+        OperationalMetricProjectionProcessorId processor,
+        IReadOnlyDictionary<OperationalMetricEvaluationKey, byte[]> payloads, CancellationToken token)
+    {
+        var summaries = new List<OperationalMetricProjectionSummary>(payloads.Count);
+        foreach (var (key, payload) in payloads)
+        {
+            token.ThrowIfCancellationRequested();
+            var batch = ContainmentArchiveBatch.Preflight([(ReadOnlyMemory<byte>)payload]);
+            var result = batch.Results[0];
+            var document = result.Document;
+            if (document.ProcessorId != processor || document.Key != key)
+                throw Integrity("Candidate summary identity is contradictory.");
+            var metadata = new OperationalMetricPublicationMetadata(2, AvailabilityContainmentV1.PolicyId,
+                Convert.ToHexString(result.Id), document.Witness is { } witness
+                    ? Convert.ToHexString(OperationalMetricContainmentIdentity.ComputeWitnessId(
+                        OperationalMetricConflictWitnessV1Codec.Encode(witness))) : null);
+            summaries.Add(new OperationalMetricProjectionSummary(processor, key, document.Status, document.Value,
+                document.Unit, document.ReasonCode, document.ReasonOperandName, document.SourceRevision, metadata));
+        }
+        return summaries.AsReadOnly();
+    }
+
+    // Qualification-only detail. Keep published claims distinct from a verified projection.
+    internal sealed record PublishedCandidateDetail(
+        OperationalMetricProjectionSummary Summary, ContainmentResultDocument Evidence);
+
+    internal static IReadOnlyList<PublishedCandidateDetail> MaterializePublishedCandidateDetails(
+        OperationalMetricProjectionProcessorId processor,
+        IReadOnlyDictionary<OperationalMetricEvaluationKey, byte[]> payloads, CancellationToken token)
+    {
+        var details = new List<PublishedCandidateDetail>(payloads.Count);
+        foreach (var (key, payload) in payloads)
+        {
+            token.ThrowIfCancellationRequested();
+            var result = ContainmentArchiveBatch.Preflight([(ReadOnlyMemory<byte>)payload]).Results[0];
+            var document = result.Document;
+            if (document.ProcessorId != processor || document.Key != key)
+                throw Integrity("Candidate detail identity is contradictory.");
+            var metadata = new OperationalMetricPublicationMetadata(2, AvailabilityContainmentV1.PolicyId,
+                Convert.ToHexString(result.Id), document.Witness is { } witness
+                    ? Convert.ToHexString(OperationalMetricContainmentIdentity.ComputeWitnessId(
+                        OperationalMetricConflictWitnessV1Codec.Encode(witness))) : null);
+            details.Add(new PublishedCandidateDetail(new OperationalMetricProjectionSummary(processor, key,
+                document.Status, document.Value, document.Unit, document.ReasonCode, document.ReasonOperandName,
+                document.SourceRevision, metadata), document));
+        }
+        return details.AsReadOnly();
+    }
+
+    // Candidate only: qualification of published claims, not historical authority verification.
+    internal static AggregateOeeOperands? MaterializePublishedCandidateOperands(
+        ShiftOperationalMetricReport report, IReadOnlyList<PublishedCandidateDetail> details,
+        bool requireExactDependencies)
+    {
+        var period = new OperationalMetricPeriodId.Shift(report.ShiftOccurrenceId);
+        var evidence = new Dictionary<OperationalMetricEvaluationKey, AggregateOeeMetricEvidence>();
+        foreach (var detail in details)
+        {
+            var document = detail.Evidence;
+            if (document.ProcessorId != report.ProcessorId || document.Key.MachineId != report.MachineId ||
+                document.Key.PeriodId != period || document.Key.ContextKey != report.ContextKey ||
+                !evidence.TryAdd(document.Key, ToAggregateEvidence(document)))
+                throw Integrity("Candidate aggregate evidence has foreign or duplicate identity.");
+        }
+        return AggregateOeeOperandQualification.Materialize(report, evidence, requireExactDependencies);
+    }
+
+    internal static AggregateOeeMetricEvidence ToAggregateEvidence(ContainmentResultDocument document) =>
+        new(document.ProcessorId, document.Key, document.SourceRevision, document.Status, document.Value,
+            document.Unit, document.ReasonCode, document.ReasonOperandName, document.Components,
+            document.Dependencies.Select(d => new AggregateOeeDependencyEvidence(d.OperandName,
+                new AggregateOeeMetricEvidence(d.Result.ProcessorId, d.Result.Key, d.Result.SourceRevision,
+                    d.Result.Status, d.Result.Value, d.Result.Unit, d.Result.ReasonCode,
+                    d.Result.ReasonOperandName, d.Result.Components, []))).ToArray());
+
     private static ContainmentHistoricalIntegrityException Integrity(string message) => new(message);
 }

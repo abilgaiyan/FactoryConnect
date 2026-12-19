@@ -2,22 +2,23 @@ using FactoryConnect.Abstractions;
 
 namespace FactoryConnect.Core.Metrics;
 
-public sealed class QualityRejectionEvidenceReader(IOperationalMetricReportReader reader)
+public sealed class QualityRejectionEvidenceReader(IOperationalMetricReportReader reader,
+    IAggregateOeePublishedEvidenceReader? publishedEvidence = null)
 {
     public async ValueTask<QualityQuantityOperands?> ReadAsync(
         ShiftOperationalMetricReport report, CancellationToken cancellationToken) =>
         Materialize(await HistoricalRatioEvidenceReader.ReadAsync(reader, report,
-            BuiltInOperationalMetricDefinitions.QualityId, cancellationToken).ConfigureAwait(false));
+            BuiltInOperationalMetricDefinitions.QualityId, cancellationToken, publishedEvidence).ConfigureAwait(false));
 
     public async ValueTask<IReadOnlyList<QualityQuantityOperands?>> ReadManyAsync(
         IReadOnlyList<ShiftOperationalMetricReport?> reports, CancellationToken cancellationToken)
     {
         var details = await HistoricalRatioEvidenceReader.ReadManyAsync(reader, reports,
-            BuiltInOperationalMetricDefinitions.QualityId, cancellationToken).ConfigureAwait(false);
+            BuiltInOperationalMetricDefinitions.QualityId, cancellationToken, publishedEvidence).ConfigureAwait(false);
         return details.Select(Materialize).ToArray();
     }
 
-    private static QualityQuantityOperands? Materialize(OperationalMetricReportDetail? detail)
+    private static QualityQuantityOperands? Materialize(AggregateOeeMetricEvidence? detail)
     {
         if (detail is null) return null;
         var zeroDenominator = detail.Status != OperationalMetricEvaluationStatus.Calculated;

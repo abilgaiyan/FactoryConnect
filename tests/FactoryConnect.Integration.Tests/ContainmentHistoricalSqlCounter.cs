@@ -24,7 +24,10 @@ internal sealed class ContainmentHistoricalSqlCounter : IObserver<DiagnosticList
     }
 
     internal string ConnectionString { get; }
-    internal sealed record Execution(SqlTransaction? Transaction, long Processor, long Stream, ulong Position, bool Failed = false);
+    internal sealed record Execution(SqlTransaction? Transaction, long Processor, long Stream, ulong Position, bool Failed = false)
+    {
+        internal ulong AfterPosition { get; init; }
+    }
     internal Execution[] Executions => _completed.ToArray();
     internal int PendingCount => _pending.Count;
     internal Exception? ListenerError { get; private set; }
@@ -47,7 +50,11 @@ internal sealed class ContainmentHistoricalSqlCounter : IObserver<DiagnosticList
             var execution = new Execution(command.Transaction,
                 Convert.ToInt64(command.Parameters["@ProcessorRowId"].Value, CultureInfo.InvariantCulture),
                 Convert.ToInt64(command.Parameters["@StreamRowId"].Value, CultureInfo.InvariantCulture),
-                Convert.ToUInt64(command.Parameters["@ThroughPosition"].Value, CultureInfo.InvariantCulture));
+                Convert.ToUInt64(command.Parameters["@ThroughPosition"].Value, CultureInfo.InvariantCulture))
+            {
+                AfterPosition = command.Parameters.Contains("@AfterPosition")
+                    ? Convert.ToUInt64(command.Parameters["@AfterPosition"].Value, CultureInfo.InvariantCulture) : 0
+            };
             if (!_pending.TryAdd(command, execution))
                 ListenerError = new InvalidOperationException("Duplicate historical SQL start event.");
         }

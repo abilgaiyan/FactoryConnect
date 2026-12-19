@@ -200,6 +200,8 @@ public sealed class ProductionLineOeeReader(
         var blockers = new string?[reports.Count];
         if (requireCompletion)
         {
+            var requests = new List<ShiftCompletionOeeRequest>();
+            var indices = new List<int>();
             for (var index = 0; index < reports.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -209,9 +211,19 @@ public sealed class ProductionLineOeeReader(
                         ? "MetricProjectionUnavailable" : "MetricEvidenceUnqualified";
                     continue;
                 }
-                var blocker = completionQualifier is null
-                    ? ShiftCompletionOeeBlocker.CompletionProofUnavailable
-                    : await completionQualifier.ReadBlockerAsync(reports[index], candidate, cancellationToken).ConfigureAwait(false);
+                requests.Add(new(reports[index], candidate));
+                indices.Add(index);
+            }
+            IReadOnlyList<ShiftCompletionOeeBlocker> results = completionQualifier is null
+                ? Enumerable.Repeat(ShiftCompletionOeeBlocker.CompletionProofUnavailable, requests.Count).ToArray()
+                : await completionQualifier.ReadBlockersAsync(requests, cancellationToken).ConfigureAwait(false);
+            if (results.Count != requests.Count)
+                throw new InvalidDataException("Completion qualification returned a misaligned batch.");
+            for (var offset = 0; offset < indices.Count; offset++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var index = indices[offset];
+                var blocker = results[offset];
                 if (blocker != ShiftCompletionOeeBlocker.None)
                 {
                     blockers[index] = blocker.ToString();

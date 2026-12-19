@@ -5,25 +5,29 @@ namespace FactoryConnect.Core.Metrics;
 /// <summary>Reads only eligible ratio evidence, retaining the exact summary revision and occurrence identity.</summary>
 internal static class HistoricalRatioEvidenceReader
 {
-    internal static async ValueTask<OperationalMetricReportDetail?> ReadAsync(IOperationalMetricReportReader reader,
-        ShiftOperationalMetricReport report, OperationalMetricDefinitionId id, CancellationToken cancellationToken)
+    internal static async ValueTask<AggregateOeeMetricEvidence?> ReadAsync(IOperationalMetricReportReader reader,
+        ShiftOperationalMetricReport report, OperationalMetricDefinitionId id, CancellationToken cancellationToken,
+        IAggregateOeePublishedEvidenceReader? publishedEvidence = null)
     {
         ArgumentNullException.ThrowIfNull(report);
+        if (publishedEvidence is not null && publishedEvidence.CanRead(report.ProcessorId))
+            return (await ReadManyAsync(reader, [report], id, cancellationToken, publishedEvidence).ConfigureAwait(false))[0];
         var summary = EligibleSummary(report, id);
         if (summary is null) return null;
         var key = Key(report, id);
         var detail = await reader.ReadMetricDetailAsync(report.ProcessorId, report.MachineId,
             key.PeriodId, report.ContextKey, id, cancellationToken).ConfigureAwait(false);
-        return Matches(report, summary, key, detail) ? detail : null;
+        var evidence = detail is null ? null : AggregateOeeMetricEvidence.FromDetail(detail);
+        return Matches(report, summary, key, evidence) ? evidence : null;
     }
 
-    internal static async ValueTask<OperationalMetricReportDetail?[]> ReadManyAsync(IOperationalMetricReportReader reader,
+    internal static async ValueTask<AggregateOeeMetricEvidence?[]> ReadManyAsync(IOperationalMetricReportReader reader,
         IReadOnlyList<ShiftOperationalMetricReport?> reports, OperationalMetricDefinitionId id,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IAggregateOeePublishedEvidenceReader? publishedEvidence = null)
     {
         ArgumentNullException.ThrowIfNull(reports);
         cancellationToken.ThrowIfCancellationRequested();
-        var results = new OperationalMetricReportDetail?[reports.Count];
+        var results = new AggregateOeeMetricEvidence?[reports.Count];
         var groups = reports.Select((report, index) => (Report: report, Index: index,
                 Summary: report is null ? null : EligibleSummary(report, id)))
             .Where(item => item.Summary is not null)
@@ -33,10 +37,14 @@ internal static class HistoricalRatioEvidenceReader
             cancellationToken.ThrowIfCancellationRequested();
             var keys = group.Select(item => Key(item.Report!, id)).Distinct().ToArray();
             var requested = keys.ToHashSet();
-            var details = await reader.ReadMetricDetailsAsync(group.Key.ProcessorId, keys, cancellationToken)
-                .ConfigureAwait(false);
+            IReadOnlyList<AggregateOeeMetricEvidence> details;
+            if (publishedEvidence is not null && publishedEvidence.CanRead(group.Key.ProcessorId))
+                details = await publishedEvidence.ReadAsync(group.Key.ProcessorId, keys, cancellationToken).ConfigureAwait(false);
+            else
+                details = (await reader.ReadMetricDetailsAsync(group.Key.ProcessorId, keys, cancellationToken)
+                    .ConfigureAwait(false)).Select(AggregateOeeMetricEvidence.FromDetail).ToArray();
             cancellationToken.ThrowIfCancellationRequested();
-            var byKey = new Dictionary<OperationalMetricEvaluationKey, OperationalMetricReportDetail>();
+            var byKey = new Dictionary<OperationalMetricEvaluationKey, AggregateOeeMetricEvidence>();
             foreach (var detail in details)
             {
                 if (detail.ProcessorId != group.Key.ProcessorId || !requested.Contains(detail.Key) ||
@@ -68,7 +76,7 @@ internal static class HistoricalRatioEvidenceReader
     }
 
     private static bool Matches(ShiftOperationalMetricReport report, OperationalMetricReportItem summary,
-        OperationalMetricEvaluationKey key, OperationalMetricReportDetail? detail) =>
+        OperationalMetricEvaluationKey key, AggregateOeeMetricEvidence? detail) =>
         detail is not null && detail.ProcessorId == report.ProcessorId && detail.Key == key &&
         detail.SourceRevision == report.SourceRevision && detail.Status == summary.Status &&
         detail.Value == summary.Value && detail.ReasonCode == summary.ReasonCode &&

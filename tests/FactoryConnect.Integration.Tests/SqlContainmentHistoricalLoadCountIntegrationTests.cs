@@ -127,6 +127,7 @@ public sealed class SqlContainmentHistoricalLoadCountIntegrationTests(SqlContain
         await new SqlContainmentPublicationTransaction(counter.ConnectionString).PublishAsync(next, Checkpoint(prior), default);
         var publication = counter.Executions;
         AssertTwoCuts(counter, publication, prior.Cut, incoming.Cut);
+        Assert.All(publication, e => Assert.Equal(0UL, e.AfterPosition));
         Assert.Same(publication[0].Transaction, publication[1].Transaction);
 
         var reader = new SqlServerOperationalMetricProjectionQueryReader(counter.ConnectionString);
@@ -135,6 +136,8 @@ public sealed class SqlContainmentHistoricalLoadCountIntegrationTests(SqlContain
         Assert.Equal(incoming.Cut, detail.SourceRevision);
         var reporting = counter.Executions.Skip(publication.Length).ToArray();
         AssertTwoCuts(counter, reporting, prior.Cut, incoming.Cut);
+        Assert.Equal(0UL, reporting[0].AfterPosition);
+        Assert.Equal(prior.Cut.Position.Value, reporting[1].AfterPosition);
         Assert.Same(reporting[0].Transaction, reporting[1].Transaction);
         Assert.NotSame(publication[0].Transaction, reporting[0].Transaction);
 

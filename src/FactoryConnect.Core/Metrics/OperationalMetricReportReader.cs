@@ -3,14 +3,29 @@ using FactoryConnect.Abstractions;
 
 namespace FactoryConnect.Core.Metrics;
 
+/// <summary>Bounded published summaries for aggregate reporting, not historical verification.</summary>
+public interface IAggregateOeePublishedSummaryReader
+{
+    bool CanRead(OperationalMetricProjectionProcessorId processorId);
+
+    ValueTask<IReadOnlyList<OperationalMetricProjectionSummary>> ReadAsync(
+        OperationalMetricProjectionProcessorId processorId, MachineId machineId,
+        IReadOnlyList<OperationalMetricPeriodId> periods, OperationalMetricEvaluationContextKey contextKey,
+        CancellationToken cancellationToken);
+}
+
 public sealed class OperationalMetricReportReader : IOperationalMetricReportReader
 {
     private readonly IOperationalMetricProjectionQueryReader _projectionReader;
 
-    public OperationalMetricReportReader(IOperationalMetricProjectionQueryReader projectionReader)
+    private readonly IAggregateOeePublishedSummaryReader? _publishedSummaries;
+
+    public OperationalMetricReportReader(IOperationalMetricProjectionQueryReader projectionReader,
+        IAggregateOeePublishedSummaryReader? publishedSummaries = null)
     {
         ArgumentNullException.ThrowIfNull(projectionReader);
         _projectionReader = projectionReader;
+        _publishedSummaries = publishedSummaries;
     }
 
     public async ValueTask<IReadOnlyList<ShiftOperationalMetricReport?>> ReadShiftsAsync(
@@ -26,8 +41,10 @@ public sealed class OperationalMetricReportReader : IOperationalMetricReportRead
         foreach (var period in periods) ValidateIdentity(processorId, machineId, period, contextKey);
         cancellationToken.ThrowIfCancellationRequested();
         if (periods.Length == 0) return [];
-        var summaries = await _projectionReader.ReadPeriodsSummariesAsync(
-            processorId, machineId, periods, contextKey, cancellationToken).ConfigureAwait(false);
+        var summaries = _publishedSummaries is not null && _publishedSummaries.CanRead(processorId)
+            ? await _publishedSummaries.ReadAsync(processorId, machineId, periods, contextKey, cancellationToken).ConfigureAwait(false)
+            : await _projectionReader.ReadPeriodsSummariesAsync(
+                processorId, machineId, periods, contextKey, cancellationToken).ConfigureAwait(false);
         if (summaries.Any(summary => summary.ProcessorId != processorId ||
             summary.Key.MachineId != machineId || summary.Key.ContextKey != contextKey ||
             !periods.Contains(summary.Key.PeriodId)))

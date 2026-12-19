@@ -281,15 +281,33 @@ public sealed partial class SqlContainmentHistoricalResultIntegrationTests(SqlCo
         return (first, [OperationalMetricDependencySnapshotV2Codec.Encode(result)]);
     }
 
-    internal async Task<ReadOnlyMemory<byte>[]> CreateVerifiedReadEvidenceAsync(bool day)
+    internal async Task<ReadOnlyMemory<byte>[]> CreateVerifiedReadEvidenceAsync(bool day, bool unavailable = true, string quantityShape = "good")
     {
-        var seed = await SeedAsync();
+        var seed = await SeedAsync(unavailable: unavailable, quantityShape: quantityShape);
         await using var c = fixture.CreateConnection(); await c.OpenAsync();
         await using var tx = c.BeginTransaction(IsolationLevel.Serializable);
         var results = new List<ReadOnlyMemory<byte>>();
         foreach (var definition in BuiltInOperationalMetricDefinitions.All)
         {
             var document = await SqlContainmentHistoricalResultValidator.ReconstructAsync(c, tx, Key(seed, day, definition.Id), seed.Cut, default);
+            results.Add(OperationalMetricDependencySnapshotV2Codec.Encode(document));
+        }
+        return results.ToArray();
+    }
+
+    internal async Task<ReadOnlyMemory<byte>[]> CreateWeightedEvidenceAsync(bool larger)
+    {
+        var seed = await SeedAsync(unavailable: false, weighted: true, larger: larger);
+        var first = new ShiftOccurrenceId(seed.Shift.SiteId, seed.Shift.ShiftScheduleAssignmentId,
+            new ShiftId("p3-rs-shift"), seed.Shift.StartsAtUtc.AddHours(-8), seed.Shift.StartsAtUtc);
+        await using var c = fixture.CreateConnection(); await c.OpenAsync();
+        await using var tx = c.BeginTransaction(IsolationLevel.Serializable);
+        var results = new List<ReadOnlyMemory<byte>>();
+        foreach (var occurrence in new[] { first, seed.Shift })
+        foreach (var definition in BuiltInOperationalMetricDefinitions.All)
+        {
+            var document = await SqlContainmentHistoricalResultValidator.ReconstructAsync(c, tx,
+                Key(seed with { Shift = occurrence }, false, definition.Id), seed.Cut, default);
             results.Add(OperationalMetricDependencySnapshotV2Codec.Encode(document));
         }
         return results.ToArray();
@@ -311,7 +329,7 @@ public sealed partial class SqlContainmentHistoricalResultIntegrationTests(SqlCo
         SqlContainmentHistoricalResultValidator.ReconstructAsync(connection, transaction, Key(seed, day, BuiltInOperationalMetricDefinitions.OeeId), seed.Cut, default);
 
     private async Task<Seed> SeedAsync(string mode = "resolved", bool unavailable = true,
-        string quantityShape = "good", bool converge = true, string utilization = "normal", bool canonicalProcessor = false)
+        string quantityShape = "good", bool converge = true, string utilization = "normal", bool canonicalProcessor = false, bool weighted = false, bool larger = false)
     {
         var machine = new MachineId(Guid.NewGuid());
         var company = new CompanyId("p3-rs-" + machine.Value);
@@ -349,9 +367,12 @@ public sealed partial class SqlContainmentHistoricalResultIntegrationTests(SqlCo
             var input = await store.AppendAsync(new DurableMetricInputAppend(stream, fact, shift, day), default);
             inputs.Add(input); return input;
         }
+        PositionedMetricInputFact? quantity = null;
+        if (!weighted)
+        {
         if (utilization != "missing-running") await Append(MetricInputFactKeys.RunningDuration, 10m, !unavailable, false);
         await Append(MetricInputFactKeys.PlannedProductionDuration, 20m, true, false);
-        PositionedMetricInputFact? quantity = null;
+        quantity = null;
         if (mode != "empty")
         {
             if (quantityShape is not ("orphan-good" or "orphan-rejected"))
@@ -363,6 +384,29 @@ public sealed partial class SqlContainmentHistoricalResultIntegrationTests(SqlCo
         }
         if (utilization != "missing-scheduled")
             await Append(MetricInputFactKeys.ScheduledDuration, utilization == "zero" ? 0m : 20m, true, false);
+        }
+        else
+        {
+            for (var index = 0; index < 2; index++)
+            {
+                if (index == 1)
+                {
+                    shift = new ShiftOccurrenceId(site, shift.ShiftScheduleAssignmentId, new ShiftId("p3-rs-shift-b"),
+                        shift.EndsAtUtc, shift.EndsAtUtc.AddHours(8));
+                    sourceId = new ProductionQuantityEvidenceId("p3-rs-source-b-" + machine.Value);
+                }
+                var planned = larger ? 200m : 100m;
+                var running = larger ? (index == 0 ? 180m : 120m) : (index == 0 ? 80m : 60m);
+                var total = larger ? (index == 0 ? 80m : 40m) : (index == 0 ? 30m : 20m);
+                var good = larger ? (index == 0 ? 76m : 32m) : (index == 0 ? 27m : 18m);
+                await Append(MetricInputFactKeys.RunningDuration, running, true, false);
+                await Append(MetricInputFactKeys.PlannedProductionDuration, planned, true, false);
+                quantity = await Append(MetricInputFactKeys.PartCountIncrement, total, true, true);
+                await Append(MetricInputFactKeys.GoodQuantity, good, true, true);
+                await Append(MetricInputFactKeys.RejectedQuantity, total - good, true, true);
+                await Append(MetricInputFactKeys.ScheduledDuration, planned, true, false);
+            }
+        }
         var cut = new MetricAggregationCheckpoint(processor, stream, inputs[^1].Position);
         await new SqlServerMetricAggregationStore(fixture.ConnectionString).CommitAsync(new(processor, null, cut, inputs), default);
         var completed = converge ? await new SqlServerProductionReferenceTimeConvergenceCoordinator(fixture.ConnectionString).ConvergeAsync(cut, machine, null) : null;

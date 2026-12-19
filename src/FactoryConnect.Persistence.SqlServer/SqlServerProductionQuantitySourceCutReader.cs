@@ -64,6 +64,47 @@ internal sealed partial class SqlServerMetricAggregationStore : IProductionQuant
         return BuildProductionQuantitySourceCut(aggregationCheckpoint, machineId, periodId, contributions);
     }
 
+    internal async ValueTask<IReadOnlyList<ProductionQuantitySourceCut>> ReadProductionQuantityShiftCutsAsync(
+        MetricAggregationCheckpoint checkpoint,
+        MachineId machineId,
+        IReadOnlyList<ShiftOccurrenceId> shifts,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        ArgumentNullException.ThrowIfNull(shifts);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (checkpoint.StreamId.MachineId != machineId)
+            throw new ArgumentException("Source-cut machine must match the aggregation checkpoint stream machine.", nameof(machineId));
+        if (shifts.Count == 0)
+            return [];
+        var requested = shifts.ToArray();
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        var processor = await FindProcessorAsync(connection, transaction: null, checkpoint.ProcessorId, cancellationToken);
+        if (processor is null)
+            throw HistoricalRevisionUnavailable();
+        await ValidateProcessorStreamAsync(connection, processor.Value.StreamRowId, checkpoint.StreamId, cancellationToken);
+        if (!await RevisionExistsAsync(connection, transaction: null, processor.Value.RowId, checkpoint.Position, cancellationToken))
+            throw HistoricalRevisionUnavailable();
+
+        var cuts = new Dictionary<ShiftOccurrenceId, ProductionQuantitySourceCut>();
+        foreach (var batch in requested.Distinct().Chunk(128))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var contributions = await ReadHistoricalContributionsAsync(connection, processor.Value.RowId,
+                processor.Value.StreamRowId, checkpoint.Position, cancellationToken,
+                quantityMachine: machineId, exactShifts: batch);
+            var byShift = contributions.ToLookup(item => item.ShiftOccurrenceId);
+            foreach (var shift in batch)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                cuts.Add(shift, BuildProductionQuantitySourceCut(checkpoint, machineId,
+                    new OperationalMetricPeriodId.Shift(shift), byShift[shift].ToArray()));
+            }
+        }
+        return requested.Select(shift => cuts[shift]).ToArray();
+    }
+
     private static ProductionQuantitySourceCut BuildProductionQuantitySourceCut(
         MetricAggregationCheckpoint aggregationCheckpoint,
         MachineId machineId,

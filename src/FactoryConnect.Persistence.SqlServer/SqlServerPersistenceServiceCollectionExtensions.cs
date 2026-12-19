@@ -28,6 +28,56 @@ public static class SqlServerPersistenceServiceCollectionExtensions
         services.AddSingleton<IHistoricalShiftDowntimeReader>(provider => new SqlServerHistoricalShiftDowntimeReader(
             configurationSnapshot.Value.ConnectionString, provider.GetRequiredService<AvailabilityLossEvidenceReader>()));
 
+        // Scope candidate claims to aggregate OEE; other reporting and correction readers stay authoritative.
+        services.AddSingleton<ProductionLineOeeReader>(provider =>
+        {
+            var qualifier = provider.GetService<IShiftCompletionOeeQualifier>();
+            if (provider.GetService<PersistenceOptions>()?.Provider != PersistenceProviderKey.Normalize(ProviderKey) ||
+                !configurationSnapshot.Value.ReportingPublishedCandidate)
+                return new ProductionLineOeeReader(provider.GetRequiredService<IProductionDayShiftOperationalMetricReader>(),
+                    provider.GetRequiredService<AggregateOeeEvidenceReader>(), qualifier);
+            var snapshot = configurationSnapshot.Value;
+            if (snapshot.ReportingShadowVerification)
+                throw new InvalidOperationException("Published candidate and shadow verification modes are mutually exclusive.");
+            var published = new SqlServerAggregateOeePublishedEvidenceReader(snapshot.ConnectionString);
+            var reader = new OperationalMetricReportReader(provider.GetRequiredService<IOperationalMetricProjectionQueryReader>(), published);
+            return new ProductionLineOeeReader(
+                new ProductionDayShiftOperationalMetricReader(provider.GetRequiredService<IMachineShiftOccurrenceRosterStore>(), reader),
+                new AggregateOeeEvidenceReader(reader, published), qualifier);
+        });
+
+        // Scope candidate evidence to historical ratio reports, not shared correction readers.
+        services.AddSingleton<QualityRejectionReportReader>(provider =>
+        {
+            if (provider.GetService<PersistenceOptions>()?.Provider != PersistenceProviderKey.Normalize(ProviderKey) ||
+                !configurationSnapshot.Value.ReportingPublishedCandidate)
+                return new QualityRejectionReportReader(provider.GetRequiredService<IProductionDayShiftOperationalMetricReader>(),
+                    provider.GetRequiredService<QualityRejectionEvidenceReader>());
+            var snapshot = configurationSnapshot.Value;
+            if (snapshot.ReportingShadowVerification)
+                throw new InvalidOperationException("Published candidate and shadow verification modes are mutually exclusive.");
+            var published = new SqlServerAggregateOeePublishedEvidenceReader(snapshot.ConnectionString);
+            var reader = new OperationalMetricReportReader(provider.GetRequiredService<IOperationalMetricProjectionQueryReader>(), published);
+            return new QualityRejectionReportReader(
+                new ProductionDayShiftOperationalMetricReader(provider.GetRequiredService<IMachineShiftOccurrenceRosterStore>(), reader),
+                new QualityRejectionEvidenceReader(reader, published));
+        });
+        services.AddSingleton<AvailabilityLossReportReader>(provider =>
+        {
+            if (provider.GetService<PersistenceOptions>()?.Provider != PersistenceProviderKey.Normalize(ProviderKey) ||
+                !configurationSnapshot.Value.ReportingPublishedCandidate)
+                return new AvailabilityLossReportReader(provider.GetRequiredService<IProductionDayShiftOperationalMetricReader>(),
+                    provider.GetRequiredService<AvailabilityLossEvidenceReader>());
+            var snapshot = configurationSnapshot.Value;
+            if (snapshot.ReportingShadowVerification)
+                throw new InvalidOperationException("Published candidate and shadow verification modes are mutually exclusive.");
+            var published = new SqlServerAggregateOeePublishedEvidenceReader(snapshot.ConnectionString);
+            var reader = new OperationalMetricReportReader(provider.GetRequiredService<IOperationalMetricProjectionQueryReader>(), published);
+            return new AvailabilityLossReportReader(
+                new ProductionDayShiftOperationalMetricReader(provider.GetRequiredService<IMachineShiftOccurrenceRosterStore>(), reader),
+                new AvailabilityLossEvidenceReader(reader, published));
+        });
+
         return services.AddPersistenceProvider(
             new PersistenceProviderRegistration(
                 ProviderKey,
@@ -80,7 +130,7 @@ public static class SqlServerPersistenceServiceCollectionExtensions
                         operationalMetricProjectionQueryReader:
                             new SqlServerOperationalMetricProjectionQueryReader(connectionString),
                         operationalMetricReportingQueryProvider:
-                            new SqlServerOperationalMetricReportingQueryProvider(connectionString),
+                            new SqlServerOperationalMetricReportingQueryProvider(connectionString, snapshot.ReportingShadowVerification, snapshot.ReportingPublishedCandidate),
                         machineShiftOccurrenceRosterStore:
                             new SqlServerMachineShiftOccurrenceRosterStore(connectionString),
                         currentStateAuthorityCutProvider: authorityCutProvider,
@@ -107,7 +157,9 @@ public static class SqlServerPersistenceServiceCollectionExtensions
 
     private sealed record SqlServerPersistenceConfigurationSnapshot(
         string ConnectionString,
-        SqlPersistenceStartupOptions StartupOptions)
+        SqlPersistenceStartupOptions StartupOptions,
+        bool ReportingShadowVerification,
+        bool ReportingPublishedCandidate)
     {
         public static SqlServerPersistenceConfigurationSnapshot Create(
             IConfiguration configuration)
@@ -117,7 +169,9 @@ public static class SqlServerPersistenceServiceCollectionExtensions
 
             return new SqlServerPersistenceConfigurationSnapshot(
                 options.GetRequiredConnectionString(),
-                options.GetStartupOptions());
+                options.GetStartupOptions(),
+                options.ReportingShadowVerification,
+                options.ReportingPublishedCandidate);
         }
     }
 }

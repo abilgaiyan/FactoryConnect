@@ -160,6 +160,13 @@ public sealed class AggregateOeeEvidenceReaderTests
             else Assert.Equal(expected, actual);
         }
         Assert.Equal(1, provider.Calls);
+        var strictProvider = new BatchReader(multiShift ? [.. first.Projections, .. second.Projections] : first.Projections);
+        var strictReader = new AggregateOeeEvidenceReader(new OperationalMetricReportReader(strictProvider));
+        var strict = await strictReader.ReadManyAsync(multiShift ? [first.Report, second.Report] : [first.Report],
+            default, requireExactDependencies: true);
+        Assert.Equal(stale && !multiShift ? null : expected, strict[0]);
+        if (multiShift) Assert.Equal(stale ? null : expected, strict[1]);
+        Assert.Equal(1, strictProvider.Calls);
     }
 
     [Theory]

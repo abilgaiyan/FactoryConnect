@@ -327,11 +327,12 @@ public sealed class SqlServerSupervisorQualificationWriterTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task CompletedOriginalWorkflowPublishesOnlyCurrentCompletion(bool reopened, bool supervisorAuthoritative)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    public async Task CompletedOriginalWorkflowPublishesOnlyCurrentCompletion(bool reopened, bool supervisorAuthoritative, bool reopenDuringRead)
     {
         await using var database = await SqlStartupIsolatedDatabase.CreateAsync();
         await using var connection = new SqlConnection(database.ConnectionString);
@@ -404,7 +405,8 @@ public sealed class SqlServerSupervisorQualificationWriterTests
                 Assert.Equal(2L, accepted.RejectedQuantity);
                 Assert.NotNull(frozen);
                 Assert.Equal(600m, frozen.IdealProductionSeconds);
-                await AssertCanonicalReferenceTimeProofAsync(database.ConnectionString, connection, completion, from, frozen);
+                await AssertCanonicalReferenceTimeProofAsync(database.ConnectionString, connection, completion, from, frozen, reopenDuringRead);
+                if (reopenDuringRead) return;
                 // A receipt with the correct quantity but the wrong authority cannot prove completion.
                 await using var corrupt = new SqlCommand("""
                     UPDATE dbo.SupervisorProductionQualificationReceipt SET AuthorityReference = N'other'
@@ -560,7 +562,7 @@ public sealed class SqlServerSupervisorQualificationWriterTests
 
     private static async Task AssertCanonicalReferenceTimeProofAsync(
         string connectionString, SqlConnection connection, Guid completion, DateTimeOffset start,
-        SqlServerCompletedShiftIdealTimeReader.Evidence frozen)
+        SqlServerCompletedShiftIdealTimeReader.Evidence frozen, bool reopenDuringRead)
     {
         Guid machineId;
         await using (var query = new SqlCommand(
@@ -607,6 +609,14 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         var completed = await convergence.ConvergeAsync(a1, machine, null);
         Assert.True(completed.IsCompleted);
         var proof = await reader.ReadAtReferenceTimeCutAsync(a1, machine, occurrence);
+
+        Assert.NotNull(frozen);
+        var missingMachine = new MachineId(Guid.NewGuid());
+        var batch = await reader.ReadForShiftsAsync([(machine, occurrence), (missingMachine, occurrence), (machine, occurrence)]);
+        Assert.Equal(new SqlServerCompletedShiftIdealTimeReader.Evidence?[] { frozen, null, frozen }, batch);
+        var repeated = Enumerable.Repeat((machine, occurrence), 129).ToArray();
+        Assert.All(await reader.ReadForShiftsAsync(repeated), item => Assert.Equal(frozen, item));
+        Assert.Empty(await reader.ReadForShiftsAsync([]));
         Assert.NotNull(proof);
         Assert.Equal(frozen, proof.Completion);
         Assert.Equal(day, proof.ProductionDayId);
@@ -623,6 +633,124 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         Assert.False(await qualifier.IsQualifiedAsync(report, operands with { GoodQuantity = 9 }, CancellationToken.None));
         Assert.False(await qualifier.IsQualifiedAsync(report, operands with { TotalQuantity = 13 }, CancellationToken.None));
 
+        ProductionDayShiftOperationalMetricReport AtCut(MetricAggregationCheckpoint? cut, ProductionDayId productionDay) =>
+            new(report.Source, productionDay, report.ProductionLineId, occurrence, report.ContextKey, cut, []);
+
+        async Task AssertBatchAsync(ShiftCompletionOeeRequest[] requests, ShiftCompletionOeeBlocker[] expected)
+        {
+            var actual = await qualifier.ReadBlockersAsync(requests, CancellationToken.None);
+            Assert.Equal(expected, actual.ToArray());
+            for (var i = 0; i < requests.Length; i++)
+                Assert.Equal(await qualifier.ReadBlockerAsync(requests[i].Report, requests[i].Operands, CancellationToken.None), actual[i]);
+        }
+
+        var validRequest = new ShiftCompletionOeeRequest(report, operands);
+
+        foreach (var population in new[] { 1, 10, 25, 50, 100 })
+        {
+            var requests = Enumerable.Repeat(validRequest, population).ToArray();
+
+            using var singleCounter = new CompletionAuthoritySqlCounter(
+                connectionString);
+            using var batchCounter = new CompletionAuthoritySqlCounter(
+                connectionString);
+
+            var singleQualifier = new SqlServerShiftCompletionOeeQualifier(
+                singleCounter.ConnectionString);
+            var batchQualifier = new SqlServerShiftCompletionOeeQualifier(
+                batchCounter.ConnectionString);
+
+            var expected = new ShiftCompletionOeeBlocker[population];
+
+            for (var i = 0; i < population; i++)
+            {
+                expected[i] = await singleQualifier.ReadBlockerAsync(
+                    requests[i].Report,
+                    requests[i].Operands,
+                    CancellationToken.None);
+            }
+
+            var actual = await batchQualifier.ReadBlockersAsync(
+                requests, CancellationToken.None);
+
+            Assert.Equal(expected, actual.ToArray());
+            Assert.All(actual, blocker =>
+                Assert.Equal(ShiftCompletionOeeBlocker.None, blocker));
+
+            var singleCommands = singleCounter.Executions;
+            var batchCommands = batchCounter.Executions;
+
+            Assert.NotEmpty(singleCommands);
+            Assert.NotEmpty(batchCommands);
+            Assert.All(singleCommands, execution => Assert.False(execution.Failed));
+            Assert.All(batchCommands, execution => Assert.False(execution.Failed));
+
+            Assert.Equal(0, singleCounter.PendingCount);
+            Assert.Equal(0, batchCounter.PendingCount);
+            Assert.Null(singleCounter.ListenerError);
+            Assert.Null(batchCounter.ListenerError);
+
+            if (population > 1)
+                Assert.True(batchCommands.Length < singleCommands.Length);
+
+            var reduction = 100d *
+                (singleCommands.Length - batchCommands.Length) /
+                singleCommands.Length;
+
+            Console.WriteLine(
+                $"Completion SQL benchmark: Requests={population} " +
+                $"SingleCommands={singleCommands.Length} " +
+                $"BatchCommands={batchCommands.Length} " +
+                $"Reduction={reduction:F2}% " +
+                $"SingleSqlMs={singleCommands.Sum(x => x.ElapsedMilliseconds):F3} " +
+                $"BatchSqlMs={batchCommands.Sum(x => x.ElapsedMilliseconds):F3}");
+        }
+
+        var wrongDay = new ProductionDayId(day.SiteId, day.BusinessDate.AddDays(1));
+        await AssertBatchAsync(
+            [validRequest, new(AtCut(null, day), operands), new(AtCut(a1, wrongDay), operands),
+             new(report, operands with { GoodQuantity = 9 }), new(report, operands with { TotalQuantity = 13 }),
+             new(report, operands with { IdealProductionDuration = 601 }), validRequest],
+            [ShiftCompletionOeeBlocker.None, ShiftCompletionOeeBlocker.CompletionProofUnavailable,
+             ShiftCompletionOeeBlocker.CompletionIdentityMismatch, ShiftCompletionOeeBlocker.CompletionQuantityMismatch,
+             ShiftCompletionOeeBlocker.CompletionQuantityMismatch, ShiftCompletionOeeBlocker.CompletionReferenceTimeMismatch,
+             ShiftCompletionOeeBlocker.None]);
+        Assert.Empty(await qualifier.ReadBlockersAsync([], CancellationToken.None));
+        using var cancelledBatch = new CancellationTokenSource();
+        cancelledBatch.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            _ = await qualifier.ReadBlockersAsync([validRequest], cancelledBatch.Token);
+        });
+
+        // The same source and position under another processor do not establish its authority.
+        var otherProcessor = new MetricAggregationProcessorId($"completion-isolation-{Guid.NewGuid():N}");
+        var otherCut = new MetricAggregationCheckpoint(otherProcessor, stream, a1.Position);
+        await aggregation.CommitAsync(new MetricAggregationCommit(otherProcessor, null, otherCut,
+            [produced, good, rejected]), CancellationToken.None);
+        Assert.Equal(frozen, await reader.ReadAtAggregationCutAsync(otherCut, machine, occurrence));
+        Assert.Null(await reader.ReadAtReferenceTimeCutAsync(otherCut, machine, occurrence));
+        var otherRequest = new ShiftCompletionOeeRequest(AtCut(otherCut, day), operands);
+        await AssertBatchAsync([otherRequest, validRequest, otherRequest, validRequest],
+            [ShiftCompletionOeeBlocker.CompletionProofUnavailable, ShiftCompletionOeeBlocker.None,
+             ShiftCompletionOeeBlocker.CompletionProofUnavailable, ShiftCompletionOeeBlocker.None]);
+        await AssertBatchAsync([validRequest, otherRequest],
+            [ShiftCompletionOeeBlocker.None, ShiftCompletionOeeBlocker.CompletionProofUnavailable]);
+
+        // Directly exercise the defensive guard: the public reader constructs its proof
+        // with the requested checkpoint, so a mismatched proof cannot be supplied through it.
+        var qualify = typeof(SqlServerShiftCompletionOeeQualifier).GetMethod("Qualify",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(qualify);
+        var mismatchedProof = proof with
+        {
+            Cut = new ProductionReferenceTimePublicationCut(otherCut, proof.Cut.ReferenceTimeRevision),
+        };
+        Assert.Equal(ShiftCompletionOeeBlocker.CompletionRevisionMismatch,
+            Assert.IsType<ShiftCompletionOeeBlocker>(qualify.Invoke(null, [report, operands, a1, mismatchedProof])));
+        Assert.Equal(ShiftCompletionOeeBlocker.None,
+            Assert.IsType<ShiftCompletionOeeBlocker>(qualify.Invoke(null, [report, operands, a1, proof])));
+
         // A later cut with no new produced source must still have its own completed transition.
         var running = await inputs.AppendAsync(new DurableMetricInputAppend(stream, fact with
         {
@@ -636,14 +764,73 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         var pending = await new SqlServerProductionReferenceTimePublicationTransitionStore(connectionString)
             .BeginAsync(processor, a2.Position, a1.Position, proof.Cut.ReferenceTimeRevision, null);
         Assert.False(pending.IsCompleted);
+        var transitions = new SqlServerProductionReferenceTimePublicationTransitionStore(connectionString);
+        var missing = new MetricInputPosition(ulong.MaxValue);
+        var targets = new[] { a2.Position, missing, a1.Position, a2.Position };
+        var transitionBatch = await transitions.ReadManyAsync(processor, targets);
+        Assert.Equal(new ProductionReferenceTimePublicationTransition?[] { pending, null, completed, pending }, transitionBatch);
+        Assert.Empty(await transitions.ReadManyAsync(processor, []));
+        var boundary = Enumerable.Range(0, 128).Select(i => new MetricInputPosition(ulong.MaxValue - (ulong)i))
+            .Append(a1.Position).ToArray();
+        var boundaryResults = await transitions.ReadManyAsync(processor, boundary);
+        Assert.All(boundaryResults.Take(128), item => Assert.Null(item));
+        Assert.Equal(completed, boundaryResults[128]);
+        using var cancelledTransitions = new CancellationTokenSource();
+        cancelledTransitions.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            _ = await transitions.ReadManyAsync(processor, targets, cancelledTransitions.Token);
+        });
         Assert.Null(await reader.ReadAtReferenceTimeCutAsync(a2, machine, occurrence));
+        var laterRequest = new ShiftCompletionOeeRequest(AtCut(a2, day), operands);
+        await AssertBatchAsync([laterRequest, validRequest, laterRequest],
+            [ShiftCompletionOeeBlocker.CompletionProofUnavailable, ShiftCompletionOeeBlocker.None,
+             ShiftCompletionOeeBlocker.CompletionProofUnavailable]);
         var carried = await convergence.ConvergeAsync(a2, machine, a1.Position);
         Assert.True(carried.IsCompleted);
+        Assert.Equal(new ProductionReferenceTimePublicationTransition?[] { carried, null, completed, carried },
+            await transitions.ReadManyAsync(processor, targets));
         var later = await reader.ReadAtReferenceTimeCutAsync(a2, machine, occurrence);
         Assert.NotNull(later);
         Assert.Equal(a2, later.Cut.AggregationRevision);
         Assert.Equal(proof.Cut.ReferenceTimeRevision, later.Cut.ReferenceTimeRevision);
         Assert.Equal(proof, await reader.ReadAtReferenceTimeCutAsync(a1, machine, occurrence));
+
+        await AssertBatchAsync([laterRequest, validRequest, laterRequest],
+            [ShiftCompletionOeeBlocker.None, ShiftCompletionOeeBlocker.None, ShiftCompletionOeeBlocker.None]);
+
+        if (reopenDuringRead)
+        {
+            var requests = new SqlServerCompletedShiftIdealTimeReader.ReferenceTimeRequest[]
+            {
+                new(a1, machine, occurrence), new(a2, machine, occurrence), new(a1, machine, occurrence),
+            };
+            var before = await reader.ReadAtReferenceTimeCutsAsync(requests);
+            Assert.Equal(new[] { proof, later, proof }, before.ToArray());
+            var calls = 0;
+            var after = await reader.ReadAtReferenceTimeCutsAsync(requests, beforeRevalidation: async (matchedCount, token) =>
+            {
+                Assert.Equal(3, matchedCount);
+                calls++;
+                await using var reopen = new SqlCommand("""
+                    INSERT dbo.SupervisorShiftCompletion
+                        (CompletionRevisionId, MachineId, ShiftScheduleAssignmentId, ShiftId, ShiftStartsAtUtc,
+                         ShiftEndsAtUtc, RevisionNumber, IsCompleted, RecordedBy, RecordedAtUtc, Reason)
+                    SELECT NEWID(), MachineId, ShiftScheduleAssignmentId, ShiftId, ShiftStartsAtUtc,
+                           ShiftEndsAtUtc, RevisionNumber + 1, 0, N'operator', DATEADD(minute, 1, RecordedAtUtc), N'Correction'
+                    FROM dbo.SupervisorShiftCompletion WHERE CompletionRevisionId = @completion;
+                    """, connection);
+                reopen.Parameters.Add("@completion", System.Data.SqlDbType.UniqueIdentifier).Value = completion;
+                Assert.Equal(1, await reopen.ExecuteNonQueryAsync(token));
+            });
+            Assert.Equal(1, calls);
+            Assert.Equal(3, after.Count);
+            Assert.All(after, item => Assert.Null(item));
+            Assert.Null(await reader.ReadAtReferenceTimeCutAsync(a1, machine, occurrence));
+            await AssertBatchAsync([validRequest, laterRequest],
+                [ShiftCompletionOeeBlocker.CompletionProofUnavailable, ShiftCompletionOeeBlocker.CompletionProofUnavailable]);
+            return;
+        }
 
         // Even the same ideal seconds are not sufficient if the recorded standard identity is wrong.
         // This is a disposable isolated acceptance database, not a repair of published evidence.
@@ -657,6 +844,8 @@ public sealed class SqlServerSupervisorQualificationWriterTests
         Assert.Null(await reader.ReadAtReferenceTimeCutAsync(a1, machine, occurrence));
         Assert.Null(await reader.ReadAtReferenceTimeCutAsync(a2, machine, occurrence));
         Assert.False(await qualifier.IsQualifiedAsync(report, operands, CancellationToken.None));
+        await AssertBatchAsync([validRequest, laterRequest],
+            [ShiftCompletionOeeBlocker.CompletionProofUnavailable, ShiftCompletionOeeBlocker.CompletionProofUnavailable]);
     }
 
 }

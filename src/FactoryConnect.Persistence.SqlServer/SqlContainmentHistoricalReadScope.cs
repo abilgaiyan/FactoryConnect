@@ -27,8 +27,10 @@ internal sealed class SqlContainmentHistoricalReadScope
         ReportingReferenceTime = reportingReferenceTime;
         _connection = connection;
         _transaction = transaction;
-        _inputs = new EvidenceCache((cut, token) =>
-            SqlContainmentHistoricalContributionReader.ReadValidatedAsync(connection, transaction, cut, token));
+        var prefix = reportingReferenceTime is null ? null : new ReportingPrefix(connection, transaction);
+        _inputs = new EvidenceCache((cut, token) => prefix is null
+            ? SqlContainmentHistoricalContributionReader.ReadValidatedAsync(connection, transaction, cut, token)
+            : prefix.LoadAsync(cut, token));
     }
 
     internal SqlContainmentReportingReferenceTimeScope? ReportingReferenceTime { get; }
@@ -116,6 +118,54 @@ internal sealed class SqlContainmentHistoricalReadScope
     internal sealed record Evidence(
         IReadOnlyList<PositionedMetricInputFact> Inputs,
         MetricAggregateContributionSet Aggregates);
+
+    // Only reporting scopes can extend a validated prefix. Never publish mutable accumulator state.
+    private sealed class ReportingPrefix(SqlConnection connection, SqlTransaction transaction)
+    {
+        private MetricAggregationCheckpoint? _last;
+        private MetricInputContributionAggregator.OrderedAccumulator? _accumulator;
+        private readonly List<PositionedMetricInputFact> _members = [];
+
+        internal async Task<SqlContainmentHistoricalContributionReader.ValidatedHistoricalContributions> LoadAsync(
+            MetricAggregationCheckpoint cut, CancellationToken token)
+        {
+            var previous = _last;
+            if (previous is not null && (previous.ProcessorId != cut.ProcessorId ||
+                previous.StreamId != cut.StreamId || previous.Position >= cut.Position))
+                return await SqlContainmentHistoricalContributionReader.ReadValidatedAsync(connection, transaction, cut, token);
+            try
+            {
+                var delta = await SqlContainmentHistoricalContributionReader.ReadRangeAsync(
+                    connection, transaction, cut, previous?.Position.Value ?? 0, token);
+                _accumulator ??= new MetricInputContributionAggregator.OrderedAccumulator(cut.StreamId);
+                using var timing = OperationalMetricReportingDiagnostics.Source.StartActivity("historical.aggregate");
+                foreach (var input in delta)
+                {
+                    token.ThrowIfCancellationRequested();
+                    _accumulator.Append(input);
+                    _members.Add(input);
+                }
+                var aggregates = _accumulator.Complete();
+                token.ThrowIfCancellationRequested();
+                var result = new SqlContainmentHistoricalContributionReader.ValidatedHistoricalContributions(
+                    Array.AsReadOnly(_members.ToArray()), aggregates);
+                timing?.SetTag("input.count", delta.Count);
+                timing?.SetTag("stage.completed", true);
+                _last = cut;
+                return result;
+            }
+            catch (Exception error)
+            {
+                // A failed append can mutate the accumulator. Discard the entire mutable prefix.
+                _last = null;
+                _accumulator = null;
+                _members.Clear();
+                if (error is ArgumentException or InvalidDataException or OverflowException)
+                    throw new ContainmentHistoricalIntegrityException("Conflicting historical contribution membership.", error);
+                throw;
+            }
+        }
+    }
 
     // Database-free policy seam. The production loader above always runs the existing SQL reader
     // (binding, exact-revision, membership and fact integrity checks) before a value is accepted.

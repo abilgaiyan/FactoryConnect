@@ -19,6 +19,251 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
     }
 
     [Fact]
+    public async Task QuantityShiftBatchPreservesExactCutsAndCanonicalEvidence()
+    {
+        var machine = new MachineId(Guid.NewGuid());
+        var stream = MetricInputStreamId.ForMachine(machine);
+        var processor = new MetricAggregationProcessorId($"quantity-batch-{Guid.NewGuid():N}");
+        var inputStore = new SqlServerMetricInputStore(_fixture.ConnectionString);
+        var store = new SqlServerMetricAggregationStore(_fixture.ConnectionString);
+        var site = new SiteId("SITE-1");
+        var start = new DateTimeOffset(2026, 8, 27, 6, 0, 0, TimeSpan.Zero);
+        var shifts = Enumerable.Range(0, 129).Select(i => new ShiftOccurrenceId(site,
+            new ShiftScheduleAssignmentId("SCHEDULE-A"), new ShiftId("SHIFT-A"),
+            start.AddDays(i), start.AddDays(i).AddHours(8))).ToArray();
+
+        async Task<PositionedMetricInputFact[]> AppendQuantityAsync(int index, decimal produced, string source)
+        {
+            var shift = shifts[index];
+            var day = new ProductionDayId(site, DateOnly.FromDateTime(shift.StartsAtUtc.UtcDateTime));
+            var facts = new List<PositionedMetricInputFact>();
+            foreach (var (key, value) in new[] { (MetricInputFactKeys.PartCountIncrement, produced),
+                (MetricInputFactKeys.GoodQuantity, produced), (MetricInputFactKeys.RejectedQuantity, 0m) })
+            {
+                var fact = new DurableMetricInputFact
+                {
+                    Id = new MetricInputFactId(Guid.NewGuid().ToString("D")), Key = key, Value = value,
+                    Unit = MetricInputFactUnits.Count, StartsAtUtc = shift.StartsAtUtc, EndsAtUtc = shift.StartsAtUtc,
+                    CompanyId = new CompanyId("COMP-1"), SiteId = site, MachineId = machine,
+                    ShiftId = shift.ShiftId, ShiftScheduleAssignmentId = shift.ShiftScheduleAssignmentId,
+                    PartId = new PartId("part"), OperationId = new OperationId("operation"),
+                    IsPlannedProductionTime = true, PlannedProductionScheduleAssignmentId = new PlannedProductionScheduleAssignmentId("plan"),
+                    SourceQuantityEvidenceId = new ProductionQuantityEvidenceId(source),
+                };
+                facts.Add(await inputStore.AppendAsync(new DurableMetricInputAppend(stream, fact, shift, day), CancellationToken.None));
+            }
+            return facts.ToArray();
+        }
+
+        var first = await AppendQuantityAsync(0, 12m, $"source-{Guid.NewGuid():N}");
+        var a1 = new MetricAggregationCheckpoint(processor, stream, first[^1].Position);
+        await store.CommitAsync(new MetricAggregationCommit(processor, null, a1, first), CancellationToken.None);
+        var second = await AppendQuantityAsync(128, 0m, $"supervisor-publication:{Guid.NewGuid():D}");
+        var a2 = new MetricAggregationCheckpoint(processor, stream, second[^1].Position);
+        await store.CommitAsync(new MetricAggregationCommit(processor, a1, a2, second), CancellationToken.None);
+
+        var requested = shifts.Append(shifts[0]).ToArray();
+        var batch = await store.ReadProductionQuantityShiftCutsAsync(a2, machine, requested);
+        Assert.Equal(requested.Length, batch.Count);
+        for (var i = 0; i < requested.Length; i++)
+        {
+            Assert.Equal(a2, batch[i].AggregationCheckpoint);
+            Assert.Equal(new OperationalMetricPeriodId.Shift(requested[i]), batch[i].PeriodId);
+            if (i != 0 && i != 128 && i != 129)
+                Assert.Empty(batch[i].Sources);
+        }
+        foreach (var i in new[] { 0, 1, 127, 128, 129 })
+        {
+            var single = await store.ReadProductionQuantitySourceCutAsync(a2, machine,
+                new OperationalMetricPeriodId.Shift(requested[i]));
+            Assert.Equal(single.Sources.Count, batch[i].Sources.Count);
+            for (var j = 0; j < single.Sources.Count; j++)
+            {
+                var expected = single.Sources[j];
+                var actual = batch[i].Sources[j];
+                Assert.Equal(expected.Evidence, actual.Evidence);
+                Assert.Equal(expected.ShiftOccurrenceId, actual.ShiftOccurrenceId);
+                Assert.Equal(expected.ProductionDayId, actual.ProductionDayId);
+                Assert.Equal(expected.ContributingPositions.ToArray(), actual.ContributingPositions.ToArray());
+            }
+        }
+        Assert.Equal(12, Assert.Single(batch[0].Sources).Evidence.PartCountIncrement);
+        Assert.Equal(0, Assert.Single(batch[128].Sources).Evidence.PartCountIncrement);
+        var historical = await store.ReadProductionQuantityShiftCutsAsync(a1, machine, [shifts[128], shifts[0]]);
+        Assert.Empty(historical[0].Sources);
+        Assert.Equal(a1, historical[1].AggregationCheckpoint);
+        Assert.Equal(12, Assert.Single(historical[1].Sources).Evidence.PartCountIncrement);
+        Assert.Empty(await store.ReadProductionQuantityShiftCutsAsync(a2, machine, []));
+        await Assert.ThrowsAsync<ArgumentException>(async () =>
+        {
+            _ = await store.ReadProductionQuantityShiftCutsAsync(a2, new MachineId(Guid.NewGuid()), [shifts[0]]);
+        });
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            _ = await store.ReadProductionQuantityShiftCutsAsync(a2, machine, [shifts[0]], cancelled.Token);
+        });
+
+        var rejection = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            _ = await AppendQuantityAsync(128, 1m, $"source-{Guid.NewGuid():N}");
+        });
+        Assert.Contains("Overlapping supervisor and other production quantity evidence", rejection.Message);
+
+        var retainedSingle = await store.ReadProductionQuantitySourceCutAsync(
+            a2, machine, new OperationalMetricPeriodId.Shift(shifts[128]));
+        Assert.Equal(0, Assert.Single(retainedSingle.Sources).Evidence.PartCountIncrement);
+
+        var retained = await store.ReadProductionQuantityShiftCutsAsync(a2, machine, [shifts[128]]);
+        Assert.Equal(0, Assert.Single(Assert.Single(retained).Sources).Evidence.PartCountIncrement);
+
+        foreach (var population in new[] { 1, 10, 25, 50, 100, 129 })
+        {
+            var selectedShifts = shifts.Take(population).ToArray();
+
+            using var singleCounter = new CompletionAuthoritySqlCounter(
+                _fixture.ConnectionString);
+
+            using var batchCounter = new CompletionAuthoritySqlCounter(
+                _fixture.ConnectionString);
+
+            var singleStore = new SqlServerMetricAggregationStore(
+                singleCounter.ConnectionString);
+
+            var batchStore = new SqlServerMetricAggregationStore(
+                batchCounter.ConnectionString);
+
+            var expectedCuts = new List<ProductionQuantitySourceCut>();
+
+            foreach (var selectedShift in selectedShifts)
+            {
+                expectedCuts.Add(
+                    await singleStore.ReadProductionQuantitySourceCutAsync(
+                        a2, machine,
+                        new OperationalMetricPeriodId.Shift(selectedShift)));
+            }
+
+            var actualCuts = await batchStore.ReadProductionQuantityShiftCutsAsync(
+                a2, machine, selectedShifts);
+
+            Assert.Equal(expectedCuts.Count, actualCuts.Count);
+
+            for (var i = 0; i < expectedCuts.Count; i++)
+            {
+                Assert.Equal(
+                    System.Text.Json.JsonSerializer.Serialize(expectedCuts[i]),
+                    System.Text.Json.JsonSerializer.Serialize(actualCuts[i]));
+            }
+
+            var singleExecutions = singleCounter.Executions;
+            var batchExecutions = batchCounter.Executions;
+
+            Assert.NotEmpty(singleExecutions);
+            Assert.NotEmpty(batchExecutions);
+
+            Assert.All(singleExecutions, execution =>
+                Assert.False(execution.Failed));
+
+            Assert.All(batchExecutions, execution =>
+                Assert.False(execution.Failed));
+
+            Assert.Equal(0, singleCounter.PendingCount);
+            Assert.Equal(0, batchCounter.PendingCount);
+            Assert.Null(singleCounter.ListenerError);
+            Assert.Null(batchCounter.ListenerError);
+
+            if (population > 1)
+                Assert.True(batchExecutions.Length < singleExecutions.Length);
+
+            var reduction = 100d *
+                (singleExecutions.Length - batchExecutions.Length) /
+                singleExecutions.Length;
+
+            _output.WriteLine(
+                $"Distinct shift SQL benchmark: Shifts={population} " +
+                $"SingleCommands={singleExecutions.Length} " +
+                $"BatchCommands={batchExecutions.Length} " +
+                $"Reduction={reduction:F2}% " +
+                $"SingleSqlMs={singleExecutions.Sum(x => x.ElapsedMilliseconds):F3} " +
+                $"BatchSqlMs={batchExecutions.Sum(x => x.ElapsedMilliseconds):F3} " +
+                $"EvidenceBearingShifts={actualCuts.Count(x => x.Sources.Count > 0)}");
+        }
+
+
+        // Corrupt only the later quantity fact in this disposable fixture.
+        await using var connection = new SqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync();
+
+        await using var update = connection.CreateCommand();
+        update.CommandText = """
+            UPDATE dbo.MetricInputFact
+            SET MetricValue = @Value
+            WHERE MachineId = @MachineId
+              AND Position = @Position
+              AND MetricValue = @ExpectedValue;
+            """;
+
+        update.Parameters.Add("@MachineId",
+            System.Data.SqlDbType.UniqueIdentifier).Value = machine.Value;
+        update.Parameters.Add("@Position",
+            System.Data.SqlDbType.Decimal).Value = (decimal)second[0].Position.Value;
+        update.Parameters["@Position"].Precision = 20;
+        update.Parameters["@Position"].Scale = 0;
+
+        var value = update.Parameters.Add("@Value",
+            System.Data.SqlDbType.NVarChar, 64);
+        var expectedValueParameter = update.Parameters.Add("@ExpectedValue",
+            System.Data.SqlDbType.NVarChar, 64);
+
+        foreach (var invalid in new[] { "-1", "0.5", "2147483648" })
+        {
+            value.Value = invalid;
+            expectedValueParameter.Value = "0";
+
+            Assert.Equal(1, await update.ExecuteNonQueryAsync());
+
+            try
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                {
+                    _ = await store.ReadProductionQuantitySourceCutAsync(
+                        a2, machine, new OperationalMetricPeriodId.Shift(shifts[128]));
+                });
+
+                await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                {
+                    _ = await store.ReadProductionQuantityShiftCutsAsync(
+                        a2, machine, [shifts[0], shifts[128]]);
+                });
+
+                var earlier = await store.ReadProductionQuantityShiftCutsAsync(
+                    a1, machine, [shifts[0], shifts[128]]);
+
+                Assert.Equal(12, Assert.Single(earlier[0].Sources).Evidence.PartCountIncrement);
+                Assert.Empty(earlier[1].Sources);
+
+                var unaffected = await store.ReadProductionQuantityShiftCutsAsync(
+                    a2, machine, [shifts[0]]);
+
+                Assert.Equal(12, Assert.Single(Assert.Single(unaffected).Sources).Evidence.PartCountIncrement);
+            }
+            finally
+            {
+                value.Value = "0";
+                expectedValueParameter.Value = invalid;
+                Assert.Equal(1, await update.ExecuteNonQueryAsync());
+            }
+
+            var restored = await store.ReadProductionQuantityShiftCutsAsync(
+                a2, machine, [shifts[0], shifts[128]]);
+
+            Assert.Equal(12, Assert.Single(restored[0].Sources).Evidence.PartCountIncrement);
+            Assert.Equal(0, Assert.Single(restored[1].Sources).Evidence.PartCountIncrement);
+        }
+    }
+
+    [Fact]
     public async Task AggregationPublicationTransactionCreatesFkBackedEmptyReferenceTimeCut()
     {
         var machineId = new MachineId(Guid.NewGuid());

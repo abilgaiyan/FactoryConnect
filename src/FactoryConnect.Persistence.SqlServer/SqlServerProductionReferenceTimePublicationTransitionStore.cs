@@ -337,6 +337,55 @@ public sealed class SqlServerProductionReferenceTimePublicationTransitionStore
             cancellationToken);
     }
 
+    internal async Task<IReadOnlyList<ProductionReferenceTimePublicationTransition?>> ReadManyAsync(
+        MetricAggregationProcessorId processorId,
+        IReadOnlyList<MetricInputPosition> targets,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(processorId);
+        ArgumentNullException.ThrowIfNull(targets);
+        cancellationToken.ThrowIfCancellationRequested();
+        var requested = targets.ToArray();
+        if (requested.Length == 0)
+            return [];
+        foreach (var target in requested)
+            ArgumentNullException.ThrowIfNull(target);
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        var processorRowId = await ReadProcessorRowIdAsync(connection, null, processorId, cancellationToken);
+        var found = new Dictionary<MetricInputPosition, ProductionReferenceTimePublicationTransition>();
+        foreach (var batch in requested.Distinct().Chunk(128))
+        {
+            await using var command = connection.CreateCommand();
+            command.Parameters.Add("@Processor", SqlDbType.BigInt).Value = processorRowId;
+            var names = new string[batch.Length];
+            for (var i = 0; i < batch.Length; i++)
+            {
+                names[i] = "@Target" + i;
+                command.Parameters.Add(SqlServerUInt64.CreateParameter(names[i], batch[i].Value));
+            }
+            command.CommandText = """
+                SELECT ExpectedPreviousMetricAggregationPosition,
+                       ProductionStandardAuthorityRevision,
+                       StartingProductionReferenceTimeRevision,
+                       State,
+                       FinalProductionReferenceTimeRevision,
+                       TargetMetricAggregationPosition
+                FROM dbo.ProductionReferenceTimePublicationTransition
+                WHERE MetricAggregationProcessorRowId = @Processor
+                  AND TargetMetricAggregationPosition IN (
+                """ + string.Join(", ", names) + ");";
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var target = new MetricInputPosition(checked((ulong)reader.GetDecimal(5)));
+                found.Add(target, MaterializeTransition(reader, processorId, target));
+            }
+        }
+        return requested.Select(target => found.GetValueOrDefault(target)).ToArray();
+    }
+
     private static void ValidatePrevious(MetricInputPosition target, MetricInputPosition? previous)
     {
         if (previous is not null && previous >= target)
@@ -626,6 +675,12 @@ public sealed class SqlServerProductionReferenceTimePublicationTransitionStore
             return null;
         }
 
+        return MaterializeTransition(reader, processorId, target);
+    }
+
+    private static ProductionReferenceTimePublicationTransition MaterializeTransition(
+        SqlDataReader reader, MetricAggregationProcessorId processorId, MetricInputPosition target)
+    {
         MetricInputPosition? previous = reader.IsDBNull(0)
             ? null
             : new MetricInputPosition(checked((ulong)reader.GetDecimal(0)));

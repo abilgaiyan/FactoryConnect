@@ -292,12 +292,34 @@ internal sealed partial class SqlServerMetricAggregationStore
         MetricInputPosition? previousQuantityPosition = null,
         ShiftOccurrenceId? exactShift = null,
         Func<PositionedMetricInputFact, bool>? retainInput = null,
-        ProductionDayId? exactDay = null)
+        ProductionDayId? exactDay = null,
+        ShiftOccurrenceId[]? exactShifts = null)
     {
+        if (exactShifts is not null && (exactShift is not null || exactDay is not null ||
+            exactShifts.Length > 128))
+            throw new ArgumentException("Invalid exact shift batch.", nameof(exactShifts));
+        if (exactShifts is { Length: 0 })
+            return [];
+        cancellationToken.ThrowIfCancellationRequested();
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         // Bound each SQL result and sort grant; preserve the exact immutable revision cut.
         const int batchSize = 2048;
+        var shiftPredicates = new List<string>();
+        if (exactShifts is not null)
+        {
+            for (var i = 0; i < exactShifts.Length; i++)
+            {
+                var item = exactShifts[i];
+                var suffix = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                shiftPredicates.Add($"(f.OccurrenceSiteId = @BSite{suffix} AND f.OccurrenceShiftScheduleAssignmentId = @BAssignment{suffix} AND f.OccurrenceShiftId = @BShift{suffix} AND f.OccurrenceStartsAtUtc = @BStart{suffix} AND f.OccurrenceEndsAtUtc = @BEnd{suffix})");
+                command.Parameters.Add("@BSite" + suffix, SqlDbType.NVarChar, -1).Value = item.SiteId.Value;
+                command.Parameters.Add("@BAssignment" + suffix, SqlDbType.NVarChar, -1).Value = item.ShiftScheduleAssignmentId.Value;
+                command.Parameters.Add("@BShift" + suffix, SqlDbType.NVarChar, -1).Value = item.ShiftId.Value;
+                command.Parameters.Add("@BStart" + suffix, SqlDbType.DateTimeOffset).Value = item.StartsAtUtc;
+                command.Parameters.Add("@BEnd" + suffix, SqlDbType.DateTimeOffset).Value = item.EndsAtUtc;
+            }
+        }
         command.CommandText =
             "SELECT TOP (@BatchSize) s.MachineId, s.StreamKey, f.Position, f.FactId, f.MetricInputKey, " +
             "f.MetricValue, f.Unit, f.StartsAtUtc, f.EndsAtUtc, f.CompanyId, f.SiteId, " +
@@ -332,6 +354,7 @@ internal sealed partial class SqlServerMetricAggregationStore
                 "AND f.OccurrenceEndsAtUtc = @ShiftEnd ") +
             (exactDay is null ? "" :
                 "AND f.ProductionDaySiteId = @DaySite AND f.ProductionBusinessDate = @DayDate ") +
+            (shiftPredicates.Count == 0 ? "" : "AND (" + string.Join(" OR ", shiftPredicates) + ") ") +
             "ORDER BY c.Position ASC;";
         if (exactDay is { } day)
         {

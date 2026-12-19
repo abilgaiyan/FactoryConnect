@@ -29,8 +29,25 @@ internal static class SqlContainmentHistoricalContributionReader
         SqlConnection connection, SqlTransaction transaction, MetricAggregationCheckpoint cut,
         CancellationToken cancellationToken)
     {
+        var inputs = await ReadRangeAsync(connection, transaction, cut, 0, cancellationToken);
+        using var aggregationTiming = OperationalMetricReportingDiagnostics.Source.StartActivity("historical.aggregate");
+        MetricAggregateContributionSet aggregates;
+        try { aggregates = MetricInputContributionAggregator.Aggregate(cut.StreamId, inputs); }
+        catch (Exception error) when (error is ArgumentException or InvalidDataException or OverflowException)
+        { throw new ContainmentHistoricalIntegrityException("Conflicting historical contribution membership.", error); }
+        aggregationTiming?.SetTag("input.count", inputs.Count);
+        aggregationTiming?.SetTag("stage.completed", true);
+        return new(inputs, aggregates);
+    }
+
+    // The caller may reuse a lower prefix only within the same stable, read-only authority scope.
+    internal static async Task<IReadOnlyList<PositionedMetricInputFact>> ReadRangeAsync(
+        SqlConnection connection, SqlTransaction transaction, MetricAggregationCheckpoint cut,
+        ulong afterPosition, CancellationToken cancellationToken)
+    {
         RequireStableTransaction(connection, transaction);
         ArgumentNullException.ThrowIfNull(cut);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(afterPosition, cut.Position.Value);
         cancellationToken.ThrowIfCancellationRequested();
         using var historicalTiming = OperationalMetricReportingDiagnostics.Source.StartActivity("historical.read.validate");
         historicalTiming?.SetTag("processor.id", cut.ProcessorId.Value);
@@ -88,9 +105,12 @@ internal static class SqlContainmentHistoricalContributionReader
             "LEFT LOOP JOIN dbo.MetricInputFact f WITH (INDEX(PK_MetricInputFact), FORCESEEK) ON f.MetricInputFactRowId = c.MetricInputFactRowId AND f.MetricInputStreamRowId = c.MetricInputStreamRowId AND f.Position = c.Position " +
             "LEFT LOOP JOIN dbo.MetricInputStream s ON s.MetricInputStreamRowId = f.MetricInputStreamRowId " +
             "WHERE c.MetricAggregationProcessorRowId = @ProcessorRowId " +
+            (afterPosition == 0 ? "" : "AND c.Position > @AfterPosition ") +
             "AND c.Position <= @ThroughPosition " +
             "ORDER BY c.Position ASC OPTION (FORCE ORDER, MAXDOP 1);";
         Bind(command, processorRowId, streamRowId, cut);
+        if (afterPosition != 0) command.Parameters.Add(SqlServerUInt64.CreateParameter("@AfterPosition", afterPosition));
+        historicalTiming?.SetTag("historical.after.position", afterPosition.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var inputs = new List<PositionedMetricInputFact>();
         using var sqlTiming = OperationalMetricReportingDiagnostics.Source.StartActivity("historical.sql.execute");
         await using var rows = await command.ExecuteReaderAsync(cancellationToken);
@@ -104,7 +124,7 @@ internal static class SqlContainmentHistoricalContributionReader
                 if (rows.IsDBNull(0))
                     throw new ContainmentHistoricalIntegrityException("An incorporated contribution has no matching fact/stream.");
                 var input = SqlServerMetricAggregationStore.MaterializeHistoricalInput(rows);
-                if (input.Position.Value == 0 || input.Position > cut.Position || input.StreamId != cut.StreamId ||
+                if (input.Position.Value <= afterPosition || input.Position > cut.Position || input.StreamId != cut.StreamId ||
                     rows.GetDecimal(rows.FieldCount - 2) != (decimal)input.Position.Value ||
                     rows.GetInt64(rows.FieldCount - 1) != streamRowId)
                     throw new ContainmentHistoricalIntegrityException("Contribution contradicts its historical cut.");
@@ -118,15 +138,8 @@ internal static class SqlContainmentHistoricalContributionReader
         rowsTiming?.SetTag("input.count", inputs.Count);
         rowsTiming?.SetTag("stage.completed", true);
         rowsTiming?.Dispose();
-        using var aggregationTiming = OperationalMetricReportingDiagnostics.Source.StartActivity("historical.aggregate");
-        MetricAggregateContributionSet aggregates;
-        try { aggregates = MetricInputContributionAggregator.Aggregate(cut.StreamId, inputs); }
-        catch (Exception error) when (error is ArgumentException or InvalidDataException or OverflowException)
-        { throw new ContainmentHistoricalIntegrityException("Conflicting historical contribution membership.", error); }
-        aggregationTiming?.SetTag("input.count", inputs.Count);
-        aggregationTiming?.SetTag("stage.completed", true);
         historicalTiming?.SetTag("stage.completed", true);
-        return new(inputs.AsReadOnly(), aggregates);
+        return inputs.AsReadOnly();
     }
 
     private static void Bind(SqlCommand command, long processor, long stream, MetricAggregationCheckpoint cut)

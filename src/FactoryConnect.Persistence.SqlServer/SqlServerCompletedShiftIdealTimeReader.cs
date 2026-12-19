@@ -66,8 +66,22 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         var published = await new SqlServerProductionReferenceTimeOutcomeStore(connectionString)
             .ReadAtRevisionAsync(checkpoint.ProcessorId, revision, cancellationToken, [quantity.Id]);
         if (published.Count != 1) return null;
-        var outcome = published[0].Resolution;
-        if (outcome.Status != ProductionReferenceTimeResolutionStatus.Resolved ||
+        if (!MatchesOutcome(proof, occurrence, published[0])) return null;
+
+        // The current completion can change while reading the immutable paired cut.
+        if (!await StillCurrentAsync(proof.Completion, machineId, occurrence, cancellationToken))
+            return null;
+        return new ReferenceTimeEvidence(proof.Completion, source.ProductionDayId,
+            new ProductionReferenceTimePublicationCut(checkpoint, revision));
+    }
+
+    private static bool MatchesOutcome(QuantityProof proof, ShiftOccurrenceId occurrence,
+        PublishedProductionReferenceTimeOutcome published)
+    {
+        var source = proof.Source;
+        var quantity = source.Evidence;
+        var outcome = published.Resolution;
+        return !(outcome.Status != ProductionReferenceTimeResolutionStatus.Resolved ||
             outcome.SourceQuantityEvidenceId != quantity.Id ||
             outcome.CompanyId != quantity.CompanyId || outcome.SiteId != quantity.SiteId ||
             outcome.MachineId != quantity.MachineId || outcome.PartId != quantity.PartId ||
@@ -76,14 +90,96 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
             outcome.ProducedUnits != quantity.PartCountIncrement ||
             outcome.SelectedStandardVersionId != quantity.Id.Value ||
             outcome.SelectedStandardSourceReference != quantity.Id.Value ||
-            outcome.IdealDurationSeconds != proof.Completion.IdealProductionSeconds)
-            return null;
+            outcome.IdealDurationSeconds != proof.Completion.IdealProductionSeconds);
+    }
 
-        // The current completion can change while reading the immutable paired cut.
-        if (!await StillCurrentAsync(proof.Completion, machineId, occurrence, cancellationToken))
-            return null;
-        return new ReferenceTimeEvidence(proof.Completion, source.ProductionDayId,
-            new ProductionReferenceTimePublicationCut(checkpoint, revision));
+    internal sealed record ReferenceTimeRequest(MetricAggregationCheckpoint Checkpoint,
+        MachineId Machine, ShiftOccurrenceId Occurrence);
+
+    internal Task<IReadOnlyList<ReferenceTimeEvidence?>> ReadAtReferenceTimeCutsAsync(
+        IReadOnlyList<ReferenceTimeRequest> requests, CancellationToken cancellationToken = default)
+        => ReadAtReferenceTimeCutsAsync(requests, null, cancellationToken);
+
+    internal async Task<IReadOnlyList<ReferenceTimeEvidence?>> ReadAtReferenceTimeCutsAsync(
+        IReadOnlyList<ReferenceTimeRequest> requests,
+        Func<int, CancellationToken, Task>? beforeRevalidation,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        cancellationToken.ThrowIfCancellationRequested();
+        var results = new ReferenceTimeEvidence?[requests.Count];
+        var proofs = new QuantityProof?[requests.Count];
+        var revisions = new ProductionReferenceTimeAuthorityRevision?[requests.Count];
+        foreach (var request in requests)
+        {
+            ArgumentNullException.ThrowIfNull(request.Checkpoint);
+            ArgumentNullException.ThrowIfNull(request.Occurrence);
+            if (request.Checkpoint.StreamId.MachineId != request.Machine)
+                throw new ArgumentException("Source-cut machine must match the aggregation checkpoint stream machine.", nameof(requests));
+        }
+        IReadOnlyList<Evidence?> frozen;
+        using (OperationalMetricReportingDiagnostics.Source.StartActivity("completion.frozen.read"))
+        {
+            frozen = await ReadForShiftsAsync(requests.Select(r => (r.Machine, r.Occurrence)).ToArray(), cancellationToken);
+        }
+        var inventory = new SqlServerMetricAggregationStore(connectionString);
+        var indices = Enumerable.Range(0, requests.Count).Where(i => frozen[i] is not null).ToArray();
+        using (OperationalMetricReportingDiagnostics.Source.StartActivity("completion.quantity.read"))
+        {
+            foreach (var group in indices.GroupBy(i => (requests[i].Checkpoint, requests[i].Machine)))
+            {
+                var members = group.ToArray();
+                var cuts = await inventory.ReadProductionQuantityShiftCutsAsync(group.Key.Checkpoint, group.Key.Machine,
+                    members.Select(i => requests[i].Occurrence).ToArray(), cancellationToken);
+                for (var j = 0; j < members.Length; j++)
+                {
+                    var i = members[j];
+                    proofs[i] = MatchQuantity(frozen[i]!, requests[i].Machine, requests[i].Occurrence, cuts[j]);
+                }
+            }
+        }
+        var transitions = new SqlServerProductionReferenceTimePublicationTransitionStore(connectionString);
+        using (OperationalMetricReportingDiagnostics.Source.StartActivity("completion.transition.read"))
+        {
+            foreach (var group in indices.Where(i => proofs[i] is not null).GroupBy(i => requests[i].Checkpoint.ProcessorId))
+            {
+                var members = group.ToArray();
+                var cuts = await transitions.ReadManyAsync(group.Key,
+                    members.Select(i => requests[i].Checkpoint.Position).ToArray(), cancellationToken);
+                for (var j = 0; j < members.Length; j++)
+                    if (cuts[j] is { IsCompleted: true, CompletedReferenceTimeRevision: { } revision } && revision.Value != 0)
+                        revisions[members[j]] = revision;
+            }
+        }
+        var eligible = indices.Where(i => revisions[i] is not null).ToArray();
+        IReadOnlyList<PublishedProductionReferenceTimeOutcome?> outcomes;
+        using (OperationalMetricReportingDiagnostics.Source.StartActivity("completion.outcome.read"))
+        {
+            outcomes = await new SqlServerProductionReferenceTimeOutcomeStore(connectionString).ReadManyAsync(
+                eligible.Select(i => new SqlServerProductionReferenceTimeOutcomeStore.OutcomeRequest(
+                    requests[i].Checkpoint.ProcessorId, (revisions[i] ?? throw new InvalidOperationException("Missing qualified reference-time revision.")), proofs[i]!.Source.Evidence.Id)).ToArray(), cancellationToken);
+        }
+        var matched = eligible.Where((i, j) => outcomes[j] is { } outcome &&
+            MatchesOutcome(proofs[i]!, requests[i].Occurrence, outcome)).ToArray();
+        // Optional per-call synchronization seam for deterministic integration testing.
+        if (beforeRevalidation is not null)
+            await beforeRevalidation(matched.Length, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        IReadOnlyList<Evidence?> current;
+        using (OperationalMetricReportingDiagnostics.Source.StartActivity("completion.revalidation.read"))
+        {
+            current = await ReadForShiftsAsync(matched.Select(i => (requests[i].Machine, requests[i].Occurrence)).ToArray(), cancellationToken);
+        }
+        for (var j = 0; j < matched.Length; j++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var i = matched[j];
+            var proof = proofs[i]!;
+            if (proof.Completion == current[j])
+                results[i] = new ReferenceTimeEvidence(proof.Completion, proof.Source.ProductionDayId,
+                    new ProductionReferenceTimePublicationCut(requests[i].Checkpoint, (revisions[i] ?? throw new InvalidOperationException("Missing qualified reference-time revision."))));
+        }
+        return results;
     }
 
     private sealed record QuantityProof(Evidence Completion, ProductionQuantitySourceEntry Source);
@@ -101,6 +197,12 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         if (frozen is null) return null;
         var cut = await new SqlServerProductionQuantitySourceInventoryReader(connectionString)
             .ReadAsync(checkpoint, machineId, occurrence, cancellationToken);
+        return MatchQuantity(frozen, machineId, occurrence, cut);
+    }
+
+    private static QuantityProof? MatchQuantity(Evidence frozen, MachineId machineId,
+        ShiftOccurrenceId occurrence, ProductionQuantitySourceCut cut)
+    {
         if (cut.Sources.Count != 1) return null;
         var source = cut.Sources[0];
         var quantity = source.Evidence;
@@ -121,14 +223,70 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         frozen == await ReadForShiftAsync(machineId.Value, occurrence.ShiftScheduleAssignmentId.Value,
             occurrence.ShiftId.Value, occurrence.StartsAtUtc, occurrence.EndsAtUtc, cancellationToken);
 
-    private sealed record ShiftScope(Guid MachineId, string AssignmentId, string ShiftId, DateTimeOffset Starts, DateTimeOffset Ends);
-
-    private async Task<Evidence?> ReadCoreAsync(Guid? publicationId, ShiftScope? scope, CancellationToken cancellationToken)
+    /// <summary>Read current frozen completion evidence in input order, including missing and duplicate requests.</summary>
+    public async Task<IReadOnlyList<Evidence?>> ReadForShiftsAsync(
+        IReadOnlyList<(MachineId Machine, ShiftOccurrenceId Occurrence)> requests,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(requests);
+        cancellationToken.ThrowIfCancellationRequested();
+        var results = new Evidence?[requests.Count];
+        if (requests.Count == 0) return results;
+        foreach (var (machine, occurrence) in requests)
+        {
+            ArgumentNullException.ThrowIfNull(occurrence);
+            if (machine.Value == Guid.Empty || string.IsNullOrWhiteSpace(occurrence.ShiftScheduleAssignmentId.Value) ||
+                occurrence.ShiftScheduleAssignmentId.Value.Length > 200 || string.IsNullOrWhiteSpace(occurrence.ShiftId.Value) ||
+                occurrence.ShiftId.Value.Length > 200 || occurrence.StartsAtUtc.Offset != TimeSpan.Zero ||
+                occurrence.EndsAtUtc.Offset != TimeSpan.Zero || occurrence.EndsAtUtc <= occurrence.StartsAtUtc)
+                throw new ArgumentException("Invalid exact shift occurrence.", nameof(requests));
+        }
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
+        for (var offset = 0; offset < requests.Count; offset += 128)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var count = Math.Min(128, requests.Count - offset);
+            await using var command = connection.CreateCommand();
+            command.Parameters.Add("@supervisorAuthority", SqlDbType.NVarChar, 200).Value = SqlServerSupervisorAuthoritativePublicationWriter.Authority;
+            var rows = new string[count];
+            for (var i = 0; i < count; i++)
+            {
+                var (machine, occurrence) = requests[offset + i];
+                rows[i] = $"({i}, @machine{i}, @assignment{i}, @shift{i}, @starts{i}, @ends{i})";
+                command.Parameters.Add($"@machine{i}", SqlDbType.UniqueIdentifier).Value = machine.Value;
+                command.Parameters.Add($"@assignment{i}", SqlDbType.NVarChar, 200).Value = occurrence.ShiftScheduleAssignmentId.Value;
+                command.Parameters.Add($"@shift{i}", SqlDbType.NVarChar, 200).Value = occurrence.ShiftId.Value;
+                command.Parameters.Add($"@starts{i}", SqlDbType.DateTimeOffset).Value = occurrence.StartsAtUtc;
+                command.Parameters.Add($"@ends{i}", SqlDbType.DateTimeOffset).Value = occurrence.EndsAtUtc;
+            }
+            var scoped = CompletionSelect.TrimEnd().TrimEnd(';')
+                .Replace("@publication IS NOT NULL", "1 = 0", StringComparison.Ordinal)
+                .Replace("p.PublicationId = @publication", "1 = 0", StringComparison.Ordinal)
+                .Replace("@publication IS NULL", "1 = 1", StringComparison.Ordinal)
+                .Replace("@machine", "req.Machine", StringComparison.Ordinal)
+                .Replace("@assignment", "req.Assignment", StringComparison.Ordinal)
+                .Replace("@shift", "req.ShiftKey", StringComparison.Ordinal)
+                .Replace("@starts", "req.Starts", StringComparison.Ordinal)
+                .Replace("@ends", "req.Ends", StringComparison.Ordinal);
+            command.CommandText = "SELECT evidence.*, req.Ordinal FROM (VALUES " + string.Join(", ", rows) +
+                ") req(Ordinal, Machine, Assignment, ShiftKey, Starts, Ends) CROSS APPLY (" + scoped + ") evidence;";
+            var seen = new bool[count];
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var index = reader.GetInt32(9);
+                if (index < 0 || index >= count) throw new InvalidDataException("Invalid completion batch ordinal.");
+                results[offset + index] = seen[index] ? null : MaterializeEvidence(reader);
+                seen[index] = true;
+            }
+        }
+        return results;
+    }
+
+    private sealed record ShiftScope(Guid MachineId, string AssignmentId, string ShiftId, DateTimeOffset Starts, DateTimeOffset Ends);
+
+    private const string CompletionSelect = """
             SELECT h.CompletionRevisionId, p.AcceptedProducedQuantity, s.IdealCycleSeconds, s.GoodQuantity, s.RejectedQuantity, p.PublicationId,
                 p.ProductionOrder, p.PartNumber, p.Operation
             FROM dbo.SupervisorAcceptedShiftProduction p
@@ -191,6 +349,13 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
                     AND newer.ShiftId = h.ShiftId AND newer.ShiftStartsAtUtc = h.ShiftStartsAtUtc
                     AND newer.ShiftEndsAtUtc = h.ShiftEndsAtUtc AND newer.RevisionNumber > h.RevisionNumber);
             """;
+
+    private async Task<Evidence?> ReadCoreAsync(Guid? publicationId, ShiftScope? scope, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = CompletionSelect;
         command.Parameters.Add("@supervisorAuthority", SqlDbType.NVarChar, 200).Value = SqlServerSupervisorAuthoritativePublicationWriter.Authority;
         command.Parameters.Add("@publication", SqlDbType.UniqueIdentifier).Value = (object?)publicationId ?? DBNull.Value;
         command.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = (object?)scope?.MachineId ?? DBNull.Value;
@@ -200,6 +365,12 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         command.Parameters.Add("@ends", SqlDbType.DateTimeOffset).Value = (object?)scope?.Ends ?? DBNull.Value;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return null;
+        var evidence = MaterializeEvidence(reader);
+        return await reader.ReadAsync(cancellationToken) ? null : evidence;
+    }
+
+    private static Evidence? MaterializeEvidence(SqlDataReader reader)
+    {
         var completion = reader.GetGuid(0);
         var quantity = reader.GetInt64(1);
         var sqlCycle = reader.GetSqlDecimal(2);
@@ -213,7 +384,6 @@ public sealed class SqlServerCompletedShiftIdealTimeReader(string connectionStri
         var productionOrder = reader.GetString(6);
         var partNumber = reader.GetString(7);
         var operation = reader.GetString(8);
-        if (await reader.ReadAsync(cancellationToken)) return null;
         if (quantity < 0 || cycle <= 0 || good < 0 || rejected < 0 || good > quantity || rejected != quantity - good) return null;
         // SQL decimal(38,12) and bigint can exceed the CLR decimal product range.
         if (quantity != 0 && cycle > decimal.MaxValue / quantity) return null;

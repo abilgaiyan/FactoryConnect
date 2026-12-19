@@ -2,22 +2,23 @@ using FactoryConnect.Abstractions;
 
 namespace FactoryConnect.Core.Metrics;
 
-public sealed class AvailabilityLossEvidenceReader(IOperationalMetricReportReader reader)
+public sealed class AvailabilityLossEvidenceReader(IOperationalMetricReportReader reader,
+    IAggregateOeePublishedEvidenceReader? publishedEvidence = null)
 {
     public async ValueTask<AvailabilityLossOperands?> ReadAsync(
         ShiftOperationalMetricReport report, CancellationToken cancellationToken) =>
         Materialize(await HistoricalRatioEvidenceReader.ReadAsync(reader, report,
-            BuiltInOperationalMetricDefinitions.AvailabilityId, cancellationToken).ConfigureAwait(false));
+            BuiltInOperationalMetricDefinitions.AvailabilityId, cancellationToken, publishedEvidence).ConfigureAwait(false));
 
     public async ValueTask<IReadOnlyList<AvailabilityLossOperands?>> ReadManyAsync(
         IReadOnlyList<ShiftOperationalMetricReport?> reports, CancellationToken cancellationToken)
     {
         var details = await HistoricalRatioEvidenceReader.ReadManyAsync(reader, reports,
-            BuiltInOperationalMetricDefinitions.AvailabilityId, cancellationToken).ConfigureAwait(false);
+            BuiltInOperationalMetricDefinitions.AvailabilityId, cancellationToken, publishedEvidence).ConfigureAwait(false);
         return details.Select(Materialize).ToArray();
     }
 
-    private static AvailabilityLossOperands? Materialize(OperationalMetricReportDetail? detail)
+    private static AvailabilityLossOperands? Materialize(AggregateOeeMetricEvidence? detail)
     {
         if (detail is null) return null;
         var zeroDenominator = detail.Status != OperationalMetricEvaluationStatus.Calculated;
