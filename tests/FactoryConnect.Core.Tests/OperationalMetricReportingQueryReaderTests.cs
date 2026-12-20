@@ -150,6 +150,199 @@ public sealed class OperationalMetricReportingQueryReaderTests
             CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task ContinuationTokenRejectsChangedUnpartitionedSelection(
+        bool original, bool changed)
+    {
+        var fixture = CreateFixture();
+        var day = new DateOnly(2026, 8, 29);
+
+        await fixture.SeedAsync(
+            QueryFixture.Projection(fixture.SourceA, day, "Availability", "1.0", 0.7m),
+            QueryFixture.Projection(fixture.SourceA, day, "OEE", "1.0", 0.6m));
+
+        var first = await fixture.Reader.ReadAsync(
+            fixture.Query(day, day.AddDays(1), 1,
+                context: new OperationalMetricContextFilter
+                {
+                    UnpartitionedOnly = original,
+                }),
+            CancellationToken.None);
+
+        Assert.NotNull(first.ContinuationToken);
+
+        var provider = new CountingProvider([]);
+        var reader = new OperationalMetricReportingQueryReader(provider);
+
+        var exception = await Assert.ThrowsAnyAsync<ArgumentException>(
+            async () => await reader.ReadAsync(
+                fixture.Query(day, day.AddDays(1), 1,
+                    first.ContinuationToken,
+                    context: new OperationalMetricContextFilter
+                    {
+                        UnpartitionedOnly = changed,
+                    }),
+                CancellationToken.None));
+
+        Assert.True(OperationalMetricReportingQueryFailureClassifier.TryClassify(
+            exception, out var failure));
+        Assert.Equal(
+            OperationalMetricReportingQueryFailure.IncompatibleContinuationToken,
+            failure);
+        Assert.Equal(0, provider.ReadCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ContinuationTokenAcceptsUnchangedUnpartitionedSelection(
+        bool unpartitionedOnly)
+    {
+        var fixture = CreateFixture();
+        var day = new DateOnly(2026, 8, 29);
+
+        await fixture.SeedAsync(
+            QueryFixture.Projection(fixture.SourceA, day, "Availability", "1.0", 0.7m),
+            QueryFixture.Projection(fixture.SourceA, day, "OEE", "1.0", 0.6m));
+
+        var first = await fixture.Reader.ReadAsync(
+            fixture.Query(day, day.AddDays(1), 1,
+                context: new OperationalMetricContextFilter
+                {
+                    UnpartitionedOnly = unpartitionedOnly,
+                }),
+            CancellationToken.None);
+
+        Assert.NotNull(first.ContinuationToken);
+
+        var second = await fixture.Reader.ReadAsync(
+            fixture.Query(day, day.AddDays(1), 2,
+                first.ContinuationToken,
+                context: new OperationalMetricContextFilter
+                {
+                    UnpartitionedOnly = unpartitionedOnly,
+                }),
+            CancellationToken.None);
+
+        Assert.Single(second.Items);
+        Assert.Null(second.ContinuationToken);
+        Assert.NotEqual(first.Items[0].Key, second.Items[0].Key);
+    }
+
+    [Fact]
+    public async Task ShiftContinuationTokenRejectsChangedUnpartitionedSelection()
+    {
+        var fixture = CreateFixture();
+        var start = new DateTimeOffset(
+            2026, 8, 29, 0, 0, 0, TimeSpan.Zero);
+
+        await fixture.SeedAsync(
+            QueryFixture.ShiftProjection(fixture.SourceA, start, "schedule-a"),
+            QueryFixture.ShiftProjection(fixture.SourceA, start, "schedule-b"));
+
+        ShiftOperationalMetricReportQuery Query(
+            bool unpartitionedOnly,
+            ReportingContinuationToken? token = null) => new(
+                new OperationalMetricReportingSourceSelection([fixture.SourceA]),
+                start,
+                start.AddHours(8),
+                null,
+                new OperationalMetricContextFilter
+                {
+                    UnpartitionedOnly = unpartitionedOnly,
+                },
+                null,
+                OperationalMetricReportOrder.PeriodAscending,
+                new ReportingPageRequest(1, token));
+
+        var first = await fixture.Reader.ReadAsync(
+            Query(true), CancellationToken.None);
+
+        Assert.NotNull(first.ContinuationToken);
+
+        var second = await fixture.Reader.ReadAsync(
+            Query(true, first.ContinuationToken),
+            CancellationToken.None);
+
+        Assert.Single(second.Items);
+        Assert.Null(second.ContinuationToken);
+        Assert.NotEqual(first.Items[0].Key, second.Items[0].Key);
+
+        var provider = new CountingProvider([]);
+        var reader = new OperationalMetricReportingQueryReader(provider);
+
+        var exception = await Assert.ThrowsAnyAsync<ArgumentException>(
+            async () => await reader.ReadAsync(
+                Query(false, first.ContinuationToken),
+                CancellationToken.None));
+
+        Assert.True(OperationalMetricReportingQueryFailureClassifier.TryClassify(
+            exception, out var failure));
+        Assert.Equal(
+            OperationalMetricReportingQueryFailure.IncompatibleContinuationToken,
+            failure);
+        Assert.Equal(0, provider.ReadCount);
+    }
+
+    [Fact]
+    public async Task LegacyVersionOneCursorFailsBeforeProviderRead()
+    {
+        var fixture = CreateFixture();
+        var day = new DateOnly(2026, 8, 29);
+
+        await fixture.SeedAsync(
+            QueryFixture.Projection(fixture.SourceA, day, "Availability", "1.0", 0.7m),
+            QueryFixture.Projection(fixture.SourceA, day, "OEE", "1.0", 0.6m));
+
+        var first = await fixture.Reader.ReadAsync(
+            fixture.Query(day, day.AddDays(1), 1),
+            CancellationToken.None);
+
+        Assert.NotNull(first.ContinuationToken);
+
+        var encoded = first.ContinuationToken.Value
+            .Replace('-', '+')
+            .Replace('_', '/');
+
+        encoded = encoded.PadRight(
+            (encoded.Length + 3) / 4 * 4, '=');
+
+        var payload = System.Text.Json.Nodes.JsonNode.Parse(
+            Convert.FromBase64String(encoded));
+
+        Assert.NotNull(payload);
+        Assert.Equal(2, payload["Version"]!.GetValue<int>());
+
+        payload["Version"] = 1;
+
+        var legacyToken = new ReportingContinuationToken(
+            Convert.ToBase64String(
+                System.Text.Encoding.UTF8.GetBytes(
+                    payload.ToJsonString()))
+                .TrimEnd('=')
+                .Replace('+', '-')
+                .Replace('/', '_'));
+
+        var provider = new CountingProvider([]);
+        var reader = new OperationalMetricReportingQueryReader(provider);
+
+        var exception = await Assert.ThrowsAnyAsync<ArgumentException>(
+            async () => await reader.ReadAsync(
+                fixture.Query(day, day.AddDays(1), 1, legacyToken),
+                CancellationToken.None));
+
+        Assert.True(OperationalMetricReportingQueryFailureClassifier.TryClassify(
+            exception, out var failure));
+
+        Assert.Equal(
+            OperationalMetricReportingQueryFailure.MalformedContinuationToken,
+            failure);
+
+        Assert.Equal(0, provider.ReadCount);
+    }
+
     [Fact]
     public async Task MalformedContinuationTokenFailsBeforeProviderRead()
     {

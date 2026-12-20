@@ -94,7 +94,7 @@ public sealed class OperationalMetricReportingQueryReader :
 
 internal static class OperationalMetricReportingCursor
 {
-    private const int CurrentVersion = 1;
+    private const int CurrentVersion = 2;
 
     public static ReportingContinuationToken Encode(
         OperationalMetricReportQuery query,
@@ -194,6 +194,7 @@ internal static class OperationalMetricReportingCursor
         }
 
         Append(value, "metrics-end");
+        Append(value, query.Context?.UnpartitionedOnly == true ? "1" : "0");
         Append(value, query.Context?.ProductionOrderId?.Value);
         Append(value, query.Context?.OperationId?.Value);
         Append(value, query.Context?.PartId?.Value);
