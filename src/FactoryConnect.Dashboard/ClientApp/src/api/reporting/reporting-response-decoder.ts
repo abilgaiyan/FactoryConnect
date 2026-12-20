@@ -1,4 +1,5 @@
 import type {
+  HistoricalProductionReport,
   OperationalMetricPage,
   ProductionDayShiftPage,
   ReportingProblemDetails,
@@ -10,6 +11,10 @@ import {
   ReportingMalformedContinuationTokenFailure,
   ReportingProtocolFailure,
 } from "./reporting-response-failures.ts";
+
+import {
+  isHistoricalProductionReport,
+} from "./historical-production-response-validator.ts";
 
 const invalidQueryProblemType =
   "urn:factoryconnect:problem:reporting:invalid-request";
@@ -90,6 +95,54 @@ export function createProductionDayShiftResponseDecoder(): ProductionDayShiftRes
       if (response.status === 400) {
         requireMediaType(response, "application/problem+json");
         const body = await parseJson(response);
+        if (!isProblemDetails(body)) {
+          throw new ReportingProtocolFailure(
+            response.status,
+            "Reporting API returned invalid Problem Details.",
+          );
+        }
+
+        return classifyProblemDetails(body);
+      }
+
+      if (response.status >= 200 && response.status < 300) {
+        throw new ReportingProtocolFailure(
+          response.status,
+          `Reporting API returned unexpected successful HTTP status ${response.status}.`,
+        );
+      }
+
+      throw new ReportingHttpFailure(response.status);
+    },
+  };
+}
+
+export interface HistoricalProductionResponseDecoder {
+  decode(response: Response): Promise<HistoricalProductionReport>;
+}
+
+export function createHistoricalProductionResponseDecoder():
+  HistoricalProductionResponseDecoder {
+  return {
+    async decode(response) {
+      if (response.status === 200) {
+        requireMediaType(response, "application/json");
+        const body = await parseJson(response);
+
+        if (!isHistoricalProductionReport(body)) {
+          throw new ReportingProtocolFailure(
+            response.status,
+            "Reporting API returned an invalid historical production report.",
+          );
+        }
+
+        return body;
+      }
+
+      if (response.status === 400) {
+        requireMediaType(response, "application/problem+json");
+        const body = await parseJson(response);
+
         if (!isProblemDetails(body)) {
           throw new ReportingProtocolFailure(
             response.status,

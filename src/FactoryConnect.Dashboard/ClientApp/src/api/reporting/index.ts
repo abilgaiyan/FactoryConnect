@@ -1,6 +1,12 @@
 export { createReportingClient } from "./reporting-client.ts";
 
 export type {
+  HistoricalProductionQueryRequest,
+  HistoricalProductionReport,
+  HistoricalProductionMachineDay,
+  HistoricalProductionOccurrence,
+  HistoricalProductionDay,
+  HistoricalProductionResult,
   OperationalMetricPage,
   ProductionDayQueryRequest,
   ProductionDayShiftPage,

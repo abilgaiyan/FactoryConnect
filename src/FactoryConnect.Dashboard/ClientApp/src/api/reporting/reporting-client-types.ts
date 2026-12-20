@@ -54,6 +54,28 @@ type ProblemDetailsContractsMatch = Assert<
   Equal<ReportingProblemDetails, ProductionDayReportingProblemDetails>
 >;
 
+type HistoricalProductionQueryOperation = NonNullable<
+  paths["/api/reporting/v1/operational-metrics/historical-production/query"]["post"]
+>;
+
+export type HistoricalProductionQueryRequest =
+  HistoricalProductionQueryOperation["requestBody"]["content"]["application/json"];
+
+export type HistoricalProductionReport =
+  HistoricalProductionQueryOperation["responses"][200]["content"]["application/json"];
+
+export type HistoricalProductionMachineDay =
+  HistoricalProductionReport["machineDays"][number];
+
+export type HistoricalProductionOccurrence =
+  HistoricalProductionMachineDay["occurrences"][number];
+
+export type HistoricalProductionDay =
+  HistoricalProductionReport["daily"][number];
+
+export type HistoricalProductionResult =
+  HistoricalProductionReport["total"];
+
 export interface ReportingRequestOptions {
   signal?: AbortSignal;
 }
@@ -65,6 +87,11 @@ export interface ReportingClientOptions {
 }
 
 export interface ReportingClient {
+  queryHistoricalProduction(
+    request: HistoricalProductionQueryRequest,
+    options?: ReportingRequestOptions,
+  ): Promise<HistoricalProductionReport>;
+
   queryShiftMetrics(
     request: ShiftQueryRequest,
     options?: ReportingRequestOptions,
