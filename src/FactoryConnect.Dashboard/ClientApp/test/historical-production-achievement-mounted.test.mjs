@@ -7,6 +7,75 @@ import { mountInDom } from './dom-test-harness.mjs';
 const vite = await createServer({root:fileURLToPath(new URL('../',import.meta.url)),server:{middlewareMode:true},appType:'custom',logLevel:'silent'});
 const { HistoricalProductionAchievementChart, HistoricalOrganizationProduction, HistoricalProductionPanel } = await vite.ssrLoadModule('/src/presentation/HistoricalProductionPanel.tsx');
 after(()=>vite.close());
+
+function machineDay(machineId, day, planned, accepted,
+    unit = "pieces") {
+  return {
+    machineId,
+    businessDate: day,
+    rosterStatus: "scheduled",
+    occurrences: [],
+    result: {
+      status: "calculated",
+      reason: null,
+      quantityUnit: unit,
+      plannedQuantity: planned,
+      acceptedQuantity: String(accepted),
+      shortfall: Math.max(0, planned - accepted),
+      attainmentPercent: accepted / planned * 100,
+      scheduledOccurrences: 1,
+      qualifiedOccurrences: 1,
+    },
+  };
+}
+
+function missingDay(machineId, day) {
+  return {
+    machineId,
+    businessDate: day,
+    rosterStatus: "missing",
+    occurrences: [],
+    result: {
+      status: "unavailable",
+      reason: "MissingRosterCoverage",
+    },
+  };
+}
+
+function unavailableReport(request) {
+  const result = {
+    status: "unavailable",
+    reason: "MissingRosterCoverage",
+  };
+
+  return {
+    fromInclusive: request.fromInclusive,
+    throughInclusive: request.throughInclusive,
+    expectedDays: 1,
+    coveredDays: 0,
+    qualifiedDays: 0,
+    expectedMachineDays: request.sources.length,
+    coveredMachineDays: 0,
+    unscheduledMachineDays: 0,
+    machineDays: request.sources.map(source =>
+      missingDay(source.machineId, request.fromInclusive)),
+    daily: [{
+      businessDate: request.fromInclusive,
+      result,
+    }],
+    total: result,
+  };
+}
+
+function organizationReport(entries, total) {
+  return {
+    machineDays: new Map(entries),
+    expectedMachineDays: entries.reduce(
+      (count, [, days]) => count + days.length, 0),
+    total,
+  };
+}
+
 test('achievement chart preserves over-target, zero and missing evidence on shared scale',async t=>{
   const daily = [
     {day:'2026-11-01',result:{state:'calculated',percent:150}},
@@ -34,9 +103,11 @@ test('organization comparison weights quantities and isolates missing roster cov
     {machineId:'c',displayName:'Machine C',organization:{...org,productionLineId:'line-c',lineName:'Line C'}}
   ];
   const day='2026-11-01';
-  const entry=(key,target,actual)=>[{day,rosterCovered:true,occurrences:[{occurrenceKey:key,quantityUnit:'pieces',
-    result:{state:'calculated',target,acceptedActual:actual,percent:actual/target*100}}]}];
-  const report={machineDays:new Map([['a',entry('a',100,100)],['b',entry('b',900,450)],['c',[{day,rosterCovered:false,occurrences:[]}]]])};
+  const report=organizationReport([
+    ['a',[machineDay('a',day,100,100)]],
+    ['b',[machineDay('b',day,900,450)]],
+    ['c',[missingDay('c',day)]],
+  ],{state:'unavailable',reason:'MissingRosterCoverage'});
   const h=await mountInDom(React.createElement(HistoricalOrganizationProduction,{sources,report,from:day,through:day}));
   t.after(()=>h.dispose());
   const panel=h.document.querySelector('[aria-label="Historical organization production comparison"]');
@@ -72,9 +143,9 @@ test('historical panel invalidates previous results when selection becomes empty
   const day='2026-11-01';
   const source={machineId:'a',processorId:'processor',siteId:'legacy-site',displayName:'Machine A'};
   const calls=[];
-  const client={queryProductionDayShiftMetrics:async(request,options)=>{
+  const client={queryHistoricalProduction:async(request,options)=>{
     calls.push({request,options});
-    return {items:[],continuationToken:null};
+    return unavailableReport(request);
   }};
   let change;
   function Host(){
@@ -86,7 +157,7 @@ test('historical panel invalidates previous results when selection becomes empty
   t.after(()=>h.dispose());
   const panel=h.document.querySelector('[aria-label="Historical production report"]');
   await h.click(panel.querySelector('button'));
-  assert.ok(calls.length>0);
+  assert.equal(calls.length,1);
   await act(async()=>change([]));
   assert.equal(panel.querySelector('button').disabled,true);
   assert.equal(panel.querySelector('[aria-label="Historical production achievement chart"]'),null);
@@ -98,9 +169,17 @@ test('historical panel invalidates previous results when selection becomes empty
 test('missing organization metadata never hides machine comparison or invents groups',async t=>{
   const day='2026-11-01';
   const sources=[{machineId:'a',displayName:'Machine A'}];
-  const report={machineDays:new Map([['a',[{day,rosterCovered:true,occurrences:[
-    {occurrenceKey:'a',quantityUnit:'pieces',result:{state:'calculated',target:100,acceptedActual:75,percent:75}}
-  ]}]]])};
+  const report=organizationReport([
+    ['a',[machineDay('a',day,100,75)]],
+  ],{
+    state:'calculated',
+    quantityUnit:'pieces',
+    planned:100,
+    accepted:'75',
+    acceptedChartValue:75,
+    shortfall:25,
+    percent:75,
+  });
   const h=await mountInDom(React.createElement(HistoricalOrganizationProduction,{sources,report,from:day,through:day}));
   t.after(()=>h.dispose());
   const panel=h.document.querySelector('[aria-label="Historical organization production comparison"]');
@@ -122,10 +201,10 @@ test('mixed quantity units withhold organization totals while preserving machine
   const org={companyId:'company',companyName:'Company',siteId:'plant',siteName:'Plant',
     departmentId:'dept',departmentName:'Department',productionLineId:'line',lineName:'Line'};
   const sources=['a','b'].map(machineId=>({machineId,displayName:machineId,organization:org}));
-  const entry=(key,quantityUnit)=>[{day,rosterCovered:true,occurrences:[
-    {occurrenceKey:key,quantityUnit,result:{state:'calculated',target:100,acceptedActual:50,percent:50}}
-  ]}];
-  const report={machineDays:new Map([['a',entry('a','pieces')],['b',entry('b','kg')]])};
+  const report=organizationReport([
+    ['a',[machineDay('a',day,100,50,'pieces')]],
+    ['b',[machineDay('b',day,100,50,'kg')]],
+  ],{state:'unavailable',reason:'QuantityUnitMismatch'});
   const h=await mountInDom(React.createElement(HistoricalOrganizationProduction,{sources,report,from:day,through:day}));
   t.after(()=>h.dispose());
   const panel=h.document.querySelector('[aria-label="Historical organization production comparison"]');
@@ -140,8 +219,8 @@ test('mixed quantity units withhold organization totals while preserving machine
   const select=panel.querySelector('select');
   for(const level of ['productionLineId','departmentId','siteId','companyId']){
     await act(async()=>{select.value=level;select.dispatchEvent(new h.window.Event('change',{bubbles:true}));});
-    // Mixed units within a day invalidate daily evidence before period aggregation.
-    assert.match(panel.querySelector('tbody').textContent,/IncompleteDayEvidence/);
+    // Mixed quantity units must not be combined.
+    assert.match(panel.querySelector('tbody').textContent,/QuantityUnitMismatch/);
     assert.equal(panel.querySelectorAll('meter').length,0);
   }
 });
@@ -150,7 +229,7 @@ test('date changes abort historical reads and ignore late errors from old select
   const first='2026-11-01', second='2026-11-02';
   const source={machineId:'a',processorId:'processor',siteId:'legacy-site',displayName:'Machine A'};
   const calls=[];
-  const client={queryProductionDayShiftMetrics:(request,options)=>new Promise((resolve,reject)=>{
+  const client={queryHistoricalProduction:(request,options)=>new Promise((resolve,reject)=>{
     calls.push({request,options,resolve,reject});
   })};
   let change;
@@ -167,7 +246,7 @@ test('date changes abort historical reads and ignore late errors from old select
   await act(async()=>change(second));
   assert.equal(calls.length,2);
   assert.equal(calls[0].options.signal.aborted,true);
-  await act(async()=>calls[1].resolve({items:[],continuationToken:null}));
+  await act(async()=>calls[1].resolve(unavailableReport(calls[1].request)));
   assert.match(panel.textContent,/Roster coverage:/);
   const current=panel.textContent;
   await act(async()=>calls[0].reject(new Error('Obsolete request')));
@@ -191,4 +270,86 @@ test('production CSV preserves exact achievement, units and unavailable reasons'
   assert.ok(lines[2].endsWith('"calculated","","kg","10","0","10","0"'));
   assert.ok(lines[3].endsWith('"unavailable","MissingRosterCoverage","","","","",""'));
   assert.ok(lines.slice(1).every(line=>line.includes('"2026-11-01","2026-11-03","selected-machines"')));
+});
+
+test('achievement chart distinguishes unscheduled from unavailable',async t=>{
+  const daily=[
+    {day:'2026-11-01',result:{state:'unscheduled',reason:null}},
+    {day:'2026-11-02',result:{
+      state:'unavailable',reason:'MissingRosterCoverage'
+    }},
+    {day:'2026-11-03',result:{
+      state:'calculated',percent:0
+    }},
+  ];
+
+  const h=await mountInDom(
+    React.createElement(HistoricalProductionAchievementChart,{daily})
+  );
+
+  t.after(()=>h.dispose());
+
+  const chart=h.document.querySelector(
+    '[aria-label="Historical production achievement chart"]'
+  );
+
+  const rows=chart.querySelectorAll('li');
+
+  assert.match(rows[0].textContent,/Unscheduled/);
+  assert.doesNotMatch(rows[0].textContent,/Unavailable/);
+  assert.equal(rows[0].querySelector('meter'),null);
+
+  assert.match(rows[1].textContent,/MissingRosterCoverage/);
+  assert.equal(rows[1].querySelector('meter'),null);
+
+  assert.match(rows[2].textContent,/0.00%/);
+  assert.equal(rows[2].querySelector('meter').getAttribute('value'),'0');
+});
+
+test('CSV preserves large accepted integer strings and unscheduled status',async()=>{
+  const {exportProductionCsv}=await vite.ssrLoadModule(
+    '/src/presentation/HistoricalProductionPanel.tsx'
+  );
+
+  const rows=[
+    {
+      id:'a',label:'Machine A',
+      result:{
+        state:'calculated',
+        quantityUnit:'pieces',
+        planned:100,
+        accepted:'9007199254740993',
+        acceptedChartValue:null,
+        shortfall:0,
+        percent:9007199254740992,
+      },
+    },
+    {
+      id:'b',label:'Machine B',
+      result:{state:'unscheduled',reason:null},
+    },
+  ];
+
+  const csv=exportProductionCsv(
+    rows,'machine','2026-11-01','2026-11-01'
+  );
+
+  const lines = csv.trimEnd().split('\r\n');
+  const headers = lines[0].replace(/^\uFEFF/, '').split(',');
+  const acceptedIndex = headers.indexOf('"Accepted"');
+
+  assert.notEqual(acceptedIndex, -1);
+
+  const calculatedRow = lines[1].split(',');
+
+  assert.equal(
+    calculatedRow[acceptedIndex],
+    '"9007199254740993"',
+  );
+
+  assert.notEqual(
+    calculatedRow[acceptedIndex],
+    '"9007199254740992"',
+  );
+  assert.ok(csv.includes('"unscheduled","","","","","",""'));
 });
