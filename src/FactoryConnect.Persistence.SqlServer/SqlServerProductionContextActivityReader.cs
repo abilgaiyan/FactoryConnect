@@ -138,6 +138,123 @@ internal sealed class SqlServerProductionContextActivityReader :
         }
     }
 
+    /// <summary>
+    /// Reads selected activity identities only. This does not establish
+    /// integrity or completeness of unrelated historical activity.
+    /// </summary>
+    internal async Task<IReadOnlyList<DurableMachineActivityPeriod>?> ReadExactPositionsAsync(
+        ObservationStreamId streamId,
+        IReadOnlyList<ObservationPosition> positions,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(streamId);
+        ArgumentNullException.ThrowIfNull(positions);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var requested = positions.Distinct()
+            .OrderBy(x => x.Value).ToArray();
+
+        if (requested.Length == 0)
+            return [];
+
+        var streamKey = OrdinalStringKeyCodec.Encode(streamId.StreamKey);
+        var processorKey = StringOrderKeyV2Codec.Encode(_stateProcessorId.Value);
+
+        try
+        {
+            await using var connection = new SqlConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            await ValidateAuthorityIdentityAsync(
+                connection, streamId, streamKey, processorKey,
+                cancellationToken).ConfigureAwait(false);
+
+            var result = new List<DurableMachineActivityPeriod>(requested.Length);
+            var seen = new HashSet<ObservationPosition>();
+
+            foreach (var batch in requested.Chunk(128))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                await using var command = connection.CreateCommand();
+                AddIdentityParameters(command, streamId, streamKey, processorKey);
+
+                var names = new string[batch.Length];
+
+                for (var i = 0; i < batch.Length; i++)
+                {
+                    names[i] = $"@Position{i}";
+                    command.Parameters.Add(
+                        SqlServerUInt64.CreateParameter(names[i], batch[i].Value));
+                }
+
+                command.CommandText = $"""
+                    SELECT h.Position, h.ProjectionRevision,
+                           h.OutputOrdinal, h.MachineState,
+                           h.StartedAt, h.EndedAt,
+                           h.InstanceId, h.Sequence
+                    FROM dbo.MachineActivityPeriodHistory AS h
+                    INNER JOIN dbo.MachineStateActivityAuthority AS a
+                        ON a.MachineId = h.MachineId
+                       AND a.StreamKeyBinary = h.StreamKeyBinary
+                       AND a.StateProcessorIdOrderKey = h.StateProcessorIdOrderKey
+                    WHERE h.MachineId = @MachineId
+                      AND h.StreamKeyBinary = @StreamKeyBinary
+                      AND h.StateProcessorIdOrderKey = @StateProcessorIdOrderKey
+                      AND a.StateProcessorId = @StateProcessorId
+                      AND h.Position IN ({string.Join(", ", names)})
+                    ORDER BY h.Position, h.ProjectionRevision, h.OutputOrdinal;
+                    """;
+
+                var expected = batch.ToHashSet();
+
+                await using var reader = await command
+                    .ExecuteReaderAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+                while (await reader.ReadAsync(cancellationToken)
+                    .ConfigureAwait(false))
+                {
+                    var position = new ObservationPosition(
+                        SqlServerUInt64.Materialize(reader.GetDecimal(0)));
+
+                    if (!expected.Contains(position) || !seen.Add(position))
+                        throw Corruption("Unexpected or duplicate activity position.");
+
+                    _ = SqlServerUInt64.Materialize(reader.GetDecimal(1));
+
+                    if (reader.GetInt32(2) < 0)
+                        throw Corruption("Persisted machine activity output ordinal is invalid.");
+
+                    var state = CheckedMachineState(reader.GetByte(3));
+                    var startedAt = reader.GetDateTimeOffset(4);
+                    var endedAt = reader.GetDateTimeOffset(5);
+
+                    if (endedAt < startedAt)
+                        throw Corruption("Persisted machine activity interval is invalid.");
+
+                    result.Add(new DurableMachineActivityPeriod(
+                        _stateProcessorId,
+                        position,
+                        streamId,
+                        SqlServerUInt64.Materialize(reader.GetDecimal(6)),
+                        SqlServerUInt64.Materialize(reader.GetDecimal(7)),
+                        new MachineActivityPeriod(
+                            streamId.MachineId, state, startedAt, endedAt)));
+                }
+            }
+
+            return result.Count == requested.Length ? result : null;
+        }
+        catch (SqlException exception) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(
+                "Exact machine activity-history read was cancelled.",
+                exception,
+                cancellationToken);
+        }
+    }
+
     private async Task ValidateAuthorityIdentityAsync(
         SqlConnection connection,
         ObservationStreamId streamId,

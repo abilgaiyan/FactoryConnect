@@ -150,6 +150,206 @@ public sealed class SqlServerProductionContextActivityReaderIntegrationTests :
         Assert.Equal(new ObservationPosition(7), position);
     }
 
+    [Fact]
+    public async Task ExactPositionsMatchAuthoritativeHistory()
+    {
+        var id = await CreateIdentityAsync();
+        var store = new SqlServerMachineStateActivityAuthorityStore(
+            _fixture.ConnectionString);
+
+        await PublishAsync(store, id, 1, MachineState.Running, 101, null, null);
+        await PublishAsync(store, id, 2, MachineState.Idle, 102, new(1), new(0));
+        await PublishAsync(store, id, 3, MachineState.Fault, 103, new(2), new(1));
+
+        var reader = CreateReader(id.ProcessorId);
+
+        var authoritative = await reader.ReadAsync(
+            id.StreamId, null, 10, CancellationToken.None);
+
+        var selected = await reader.ReadExactPositionsAsync(
+            id.StreamId,
+            [new(3), new(1), new(3)],
+            CancellationToken.None);
+
+        Assert.NotNull(selected);
+        Assert.Equal([1UL, 3UL], selected.Select(x => x.Position.Value));
+
+        Assert.Equal(
+            authoritative.Where(x => x.Position.Value != 2).ToArray(),
+            selected.ToArray());
+    }
+
+    [Fact]
+    public async Task ExactPositionsReturnNullWhenEvidenceIsMissing()
+    {
+        var id = await CreateIdentityAsync();
+        await InsertAuthorityAsync(id);
+        await InsertPeriodAsync(id, 5, 1, 0, 201, 11, MachineState.Running);
+
+        var result = await CreateReader(id.ProcessorId)
+            .ReadExactPositionsAsync(
+                id.StreamId, [new(5), new(6)], CancellationToken.None);
+
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task ExactPositionsEmptySelectionReturnsEmptyList()
+    {
+        var id = await CreateIdentityAsync();
+
+        var result = await CreateReader(id.ProcessorId)
+            .ReadExactPositionsAsync(
+                id.StreamId, [], CancellationToken.None);
+
+        Assert.NotNull(result);
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public async Task ExactPositionsWithoutAuthorityReturnNull()
+    {
+        var id = await CreateIdentityAsync();
+
+        var result = await CreateReader(id.ProcessorId)
+            .ReadExactPositionsAsync(
+                id.StreamId, [new(1)], CancellationToken.None);
+
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task ExactPositionsDoNotReadForeignStreamEvidence()
+    {
+        var first = await CreateIdentityAsync();
+        var second = await CreateIdentityAsync();
+
+        await InsertAuthorityAsync(first);
+        await InsertAuthorityAsync(second);
+
+        await InsertPeriodAsync(
+            first, 5, 1, 0, 201, 11, MachineState.Running);
+
+        await InsertPeriodAsync(
+            second, 5, 1, 0, 202, 12, MachineState.Idle);
+
+        var result = await CreateReader(first.ProcessorId)
+            .ReadExactPositionsAsync(
+                second.StreamId, [new(5)], CancellationToken.None);
+
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task ExactPositionsRejectDuplicatePersistedPositions()
+    {
+        var id = await CreateIdentityAsync();
+        await InsertAuthorityAsync(id);
+
+        await InsertPeriodAsync(id, 5, 1, 0, 201, 11, MachineState.Running);
+        await InsertPeriodAsync(id, 5, 1, 1, 202, 12, MachineState.Idle);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CreateReader(id.ProcessorId).ReadExactPositionsAsync(
+                id.StreamId, [new(5)], CancellationToken.None));
+
+        Assert.Contains(
+            "duplicate", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ExactPositionsRejectCorruptProcessorIdentity()
+    {
+        var id = await CreateIdentityAsync();
+        await InsertAuthorityAsync(id);
+
+        await InsertPeriodAsync(id, 5, 1, 0, 201, 11, MachineState.Running);
+        await CorruptAuthorityProcessorIdentityAsync(id);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CreateReader(id.ProcessorId).ReadExactPositionsAsync(
+                id.StreamId, [new(5)], CancellationToken.None));
+
+        Assert.Contains(
+            "processor identity", error.Message,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ExactPositionsRejectCorruptIntervals()
+    {
+        var id = await CreateIdentityAsync();
+        await InsertAuthorityAsync(id);
+
+        await InsertPeriodAsync(
+            id, 5, 1, 0, 201, 11,
+            MachineState.Running, corruptInterval: true);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CreateReader(id.ProcessorId).ReadExactPositionsAsync(
+                id.StreamId, [new(5)], CancellationToken.None));
+
+        Assert.Contains(
+            "interval", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ExactPositionsReadAcrossChunkBoundary()
+    {
+        var id = await CreateIdentityAsync();
+        var store = new SqlServerMachineStateActivityAuthorityStore(
+            _fixture.ConnectionString);
+
+        for (ulong position = 1; position <= 129; position++)
+        {
+            await PublishAsync(
+                store,
+                id,
+                position,
+                MachineState.Running,
+                101,
+                position == 1 ? null : new ObservationPosition(position - 1),
+                position == 1 ? null : new StateProjectionAuthorityRevision(position - 2));
+        }
+
+        var positions = Enumerable.Range(1, 129)
+            .Reverse()
+            .Select(x => new ObservationPosition((ulong)x))
+            .ToArray();
+
+        var reader = CreateReader(id.ProcessorId);
+
+        var authoritative = await reader.ReadAsync(
+            id.StreamId, null, 200, CancellationToken.None);
+
+        var result = await reader.ReadExactPositionsAsync(
+            id.StreamId, positions, CancellationToken.None);
+
+        Assert.NotNull(result);
+        Assert.Equal(129, result.Count);
+        Assert.Equal(authoritative.ToArray(), result.ToArray());
+
+        var incomplete = await reader.ReadExactPositionsAsync(
+            id.StreamId,
+            [.. positions, new ObservationPosition(130)],
+            CancellationToken.None);
+
+        Assert.Null(incomplete);
+    }
+
+    [Fact]
+    public async Task ExactPositionsPropagateCancellation()
+    {
+        var id = await CreateIdentityAsync();
+
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CreateReader(id.ProcessorId).ReadExactPositionsAsync(
+                id.StreamId, [new(1)], cancellation.Token));
+    }
+
     private SqlServerProductionContextActivityReader CreateReader(ObservationProcessorId processorId) =>
         new(_fixture.ConnectionString, processorId);
 
