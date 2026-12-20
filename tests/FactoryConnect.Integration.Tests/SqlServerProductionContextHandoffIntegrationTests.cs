@@ -367,6 +367,327 @@ public sealed class SqlServerProductionContextHandoffIntegrationTests :
         Assert.Equal(2UL, batch.Facts[1].Position.Value);
     }
 
+    [Fact]
+    public async Task DowntimeLineageReadsMultipleBatches()
+    {
+        var machine = new MachineId(Guid.NewGuid());
+        var stream = new ObservationStreamId(machine,"batch-lineage");
+        var processor = new ObservationProcessorId(
+            $"lineage-{Guid.NewGuid():N}");
+
+        var contexts = Enumerable.Range(1,129)
+            .Select(i => CreateContext(
+                machine,$"context-{Guid.NewGuid():N}",
+                processor,stream,(ulong)i,minute: 0))
+            .ToArray();
+
+        var appends = contexts.Select(context =>
+        {
+            var append = CreateAppend(
+                machine,$"fact-{Guid.NewGuid():N}",60m,minute: 0);
+
+            var fact = append.Fact with
+            {
+                SourceContextualizedActivityIntervalId = context.Id
+            };
+
+            return new DurableMetricInputAppend(
+                append.StreamId,fact,
+                append.ShiftOccurrenceId,append.ProductionDayId);
+        }).ToArray();
+
+        var store = new SqlServerProductionContextProcessingStore(
+            _fixture.ConnectionString);
+
+        await store.CommitAsync(new ProductionContextProcessingCommit
+        {
+            ExpectedCheckpoint = null,
+            NextCheckpoint = new ObservationProcessingCheckpoint(
+                processor,stream,new ObservationPosition(129)),
+            ContextualizedActivity = contexts,
+            MetricFacts = appends.Select(x => x.Fact).ToArray(),
+            MetricInputs = appends
+        },CancellationToken.None);
+
+        var batch = await new SqlServerMetricInputStore(
+            _fixture.ConnectionString).ReadAsync(
+                new MetricInputReadRequest(
+                    appends[0].StreamId,null,200),
+                CancellationToken.None);
+
+        Assert.Equal(129,batch.Facts.Count);
+
+        var inputs = batch.Facts.Reverse().ToArray();
+
+        var reader = new SqlServerDowntimeContextLineageReader(
+            _fixture.ConnectionString);
+
+        var expectedById = contexts.ToDictionary(x => x.Id);
+
+        var expected = inputs.Select(x =>
+            expectedById[
+                x.Fact.SourceContextualizedActivityIntervalId!.Value])
+            .ToArray();
+
+        var actual = await reader.ReadAsync(
+            inputs,CancellationToken.None);
+
+        Assert.NotNull(actual);
+        Assert.Equal(expected,actual.ToArray());
+
+        // Independently measure actual SqlClient command executions.
+        using var counter = new CompletionAuthoritySqlCounter(
+            _fixture.ConnectionString);
+
+        var measuredReader = new SqlServerDowntimeContextLineageReader(
+            counter.ConnectionString);
+
+        foreach (var count in new[] { 0, 1, 10, 30, 66, 100, 127, 128, 129 })
+        {
+            var before = counter.Executions.Length;
+
+            var selection = inputs.Take(count)
+                .Concat(inputs.Take(count))
+                .ToArray();
+
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+
+            var measured = await measuredReader.ReadAsync(
+                selection,CancellationToken.None);
+
+            timer.Stop();
+
+            Assert.NotNull(measured);
+            Assert.Equal(
+                expected.Take(count).ToArray(),
+                measured.ToArray());
+
+            var executions = counter.Executions
+                .Skip(before)
+                .ToArray();
+
+            var expectedCommands = (count + 127) / 128;
+
+            Assert.Equal(expectedCommands,executions.Length);
+
+            Assert.All(executions,execution =>
+            {
+                Assert.False(execution.Failed);
+                Assert.True(double.IsFinite(
+                    execution.ElapsedMilliseconds));
+                Assert.True(execution.ElapsedMilliseconds >= 0);
+            });
+
+            Assert.Equal(0,counter.PendingCount);
+            Assert.Null(counter.ListenerError);
+
+            Console.WriteLine(
+                $"Context lineage SQL benchmark: " +
+                $"DistinctContexts={count} " +
+                $"References={selection.Length} " +
+                $"Commands={executions.Length} " +
+                $"ExpectedCommands={expectedCommands} " +
+                $"SqlMs={executions.Sum(x => x.ElapsedMilliseconds):F3} " +
+                $"WallMs={timer.Elapsed.TotalMilliseconds:F3}");
+        }
+
+        // Repeated references must not duplicate returned contexts.
+        var repeated = inputs.Concat(inputs).ToArray();
+
+        var deduplicated = await reader.ReadAsync(
+            repeated,CancellationToken.None);
+
+        Assert.NotNull(deduplicated);
+        Assert.Equal(expected,deduplicated.ToArray());
+
+        // Missing evidence in the second batch rejects the entire read.
+        var last = inputs[^1];
+
+        var missing = new PositionedMetricInputFact(
+            last.StreamId,last.Position,
+            last.Fact with
+            {
+                SourceContextualizedActivityIntervalId =
+                    new ContextualizedActivityIntervalId(
+                        $"missing-{Guid.NewGuid():N}")
+            },
+            last.ShiftOccurrenceId,last.ProductionDayId);
+
+        var incomplete = inputs.Take(128).Append(missing).ToArray();
+
+        Assert.Null(await reader.ReadAsync(
+            incomplete,CancellationToken.None));
+
+        // Ownership validation must also apply to later batches.
+        var foreign = new PositionedMetricInputFact(
+            last.StreamId,last.Position,
+            last.Fact with
+            {
+                CompanyId = new CompanyId("foreign-company")
+            },
+            last.ShiftOccurrenceId,last.ProductionDayId);
+
+        Assert.Null(await reader.ReadAsync(
+            inputs.Take(128).Append(foreign).ToArray(),
+            CancellationToken.None));
+
+        // Missing lineage identity must fail closed.
+        var missingIdentity = new PositionedMetricInputFact(
+            last.StreamId,last.Position,
+            last.Fact with
+            {
+                SourceContextualizedActivityIntervalId = null
+            },
+            last.ShiftOccurrenceId,last.ProductionDayId);
+
+        Assert.Null(await reader.ReadAsync(
+            [missingIdentity],CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task DowntimeLineageEmptySelectionReturnsEmpty()
+    {
+        var reader = new SqlServerDowntimeContextLineageReader(
+            _fixture.ConnectionString);
+
+        var result = await reader.ReadAsync(
+            [],CancellationToken.None);
+
+        Assert.NotNull(result);
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public async Task DowntimeLineageHonorsCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        var reader = new SqlServerDowntimeContextLineageReader(
+            _fixture.ConnectionString);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => reader.ReadAsync([],cancellation.Token));
+    }
+
+    [Theory]
+    [InlineData("identity")]
+    [InlineData("payload-hash")]
+    [InlineData("payload")]
+    [InlineData("missing")]
+    public async Task DowntimeLineageRejectsPersistedCorruption(
+        string corruption)
+    {
+        var machine = new MachineId(Guid.NewGuid());
+        var stream = new ObservationStreamId(
+            machine,"corruption-lineage");
+
+        var processor = new ObservationProcessorId(
+            $"lineage-{Guid.NewGuid():N}");
+
+        var context = CreateContext(
+            machine,$"context-{Guid.NewGuid():N}",
+            processor,stream,1UL,minute: 0);
+
+        var append = CreateAppend(
+            machine,$"fact-{Guid.NewGuid():N}",60m,minute: 0);
+
+        var fact = append.Fact with
+        {
+            SourceContextualizedActivityIntervalId = context.Id
+        };
+
+        var store = new SqlServerProductionContextProcessingStore(
+            _fixture.ConnectionString);
+
+        await store.CommitAsync(new ProductionContextProcessingCommit
+        {
+            ExpectedCheckpoint = null,
+            NextCheckpoint = new ObservationProcessingCheckpoint(
+                processor,stream,new ObservationPosition(1)),
+            ContextualizedActivity = [context],
+            MetricFacts = [fact],
+            MetricInputs =
+            [
+                new DurableMetricInputAppend(
+                    append.StreamId,fact,
+                    append.ShiftOccurrenceId,append.ProductionDayId)
+            ]
+        },CancellationToken.None);
+
+        var batch = await new SqlServerMetricInputStore(
+            _fixture.ConnectionString).ReadAsync(
+                new MetricInputReadRequest(
+                    append.StreamId,null,10),
+                CancellationToken.None);
+
+        var input = Assert.Single(batch.Facts);
+
+        var reader = new SqlServerDowntimeContextLineageReader(
+            _fixture.ConnectionString);
+
+        var before = await reader.ReadAsync(
+            [input],CancellationToken.None);
+
+        Assert.NotNull(before);
+        Assert.Equal(context,Assert.Single(before));
+
+        await using var connection = _fixture.CreateConnection();
+        await connection.OpenAsync();
+
+        await using var command = connection.CreateCommand();
+
+        command.CommandText = corruption switch
+        {
+            "identity" => """
+                UPDATE dbo.ContextualizedActivityOutput
+                SET IdentityBinary = @ForeignIdentity
+                WHERE IdentityHash = @Hash;
+                """,
+
+            "payload-hash" => """
+                UPDATE dbo.ContextualizedActivityOutput
+                SET PayloadHash = @ForeignHash
+                WHERE IdentityHash = @Hash;
+                """,
+
+            "payload" => """
+                UPDATE dbo.ContextualizedActivityOutput
+                SET Payload = N'{}'
+                WHERE IdentityHash = @Hash;
+                """,
+
+            "missing" => """
+                DELETE FROM dbo.ContextualizedActivityOutput
+                WHERE IdentityHash = @Hash;
+                """,
+
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(corruption))
+        };
+
+        var identity = OrdinalStringKeyCodec.Encode(
+            context.Id.Value);
+
+        command.Parameters.Add(
+            "@Hash",SqlDbType.Binary,32).Value =
+            System.Security.Cryptography.SHA256.HashData(identity);
+
+        command.Parameters.Add(
+            "@ForeignIdentity",SqlDbType.VarBinary,512).Value =
+            OrdinalStringKeyCodec.Encode(
+                $"foreign-{Guid.NewGuid():N}");
+
+        command.Parameters.Add(
+            "@ForeignHash",SqlDbType.Binary,32).Value =
+            new byte[32];
+
+        Assert.Equal(1,await command.ExecuteNonQueryAsync());
+
+        Assert.Null(await reader.ReadAsync(
+            [input],CancellationToken.None));
+    }
+
     private static ProductionContextProcessingCommit CreateMetricCommit(
         ObservationProcessorId processorId,
         ObservationStreamId sourceStream,
