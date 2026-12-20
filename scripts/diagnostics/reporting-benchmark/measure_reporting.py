@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 PREFIX = "/api/reporting/v1/operational-metrics/"
 TARGETS = {
     "factory-oee": ("factories/query", 5000),
+    "historical-production": ("historical-production/query", 5000),
     "factory-downtime": ("historical-factories-downtime/query", None),
     "machine-shift": ("shifts/query", 1000),
     "machine-day": ("production-days/query", 1000),
