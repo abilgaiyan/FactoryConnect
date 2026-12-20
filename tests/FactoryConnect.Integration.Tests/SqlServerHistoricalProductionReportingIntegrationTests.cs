@@ -1612,7 +1612,7 @@ public sealed class SqlServerHistoricalProductionReportingIntegrationTests
         var beforeRejected = counter.Executions.Length;
         var callbackCount = 0;
 
-        var rejected = await Assert.ThrowsAsync<ArgumentException>(
+        var rejected = await Assert.ThrowsAsync<HistoricalProductionSelectionLimitException>(
             async () => await reader.ReadAsync(
                 request,
                 beforeAcceptedRead: _ =>

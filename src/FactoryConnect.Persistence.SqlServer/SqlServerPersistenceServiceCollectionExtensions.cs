@@ -25,6 +25,23 @@ public static class SqlServerPersistenceServiceCollectionExtensions
             provider.GetService<PersistenceOptions>()?.Provider == PersistenceProviderKey.Normalize(ProviderKey)
                 ? configurationSnapshot.Value.ConnectionString : null));
 
+        // Historical production uses transactional roster, target and accepted
+        // production evidence independently of OEE publication modes.
+        services.AddSingleton<IHistoricalProductionEvidenceReader>(provider =>
+        {
+            if (provider.GetService<PersistenceOptions>()?.Provider !=
+                PersistenceProviderKey.Normalize(ProviderKey))
+            {
+                throw new InvalidOperationException(
+                    "Historical production reporting requires SQL Server persistence.");
+            }
+
+            return new SqlServerHistoricalProductionEvidenceReader(
+                configurationSnapshot.Value.ConnectionString);
+        });
+
+        services.AddSingleton<HistoricalProductionReportingService>();
+
         services.AddSingleton<IHistoricalShiftDowntimeReader>(provider => new SqlServerHistoricalShiftDowntimeReader(
             configurationSnapshot.Value.ConnectionString, provider.GetRequiredService<AvailabilityLossEvidenceReader>()));
 

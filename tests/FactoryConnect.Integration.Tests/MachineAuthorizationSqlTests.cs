@@ -97,6 +97,84 @@ public sealed class MachineAuthorizationSqlTests
             if (!allowed)
                 Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
         }
+        async Task AssertHistoricalProductionScopeAsync(
+            DefaultHttpContext context,
+            bool allowed,
+            string endpointName,
+            params Guid[] ids)
+        {
+            context.RequestServices = services;
+
+            context.SetEndpoint(new Endpoint(
+                _ => Task.CompletedTask,
+                new EndpointMetadataCollection(
+                    new EndpointNameMetadata(endpointName)),
+                endpointName));
+
+            var request = new HistoricalProductionHttpRequest(
+                new DateOnly(2026, 10, 17),
+                new DateOnly(2026, 10, 31),
+                ids.Select(id =>
+                    new HistoricalProductionHttpSource(
+                        id, "site")).ToArray());
+
+            var invocation =
+                new DefaultEndpointFilterInvocationContext(
+                    context, request);
+
+            var reached = false;
+
+            var result =
+                await MachineAuthorization.HoldUnscopedReportingAsync(
+                    invocation, _ =>
+                    {
+                        reached = true;
+                        return ValueTask.FromResult<object?>(
+                            Results.Ok());
+                    });
+
+            Assert.Equal(allowed, reached);
+
+            if (!allowed)
+                Assert.Equal(403,
+                    Assert.IsAssignableFrom<IStatusCodeHttpResult>(
+                        result).StatusCode);
+        }
+
+        await AssertHistoricalProductionScopeAsync(
+            adminContext, true,
+            "QueryHistoricalProduction", machine, other);
+
+        await AssertHistoricalProductionScopeAsync(
+            supervisorContext, true,
+            "QueryHistoricalProduction", machine);
+
+        await AssertHistoricalProductionScopeAsync(
+            supervisorContext, false,
+            "QueryHistoricalProduction", machine, other);
+
+        await AssertHistoricalProductionScopeAsync(
+            supervisorContext, false,
+            "QueryHistoricalProduction", other);
+
+        await AssertHistoricalProductionScopeAsync(
+            adminContext, false,
+            "UnrecognizedReportingEndpoint", machine);
+
+        await AssertHistoricalProductionScopeAsync(
+            adminContext, false,
+            "QueryHistoricalProduction", Guid.Empty);
+
+        await AssertHistoricalProductionScopeAsync(
+            adminContext, false,
+            "QueryHistoricalProduction");
+
+        await AssertHistoricalProductionScopeAsync(
+            adminContext, false,
+            "QueryHistoricalProduction",
+            Enumerable.Range(0, 101)
+                .Select(_ => Guid.NewGuid()).ToArray());
+
         await AssertSelectedScopeAsync(adminContext, true, "QueryHistoricalSelectedOee", machine, other);
         await AssertSelectedScopeAsync(supervisorContext, true, "QueryHistoricalSelectedOee", machine);
         await AssertSelectedScopeAsync(supervisorContext, false, "QueryHistoricalSelectedOee", machine, other);

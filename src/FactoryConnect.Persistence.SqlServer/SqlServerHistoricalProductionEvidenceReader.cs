@@ -182,10 +182,8 @@ public sealed class SqlServerHistoricalProductionEvidenceReader
 
                 ownerships.Add(ownership);
 
-                if (ownerships.Count > 900)
-                    throw new ArgumentException(
-                        "Select at most 900 shift occurrences.",
-                        nameof(selections));
+                if (ownerships.Count > HistoricalProductionSelectionLimitException.MaximumOccurrences)
+                    throw new HistoricalProductionSelectionLimitException(nameof(selections));
             }
         }
 

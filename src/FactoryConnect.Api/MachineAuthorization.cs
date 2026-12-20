@@ -53,6 +53,9 @@ internal static class MachineAuthorization
                     "QueryHistoricalLineAvailabilityLoss" or "QueryHistoricalFactoryAvailabilityLoss" or
                     "QueryHistoricalLineDowntime" or "QueryHistoricalFactoryDowntime"
                     => r.Sources?.Select(s => s?.MachineId ?? Guid.Empty),
+                Reporting.HistoricalProductionHttpRequest r when http.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.IEndpointNameMetadata>()?.EndpointName is
+                    "QueryHistoricalProduction"
+                    => r.Sources?.Select(s => s?.MachineId ?? Guid.Empty),
                 // Aggregates are explicitly selected-machine reports; never infer full inventory.
                 _ => null
             };

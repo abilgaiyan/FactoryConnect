@@ -96,6 +96,15 @@ public static class OperationalMetricReportingEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ExcludeFromDescription();
 
+        group.MapPost("/historical-production/query", QueryHistoricalProductionAsync)
+            .WithName("QueryHistoricalProduction")
+            .Produces<HistoricalProductionResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+            .ProducesProblem(StatusCodes.Status504GatewayTimeout)
+            .ExcludeFromDescription();
+
         group.MapPost("/historical-machine-quality/query", QueryHistoricalMachineQualityAsync)
             .WithName("QueryHistoricalMachineQuality")
             .Produces<HistoricalMachineQualityResponse[]>(StatusCodes.Status200OK)
@@ -462,6 +471,109 @@ public static class OperationalMetricReportingEndpoints
         {
             return Results.Problem(statusCode: StatusCodes.Status409Conflict,
                 title: "Historical production-day shift roster coverage required");
+        }
+    }
+
+    internal static async Task<IResult> QueryHistoricalProductionAsync(
+        HistoricalProductionHttpRequest request,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        HistoricalProductionRequest query;
+
+        try
+        {
+            query = HistoricalProductionHttpRequestValidator.Validate(request);
+        }
+        catch (ArgumentException)
+        {
+            return OperationalMetricReportingProblemDetails.InvalidRequest();
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var options = http.RequestServices.GetService<
+            FactoryConnect.Persistence.PersistenceOptions>();
+
+        if (options?.Provider != FactoryConnect.Persistence.PersistenceProviderKey.Normalize("SqlServer"))
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "Historical production reporting unavailable");
+        }
+
+        var reader = http.RequestServices
+            .GetRequiredService<HistoricalProductionReportingService>();
+
+        try
+        {
+            var report = await reader.ReadAsync(query, cancellationToken);
+
+            return Results.Ok(
+                HistoricalProductionHttpMapper.ToResponse(report));
+        }
+        catch (HistoricalProductionSelectionLimitException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            return Results.Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "Historical production selection too large",
+                detail: "Select at most 900 shift occurrences.");
+        }
+        catch (Microsoft.Data.SqlClient.SqlException exception)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var status = exception.Number switch
+            {
+                -2 => StatusCodes.Status504GatewayTimeout,
+
+                1205 or 1222 =>
+                    StatusCodes.Status503ServiceUnavailable,
+
+                _ when exception.IsTransient =>
+                    StatusCodes.Status503ServiceUnavailable,
+
+                _ => StatusCodes.Status500InternalServerError
+            };
+
+            var logger = http.RequestServices
+                .GetRequiredService<ILoggerFactory>()
+                .CreateLogger("FactoryConnect.Reporting.HistoricalProduction");
+
+            switch (status)
+            {
+                case StatusCodes.Status504GatewayTimeout:
+                    HistoricalProductionDiagnostics.LogTimeout(
+                        logger, http.TraceIdentifier);
+                    break;
+
+                case StatusCodes.Status503ServiceUnavailable:
+                    HistoricalProductionDiagnostics.LogUnavailable(
+                        logger, exception.Number, http.TraceIdentifier);
+                    break;
+
+                default:
+                    HistoricalProductionDiagnostics.LogFailure(
+                        logger, exception.Number, http.TraceIdentifier);
+                    break;
+            }
+
+            var title = status switch
+            {
+                StatusCodes.Status504GatewayTimeout =>
+                    "Historical production reporting timed out",
+
+                StatusCodes.Status503ServiceUnavailable =>
+                    "Historical production reporting unavailable",
+
+                _ => "Historical production reporting failed"
+            };
+
+            return Results.Problem(
+                statusCode: status,
+                title: title);
         }
     }
 

@@ -147,10 +147,8 @@ public sealed class HistoricalProductionReportingService(
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (++occurrenceCount > 900)
-                    throw new ArgumentException(
-                        "Select at most 900 shift occurrences.",
-                        nameof(request));
+                if (++occurrenceCount > HistoricalProductionSelectionLimitException.MaximumOccurrences)
+                    throw new HistoricalProductionSelectionLimitException(nameof(request));
 
                 if (!seenOccurrences.Add(
                         (ownership.MachineId, ownership.ShiftOccurrenceId)) ||

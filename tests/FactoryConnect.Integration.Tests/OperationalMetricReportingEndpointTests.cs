@@ -321,7 +321,7 @@ public sealed class OperationalMetricReportingEndpointTests
             .Where(endpoint => endpoint.RoutePattern.RawText?.Contains("operational-metrics", StringComparison.Ordinal) == true)
             .ToArray();
 
-        Assert.Equal(18, endpoints.Length);
+        Assert.Equal(19, endpoints.Length);
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/shifts/query" &&
             endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryShiftOperationalMetrics");
@@ -361,6 +361,10 @@ public sealed class OperationalMetricReportingEndpointTests
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-lines/query" &&
             endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryHistoricalLineOee");
+
+        Assert.Contains(endpoints, endpoint =>
+            endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-production/query" &&
+            endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "QueryHistoricalProduction");
 
         Assert.Contains(endpoints, endpoint =>
             endpoint.RoutePattern.RawText == "/api/reporting/v1/operational-metrics/historical-machine-quality/query" &&
@@ -404,6 +408,7 @@ public sealed class OperationalMetricReportingEndpointTests
                 "/api/reporting/v1/operational-metrics/historical-machines/query" => typeof(HistoricalMachineOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/completion-qualified-machines/query" => typeof(HistoricalMachineOeeResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-lines/query" => typeof(HistoricalLineOeeResponse[]),
+                "/api/reporting/v1/operational-metrics/historical-production/query" => typeof(HistoricalProductionResponse),
                 "/api/reporting/v1/operational-metrics/historical-machine-quality/query" => typeof(HistoricalMachineQualityResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-machines-availability-loss/query" => typeof(HistoricalAvailabilityLossResponse[]),
                 "/api/reporting/v1/operational-metrics/historical-lines-availability-loss/query" => typeof(HistoricalAvailabilityLossResponse[]),
