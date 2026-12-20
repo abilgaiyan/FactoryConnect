@@ -68,5 +68,88 @@ public sealed class HistoricalShiftDowntimeReconciliationTests
         Assert.NotNull(unclassified);
         Assert.Empty(unclassified.Classified);
         Assert.Equal(3600m,unclassified.UnclassifiedSeconds);
+
+        // Unrelated valid activity must not change historical reconciliation.
+        var unrelated = new DurableMachineActivityPeriod(
+            processor,new(11),stream,1,11,
+            new MachineActivityPeriod(
+                machine,MachineState.Idle,start.AddHours(-1),start));
+
+        var authoritativeApproved =
+            HistoricalShiftDowntimeReconciliation.Calculate(
+                revision,shift,new(3600,0),stream,processor,new(12),
+                facts,[context],[unrelated,activity],[approval]);
+
+        var targetedApproved =
+            HistoricalShiftDowntimeReconciliation.Calculate(
+                revision,shift,new(3600,0),stream,processor,new(12),
+                facts,[context],[activity],[approval]);
+
+        Assert.NotNull(authoritativeApproved);
+        Assert.NotNull(targetedApproved);
+
+        Assert.Equal(
+            authoritativeApproved.Classified.ToArray(),
+            targetedApproved.Classified.ToArray());
+
+        Assert.Equal(
+            authoritativeApproved.UnclassifiedSeconds,
+            targetedApproved.UnclassifiedSeconds);
+
+        var authoritativeUnclassified =
+            HistoricalShiftDowntimeReconciliation.Calculate(
+                revision,shift,new(3600,0),stream,processor,new(12),
+                facts,[context],[unrelated,activity],[]);
+
+        var targetedUnclassified =
+            HistoricalShiftDowntimeReconciliation.Calculate(
+                revision,shift,new(3600,0),stream,processor,new(12),
+                facts,[context],[activity],[]);
+
+        Assert.NotNull(authoritativeUnclassified);
+        Assert.NotNull(targetedUnclassified);
+
+        Assert.Equal(
+            authoritativeUnclassified.Classified.ToArray(),
+            targetedUnclassified.Classified.ToArray());
+
+        Assert.Equal(
+            authoritativeUnclassified.UnclassifiedSeconds,
+            targetedUnclassified.UnclassifiedSeconds);
+
+        // Unrelated activity cannot substitute for missing required evidence.
+        Assert.Null(HistoricalShiftDowntimeReconciliation.Calculate(
+            revision,shift,new(3600,0),stream,processor,new(12),
+            facts,[context],[unrelated],[approval]));
+
+        Assert.Null(HistoricalShiftDowntimeReconciliation.Calculate(
+            revision,shift,new(3600,0),stream,processor,new(12),
+            facts,[context],[],[]));
+
+        // Selected activity must remain within the qualified frontier.
+        Assert.Null(HistoricalShiftDowntimeReconciliation.Calculate(
+            revision,shift,new(3600,0),stream,processor,new(11),
+            facts,[context],[activity],[approval]));
+
+        // Original activity identity and temporal coverage remain mandatory.
+        var wrongSequenceActivity = new DurableMachineActivityPeriod(
+            processor,new(12),stream,1,99,
+            new MachineActivityPeriod(
+                machine,MachineState.Stopped,start,end));
+
+        Assert.Null(HistoricalShiftDowntimeReconciliation.Calculate(
+            revision,shift,new(3600,0),stream,processor,new(12),
+            facts,[context],[wrongSequenceActivity],[approval]));
+
+        var outsideShiftActivity = new DurableMachineActivityPeriod(
+            processor,new(12),stream,1,12,
+            new MachineActivityPeriod(
+                machine,MachineState.Stopped,
+                start.AddHours(-1),start));
+
+        Assert.Null(HistoricalShiftDowntimeReconciliation.Calculate(
+            revision,shift,new(3600,0),stream,processor,new(12),
+            facts,[context],[outsideShiftActivity],[approval]));
+
     }
 }

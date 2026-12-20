@@ -6,7 +6,8 @@ namespace FactoryConnect.Persistence.SqlServer;
 /// <summary>Reads historical facts at the published aggregation revision and derives the
 /// activity frontier from their immutable context lineage, not the current checkpoint.</summary>
 public sealed class SqlServerHistoricalShiftDowntimeReader(
-    string connectionString, AvailabilityLossEvidenceReader availability) : IHistoricalShiftDowntimeReader
+    string connectionString, AvailabilityLossEvidenceReader availability,
+    bool targetedActivity = false) : IHistoricalShiftDowntimeReader
 {
     public async Task<DowntimeReconciliationResult?> ReadAsync(
         ShiftOperationalMetricReport report, CancellationToken cancellationToken = default)
@@ -30,9 +31,48 @@ public sealed class SqlServerHistoricalShiftDowntimeReader(
         if (stream.MachineId != report.MachineId ||
             contexts.Any(x => x.SourceStreamId != stream || x.SourceProcessorId != processor)) return null;
         var frontier = contexts.OrderByDescending(x => x.SourcePosition.Value).First().SourcePosition;
-        var activity = await new DowntimeActivityEvidenceLoader(
-            new SqlServerProductionContextActivityReader(connectionString,processor))
-            .ReadAsync(stream,processor,frontier,shift.StartsAtUtc,shift.EndsAtUtc,cancellationToken);
+        var activityReader = new SqlServerProductionContextActivityReader(
+            connectionString,processor);
+
+        IReadOnlyList<DurableMachineActivityPeriod>? activity;
+
+        if (targetedActivity)
+        {
+            const int maximumSelectedPositions = 100000;
+
+            var requiredPositions = contexts
+                .Select(x => x.SourcePosition)
+                .Distinct()
+                .OrderBy(x => x.Value)
+                .ToArray();
+
+            if (requiredPositions.Length == 0 ||
+                requiredPositions.Length > maximumSelectedPositions ||
+                requiredPositions.Any(x => x.Value == 0 || x > frontier))
+                return null;
+
+            activity = await activityReader.ReadExactPositionsAsync(
+                stream,requiredPositions,cancellationToken);
+
+            if (activity is null ||
+                activity.Count != requiredPositions.Length ||
+                !activity.Select(x => x.Position).SequenceEqual(requiredPositions) ||
+                activity.Any(x =>
+                    x.StreamId != stream ||
+                    x.ProcessorId != processor ||
+                    x.Period.MachineId != report.MachineId ||
+                    x.Position > frontier ||
+                    x.Period.EndedAt <= x.Period.StartedAt ||
+                    x.Period.StartedAt >= shift.EndsAtUtc ||
+                    x.Period.EndedAt <= shift.StartsAtUtc))
+                return null;
+        }
+        else
+        {
+            activity = await new DowntimeActivityEvidenceLoader(activityReader)
+                .ReadAsync(stream,processor,frontier,
+                    shift.StartsAtUtc,shift.EndsAtUtc,cancellationToken);
+        }
         if (activity is null) return null;
         var approved = await new SqlServerApprovedDowntimeEvidenceReader(connectionString)
             .ReadAsync(report.MachineId.Value,shift.StartsAtUtc,shift.EndsAtUtc,cancellationToken);
