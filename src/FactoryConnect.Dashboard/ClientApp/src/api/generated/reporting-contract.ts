@@ -83,6 +83,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reporting/v1/operational-metrics/historical-production/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["QueryHistoricalProduction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/machines/v1/{machineId}/current-state": {
         parameters: {
             query?: never;
@@ -121,6 +137,99 @@ export interface components {
             /** @enum {string} */
             coverage: "complete" | "behind" | "indeterminate";
             evidence: null | components["schemas"]["CurrentMachineStateEvidenceResponse"];
+        };
+        HistoricalProductionDayResponse: {
+            /** Format: date */
+            businessDate: string;
+            /** Format: int32 */
+            expectedMachineDays: number | string;
+            /** Format: int32 */
+            coveredMachineDays: number | string;
+            /** Format: int32 */
+            unscheduledMachineDays: number | string;
+            result: components["schemas"]["HistoricalProductionResultResponse"];
+        };
+        HistoricalProductionHttpRequest: {
+            /** Format: date */
+            fromInclusive: string;
+            /** Format: date */
+            throughInclusive: string;
+            sources: null | components["schemas"]["HistoricalProductionHttpSource"][];
+        };
+        HistoricalProductionHttpSource: {
+            /** Format: uuid */
+            machineId: string;
+            siteId: null | string;
+        };
+        HistoricalProductionMachineDayResponse: {
+            /** Format: uuid */
+            machineId: string;
+            siteId: string;
+            /** Format: date */
+            businessDate: string;
+            productionLineId: null | string;
+            /** Format: uint64 */
+            rosterRevision: null | number | string;
+            rosterStatus: string;
+            occurrences: components["schemas"]["HistoricalProductionOccurrenceResponse"][];
+            result: components["schemas"]["HistoricalProductionResultResponse"];
+        };
+        HistoricalProductionOccurrenceResponse: {
+            /** Format: uuid */
+            machineId: string;
+            siteId: string;
+            productionLineId: string;
+            shiftScheduleAssignmentId: string;
+            shiftId: string;
+            /** Format: date-time */
+            startsAtUtc: string;
+            /** Format: date-time */
+            endsAtUtc: string;
+            /** Format: uuid */
+            targetRevisionId: null | string;
+            /** Format: int32 */
+            targetRevisionNumber: null | number | string;
+            /** Format: uuid */
+            acceptedPublicationId: null | string;
+            result: components["schemas"]["HistoricalProductionResultResponse"];
+        };
+        HistoricalProductionResponse: {
+            /** Format: date */
+            fromInclusive: string;
+            /** Format: date */
+            throughInclusive: string;
+            /** Format: int32 */
+            expectedMachineDays: number | string;
+            /** Format: int32 */
+            coveredMachineDays: number | string;
+            /** Format: int32 */
+            unscheduledMachineDays: number | string;
+            /** Format: int32 */
+            expectedDays: number | string;
+            /** Format: int32 */
+            coveredDays: number | string;
+            /** Format: int32 */
+            qualifiedDays: number | string;
+            machineDays: components["schemas"]["HistoricalProductionMachineDayResponse"][];
+            daily: components["schemas"]["HistoricalProductionDayResponse"][];
+            total: components["schemas"]["HistoricalProductionResultResponse"];
+        };
+        HistoricalProductionResultResponse: {
+            status: string;
+            reason: null | string;
+            quantityUnit: null | string;
+            /** Format: double */
+            plannedQuantity: null | number | string;
+            /** Format: int64 */
+            acceptedQuantity: null | number | string;
+            /** Format: double */
+            shortfall: null | number | string;
+            /** Format: double */
+            attainmentPercent: null | number | string;
+            /** Format: int32 */
+            scheduledOccurrences: number | string;
+            /** Format: int32 */
+            qualifiedOccurrences: number | string;
         };
         MetricSourceRevisionResponse: {
             processorId: string;
@@ -471,6 +580,66 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    QueryHistoricalProduction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HistoricalProductionHttpRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoricalProductionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Gateway Timeout */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };

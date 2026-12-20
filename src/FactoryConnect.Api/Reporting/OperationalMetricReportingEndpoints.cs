@@ -103,7 +103,7 @@ public static class OperationalMetricReportingEndpoints
             .ProducesProblem(StatusCodes.Status500InternalServerError)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .ProducesProblem(StatusCodes.Status504GatewayTimeout)
-            .ExcludeFromDescription();
+            ;
 
         group.MapPost("/historical-machine-quality/query", QueryHistoricalMachineQualityAsync)
             .WithName("QueryHistoricalMachineQuality")

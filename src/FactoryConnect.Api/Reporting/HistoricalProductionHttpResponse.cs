@@ -1,4 +1,4 @@
-﻿using FactoryConnect.Core.Metrics;
+using FactoryConnect.Core.Metrics;
 
 namespace FactoryConnect.Api.Reporting;
 
@@ -7,6 +7,9 @@ public sealed record HistoricalProductionResultResponse(
     string? Reason,
     string? QuantityUnit,
     decimal? PlannedQuantity,
+    [property: System.Text.Json.Serialization.JsonNumberHandling(
+        System.Text.Json.Serialization.JsonNumberHandling.WriteAsString |
+        System.Text.Json.Serialization.JsonNumberHandling.AllowReadingFromString)]
     long? AcceptedQuantity,
     decimal? Shortfall,
     decimal? AttainmentPercent,
@@ -31,6 +34,9 @@ public sealed record HistoricalProductionMachineDayResponse(
     string SiteId,
     DateOnly BusinessDate,
     string? ProductionLineId,
+    [property: System.Text.Json.Serialization.JsonNumberHandling(
+        System.Text.Json.Serialization.JsonNumberHandling.WriteAsString |
+        System.Text.Json.Serialization.JsonNumberHandling.AllowReadingFromString)]
     ulong? RosterRevision,
     string RosterStatus,
     IReadOnlyList<HistoricalProductionOccurrenceResponse> Occurrences,
