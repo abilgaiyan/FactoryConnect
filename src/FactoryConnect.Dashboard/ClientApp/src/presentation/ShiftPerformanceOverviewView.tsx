@@ -36,9 +36,9 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
   })).filter(group => group.machines.length > 0);
   const selected = visibleGroups.flatMap(group => group.machines.flatMap(machine => machine.shifts.map(shift => ({ machine, shift }))));
   return (
-    <section className="equipment-performance" aria-labelledby="shift-performance-title">
-      <h2 id="shift-performance-title">Shift performance</h2>
-      <p className="report-eyebrow">Equipment performance · Production day: {formatReportDate(overview.productionDay)}</p>
+    <section className={showFilters ? "equipment-performance shift-report-management" : "equipment-performance"} aria-labelledby="shift-performance-title">
+      <h2 id="shift-performance-title">{showFilters ? "Report filters" : "Shift performance"}</h2>
+      {!showFilters && <p className="report-eyebrow">Equipment performance · Production day: {formatReportDate(overview.productionDay)}</p>}
       {showFilters && <div className="report-filters" role="group" aria-label="Equipment performance filters">
         <label>Production line <select value={lineFilter} onChange={event => { setLineFilter(event.target.value); setMachineFilter(""); setShiftFilter(""); }}>
           <option value="">All production lines</option>
@@ -54,8 +54,8 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
         </select></label>
         <button type="button" onClick={() => { setLineFilter(""); setMachineFilter(""); setShiftFilter(""); }}>Reset filters</button>
       </div>}
-      {showFilters && <p id="shift-filter-scope" className="report-scope-note">The shift filter includes every occurrence with that identifier. KPI cards appear only when exactly one machine and shift occurrence remains.</p>}
-      <p className="report-scope-note">Each shift result belongs to one machine and exact shift interval. Aggregate panels use separate qualified evidence queries.</p>
+      {showFilters && <p id="shift-filter-scope" className="report-scope-note">Select one machine and shift occurrence for detailed KPI cards.</p>}
+      <p className="report-scope-note">Each result represents one machine and shift interval. Aggregate OEE uses separately qualified evidence.</p>
       {showFilters && <nav className="report-section-nav" aria-label="Shift report sections">
         {([ ["overview", "Overview"], ["production", "Production"], ["oee", "OEE"], ["evidence", "Evidence"] ] as const).map(([id, label]) => (
           <button key={id} type="button" aria-pressed={activeSection === id} onClick={() => setActiveSection(id)}>{label}</button>

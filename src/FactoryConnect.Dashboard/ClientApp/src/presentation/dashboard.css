@@ -154,3 +154,30 @@ body { margin: 0; background: #f4f7fb; color: #172b3a; font: 16px/1.6 system-ui,
 .report-summary-cards span { color: #526579; font-size: .9rem; }
 .report-summary-cards strong { font-size: 1.5rem; }
 @media print { .report-section-nav { display: none; } .report-section-panel[hidden] { display: block; } }
+
+/* Compact management shift report; retain full-width evidence on demand. */
+#main-content .shift-report-management .report-section-nav button[aria-pressed="false"] { background: #eef3f8; color: #183b56; border-color: #c5d3e0; }
+#main-content .shift-report-management .report-section-nav button[aria-pressed="true"] { background: #155b91; color: white; border-color: #155b91; }
+#main-content .shift-report-management .report-section-nav button[aria-pressed="false"]:hover { background: #dce8f3; }
+.shift-report-management .report-filters { gap: .65rem; padding: .75rem; align-items: end; }
+.shift-report-management .report-filters label { flex: 1 1 10rem; min-width: 0; }
+.shift-report-management .report-filters select { width: 100%; min-width: 0; }
+.shift-report-management .report-scope-note { font-size: .85rem; margin-block: .5rem; }
+#main-content .shift-report-management .performance-table-scroll table { min-width: 58rem; table-layout: auto; }
+#main-content .shift-report-management .performance-table-scroll th,
+#main-content .shift-report-management .performance-table-scroll td { padding: .55rem; }
+.shift-report-management .performance-table-scroll th { white-space: nowrap; }
+.shift-report-management .performance-table-scroll td:nth-child(2) { min-width: 12rem; }
+.shift-report-management .performance-table-scroll td[data-state="calculated"] { font-variant-numeric: tabular-nums; }
+.shift-report-management .aggregate-oee-card { border: 1px solid #d9e2ec; border-radius: .5rem; padding: .85rem; margin-block: .75rem; }
+.shift-report-management .aggregate-oee-card h4 { margin: 0; overflow-wrap: anywhere; }
+.shift-report-management .aggregate-oee-card dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .65rem; margin-bottom: 0; }
+.shift-report-management .aggregate-oee-card dl > div { background: #f4f7fb; padding: .65rem; border-radius: .35rem; }
+.shift-report-management .aggregate-oee-card dt { color: #526579; font-size: .85rem; }
+.shift-report-management .aggregate-oee-card dd { margin: .35rem 0 0; font-weight: 600; }
+.shift-report-management .aggregate-oee-card progress { display: block; width: 100%; }
+@media print {
+  #main-content .shift-report-management .performance-table-scroll table { min-width: 0; }
+  .shift-report-management .performance-table-scroll th { white-space: normal; }
+  .shift-report-management .performance-table-scroll td:nth-child(2) { min-width: 0; }
+}

@@ -65,7 +65,7 @@ export function ProductionLineOeePanel({ sources, level = "line" }: { readonly s
     {eligible && !!attempt && !current && <p role="status">Loading {level} OEE…</p>}
     {current?.error && <p role="alert">{current.error}</p>}
     {current?.rows?.length === 0 && <p>No aggregate results available.</p>}
-    {current?.rows?.map(row => <article key={JSON.stringify([row.siteId, row.businessDate, row.productionLineId])}>
+    {current?.rows?.map(row => <article className="aggregate-oee-card" key={JSON.stringify([row.siteId, row.businessDate, row.productionLineId])}>
       <h4>{level === "line" ? row.productionLineId + " · " : ""}{row.siteId} · {row.businessDate}</h4>
       <p>{row.qualifiedOccurrences} of {row.expectedOccurrences} shift occurrences qualified</p>
       <dl>{metrics.map(metric => <div key={metric}>

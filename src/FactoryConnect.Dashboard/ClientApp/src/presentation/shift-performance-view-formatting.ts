@@ -11,7 +11,7 @@ export function formatPresentedMetric(metric: PresentedMetric): PresentedMetricT
     case "calculated":
       return {
         primary: metric.unit.toLowerCase() === "ratio"
-          ? `${formatRatioAsPercentage(metric.value)}%`
+          ? `${compactPercentage(formatRatioAsPercentage(metric.value))}%`
           : `${String(metric.value)} ${metric.unit}`,
         evidence: null,
       };
@@ -33,4 +33,15 @@ export function formatPresentedMetric(metric: PresentedMetric): PresentedMetricT
 function formatReasonEvidence(reasonCode: string | null, reasonOperandName: string | null): string | null {
   const evidence = [reasonCode, reasonOperandName].filter((value): value is string => value !== null);
   return evidence.length === 0 ? null : evidence.join(" / ");
+}
+
+// Round display text only; avoid binary floating-point conversion of decimal evidence.
+function compactPercentage(value: string): string {
+  const match = /^(-?)(\d+)\.(\d{3,})$/.exec(value);
+  if (!match) return value;
+  const fraction = match[3]!;
+  const rounded = BigInt(match[2]! + fraction.slice(0, 2)) + (fraction[2]! >= "5" ? 1n : 0n);
+  const digits = rounded.toString().padStart(3, "0");
+  const result = `${digits.slice(0, -2)}.${digits.slice(-2)}`.replace(/\.?0+$/, "");
+  return `${rounded === 0n ? "" : match[1]}${result}`;
 }

@@ -71,3 +71,11 @@ test("the inconsistent OEE fixture is formatted independently rather than recomp
   assert.equal(quality.primary, "90%");
   assert.equal(oee.primary, "37%");
 });
+
+test("compact ratio display rounds decimal text without clamping or mutating evidence", () => {
+  for (const [value, expected] of [["0.19281046", "19.28%"], ["17.06540706", "1706.54%"], ["0.99995", "100%"], ["0.000001", "0%"], ["0.12345", "12.35%"]]) {
+    const metric = Object.freeze({ ...identity("performance"), state: "calculated", value, unit: "Ratio" });
+    assert.equal(formatPresentedMetric(metric).primary, expected);
+    assert.equal(metric.value, value);
+  }
+});
