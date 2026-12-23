@@ -237,3 +237,16 @@ test("shift authority ordering violations fail closed rather than sorting occurr
     error => error instanceof ShiftPresentationContractFailure && error.reason === "out-of-order-occurrence",
   );
 });
+
+test("daily report retains exact production-day historical verification states", () => {
+  const configured = source(1);
+  const model = compose([configured], [
+    productionDayItem(configured, "availability", { historicalVerificationStatus: "Pending" }),
+    productionDayItem(configured, "quality", { historicalVerificationStatus: "Verified" }),
+    productionDayItem(configured, "performance"),
+  ]);
+  const cells = flattenMachines(model)[0].productionDayCells;
+  assert.equal(cells.find(cell => cell.metricKey === "availability").historicalVerificationStatus, "Pending");
+  assert.equal(cells.find(cell => cell.metricKey === "quality").historicalVerificationStatus, "Verified");
+  assert.equal(cells.find(cell => cell.metricKey === "performance").historicalVerificationStatus, null);
+});

@@ -262,7 +262,11 @@ function isOperationalMetricItem(value: unknown): boolean {
     || !isString(value.unit)
     || !isNullableString(value.reasonCode)
     || !isNullableString(value.reasonOperandName)
-    || !isSourceRevision(value.sourceRevision)) {
+    || !isSourceRevision(value.sourceRevision)
+    || !(value.historicalVerificationStatus === undefined
+      || value.historicalVerificationStatus === null
+      || value.historicalVerificationStatus === "Pending"
+      || value.historicalVerificationStatus === "Verified")) {
     return false;
   }
 

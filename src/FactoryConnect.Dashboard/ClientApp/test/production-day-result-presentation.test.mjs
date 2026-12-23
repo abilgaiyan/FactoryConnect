@@ -103,3 +103,14 @@ test("production-day results preserve authoritative states, context, revision, a
   assert.match(html, new RegExp(unknownMachineId));
   assert.doesNotMatch(html, /Additional reporting results are available\./);
 });
+
+test("historical verification is separate from calculation status", () => {
+  const html = renderToStaticMarkup(React.createElement(ProductionDayMetricResults, {
+    page: { items: [metric({ historicalVerificationStatus: "Pending" }),
+      metric({ metricKey: "quality", historicalVerificationStatus: "Verified" }),
+      metric({ metricKey: "performance" })] }, sources: [],
+  }));
+  for (const label of ["Pending", "Verified", "Not assessed"]) {
+    assert.ok(html.includes(`<td>${label}</td>`));
+  }
+});

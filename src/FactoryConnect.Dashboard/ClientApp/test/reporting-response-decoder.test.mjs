@@ -294,3 +294,14 @@ test("response body is consumed exactly once", async () => {
   assert.equal(response.bodyUsed, true);
   await assert.rejects(response.json());
 });
+
+test("historical verification accepts bound states and rejects invalid successful results", async () => {
+  for (const status of [undefined, null, "Pending", "Verified"]) {
+    const page = validPage(validProductionDayItem({ historicalVerificationStatus: status }));
+    const decoded = await decoder.decode(jsonResponse(page));
+    assert.equal(decoded.items[0].historicalVerificationStatus, status);
+  }
+  for (const status of ["Invalid", "unknown", 1, true]) {
+    await assertProtocolFailure(jsonResponse(validPage(validShiftItem({ historicalVerificationStatus: status }))));
+  }
+});

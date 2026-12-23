@@ -140,6 +140,7 @@ function projectProductionDayCell(metric: ProductionDayMetricDisplay): DailyRepo
         value: metric.value,
         unit: metric.unit,
         sourceRevision: metric.sourceRevision,
+        historicalVerificationStatus: metric.reportItem?.historicalVerificationStatus ?? null,
       };
     case "unavailable":
     case "insufficient-evidence":
@@ -150,6 +151,7 @@ function projectProductionDayCell(metric: ProductionDayMetricDisplay): DailyRepo
         reasonCode: metric.reasonCode,
         reasonOperandName: metric.reasonOperandName,
         sourceRevision: metric.sourceRevision,
+        historicalVerificationStatus: metric.reportItem?.historicalVerificationStatus ?? null,
       };
     case "missing":
       return {

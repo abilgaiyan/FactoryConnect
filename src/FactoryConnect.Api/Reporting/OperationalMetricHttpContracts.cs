@@ -90,7 +90,8 @@ public sealed record OperationalMetricItemResponse(
     int? PublicationFormatVersion = null,
     string? EvaluationPolicyId = null,
     string? ResultId = null,
-    string? ConflictWitnessId = null);
+    string? ConflictWitnessId = null,
+    string? HistoricalVerificationStatus = null);
 
 public sealed record OperationalMetricPageResponse(
     IReadOnlyList<OperationalMetricItemResponse> Items,
@@ -214,7 +215,8 @@ internal static class OperationalMetricHttpMapper
             item.PublicationMetadata?.PublicationFormatVersion,
             item.PublicationMetadata?.EvaluationPolicyId,
             item.PublicationMetadata?.ResultId,
-            item.PublicationMetadata?.ConflictWitnessId);
+            item.PublicationMetadata?.ConflictWitnessId,
+            item.HistoricalVerification?.ToString());
     }
 
     private static ProductionDayShiftOperationalMetricResponse ToResponse(

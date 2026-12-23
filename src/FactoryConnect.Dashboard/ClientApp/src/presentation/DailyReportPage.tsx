@@ -204,7 +204,7 @@ function DailyReportMachineSection({ machine, shiftFiltered }: { readonly machin
       <p>Production line: {machine.productionLineId}</p>
 
       {!shiftFiltered && <><h5>Production day</h5>
-      <MetricTable cells={machine.productionDayCells} caption={`${machine.displayName} production-day metrics`} /></>}
+      <MetricTable showHistoricalVerification cells={machine.productionDayCells} caption={`${machine.displayName} production-day metrics`} /></>}
 
       <h5>Shifts</h5>
       {machine.shifts.length === 0
@@ -233,7 +233,7 @@ function DailyReportShiftSection({ shift }: { readonly shift: DailyReportShift }
   );
 }
 
-function MetricTable({ cells, caption }: { readonly cells: readonly DailyReportCell[]; readonly caption: string }) {
+function MetricTable({ cells, caption, showHistoricalVerification = false }: { readonly cells: readonly DailyReportCell[]; readonly caption: string; readonly showHistoricalVerification?: boolean }) {
   return (
     <table className="daily-report-metrics">
       <caption>{caption}</caption>
@@ -244,7 +244,7 @@ function MetricTable({ cells, caption }: { readonly cells: readonly DailyReportC
       </thead>
       <tbody>
         <tr>
-          {cells.map(cell => <td key={cell.metricKey}><DailyReportCellValue cell={cell} /></td>)}
+          {cells.map(cell => <td key={cell.metricKey}><DailyReportCellValue cell={cell} />{showHistoricalVerification && cell.state !== "missing" && <><br /><span>Historical verification: {cell.historicalVerificationStatus === "Verified" ? "Verified" : cell.historicalVerificationStatus === "Pending" ? "Pending" : "Not assessed"}</span></>}</td>)}
         </tr>
       </tbody>
     </table>

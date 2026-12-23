@@ -62,20 +62,56 @@ public sealed class ContainmentReportingHttpContractTests
         Assert.Equal(200, (int)response.StatusCode);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var item = json.RootElement.GetProperty("items")[0];
-        if (scope == 2) item = item.GetProperty("metrics")[0];
+        if (scope == 2)
+        {
+            item = item.GetProperty("metrics")[0];
+            Assert.False(item.TryGetProperty("historicalVerificationStatus", out _));
+        }
+        else
+        {
+            Assert.Equal(JsonValueKind.Null, item.GetProperty("historicalVerificationStatus").ValueKind);
+        }
         Assert.Equal(kind == 2 ? (int?)null : kind == 0 ? 1 : 2, item.GetProperty("publicationFormatVersion").GetInt32OrNull());
         Assert.Equal(metadata?.EvaluationPolicyId, item.GetProperty("evaluationPolicyId").GetString());
         Assert.Equal(metadata?.ResultId, item.GetProperty("resultId").GetString());
         Assert.Equal(metadata?.ConflictWitnessId, item.GetProperty("conflictWitnessId").GetString());
     }
 
-    private sealed class Reader(Exception? error, OperationalMetricPublicationMetadata? metadata = null)
+    [Theory]
+    [InlineData(HistoricalVerificationStatus.Pending, 0, "Pending")]
+    [InlineData(HistoricalVerificationStatus.Pending, 1, "Pending")]
+    [InlineData(HistoricalVerificationStatus.Verified, 0, "Verified")]
+    [InlineData(HistoricalVerificationStatus.Verified, 1, "Verified")]
+    public async Task HistoricalVerificationSerializesWithoutChangingCalculatedResult(
+        HistoricalVerificationStatus verification, int scope, string expected)
+    {
+        var metadata = new OperationalMetricPublicationMetadata(
+            2, AvailabilityContainmentV1.PolicyId, new string('A', 64), new string('B', 64));
+        await using var app = await App(new Reader(null, metadata, verification));
+        using var response = await Send(app, scope);
+        Assert.Equal(200, (int)response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var item = json.RootElement.GetProperty("items")[0];
+        Assert.Equal(expected, item.GetProperty("historicalVerificationStatus").GetString());
+        Assert.Equal("calculated", item.GetProperty("status").GetString());
+        Assert.Equal(0.875m, item.GetProperty("value").GetDecimal());
+        Assert.Equal(metadata.ResultId, item.GetProperty("resultId").GetString());
+        Assert.Equal(metadata.ConflictWitnessId, item.GetProperty("conflictWitnessId").GetString());
+        Assert.Equal(1UL, item.GetProperty("sourceRevision").GetProperty("position").GetUInt64());
+    }
+
+    private sealed class Reader(Exception? error, OperationalMetricPublicationMetadata? metadata = null,
+        HistoricalVerificationStatus? verification = null)
         : IOperationalMetricQueryReader, IProductionDayShiftOperationalMetricQueryReader
     {
         private OperationalMetricProjectionSummary Summary(OperationalMetricPeriodId period) => new(Processor,
             new(Machine, period, new(CanonicalMetricKeys.Availability, "1.0"), OperationalMetricEvaluationContextKey.Unpartitioned),
-            OperationalMetricEvaluationStatus.Unavailable, null, "ratio", OperationalMetricEvaluationReasonCode.MissingOperand,
-            "ActualProductionTime", new(new("aggregation"), MetricInputStreamId.ForMachine(Machine), new(1)), metadata);
+            verification is null ? OperationalMetricEvaluationStatus.Unavailable : OperationalMetricEvaluationStatus.Calculated,
+            verification is null ? null : 0.875m, "ratio",
+            verification is null ? OperationalMetricEvaluationReasonCode.MissingOperand : null,
+            verification is null ? "ActualProductionTime" : null,
+            new(new("aggregation"), MetricInputStreamId.ForMachine(Machine), new(1)), metadata)
+            { HistoricalVerification = verification };
         public ValueTask<ReportingPage<OperationalMetricQueryItem>> ReadAsync(OperationalMetricReportQuery query, CancellationToken cancellationToken)
         {
             if (error is not null) throw error;

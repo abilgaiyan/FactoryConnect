@@ -281,6 +281,7 @@ export interface components {
             evaluationPolicyId?: null | string;
             resultId?: null | string;
             conflictWitnessId?: null | string;
+            historicalVerificationStatus?: null | string;
         };
         OperationalMetricPageResponse: {
             items: components["schemas"]["OperationalMetricItemResponse"][];

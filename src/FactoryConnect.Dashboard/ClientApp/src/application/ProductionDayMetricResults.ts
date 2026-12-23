@@ -39,6 +39,7 @@ export function ProductionDayMetricResults({
             "Metric",
             "Version",
             "Status",
+            "Historical verification",
             "Value",
             "Unit",
             "Reason",
@@ -76,6 +77,8 @@ export function ProductionDayMetricResults({
             item.definitionVersion,
             item.scope === "production-day" && item.metricKey === "oee" && item.status === "calculated"
               ? "calculated (provisional; shift coverage not verified)" : item.status,
+            item.historicalVerificationStatus === "Verified" ? "Verified"
+              : item.historicalVerificationStatus === "Pending" ? "Pending" : "Not assessed",
             item.value === null ? "—" : String(item.value),
             item.unit,
             reason,

@@ -22,6 +22,7 @@ export type DailyReportCellState =
 interface DailyReportCellIdentity {
   readonly metricKey: DailyReportMetricKey;
   readonly version: "1.0";
+  readonly historicalVerificationStatus?: string | null;
 }
 
 export type DailyReportCell =
