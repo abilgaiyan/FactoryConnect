@@ -19,6 +19,7 @@ export interface ShiftPerformanceOverviewViewProps {
 }
 
 export function ShiftPerformanceOverviewView({ overview, showFilters = true }: ShiftPerformanceOverviewViewProps) {
+  const [activeSection, setActiveSection] = useState<"overview" | "production" | "oee" | "evidence">("overview");
   const [lineFilter, setLineFilter] = useState("");
   const [machineFilter, setMachineFilter] = useState("");
   const [shiftFilter, setShiftFilter] = useState("");
@@ -55,15 +56,25 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
       </div>}
       {showFilters && <p id="shift-filter-scope" className="report-scope-note">The shift filter includes every occurrence with that identifier. KPI cards appear only when exactly one machine and shift occurrence remains.</p>}
       <p className="report-scope-note">Each shift result belongs to one machine and exact shift interval. Aggregate panels use separate qualified evidence queries.</p>
+      {showFilters && <nav className="report-section-nav" aria-label="Shift report sections">
+        {([ ["overview", "Overview"], ["production", "Production"], ["oee", "OEE"], ["evidence", "Evidence"] ] as const).map(([id, label]) => (
+          <button key={id} type="button" aria-pressed={activeSection === id} onClick={() => setActiveSection(id)}>{label}</button>
+        ))}
+      </nav>}
+      <div className="report-section-panel" data-report-section="production" hidden={showFilters && activeSection !== "production"}>
+      {showFilters && selected.length > 0 && <ManagementProductionReport key={JSON.stringify([overview.productionDay, lineFilter, machineFilter, shiftFilter, selected.map(x => [machineKey(x.machine), x.shift.shift])])} occurrences={selected} />}
+      </div>
+      <div className="report-section-panel" data-report-section="oee" hidden={showFilters && activeSection !== "oee"}>
       {showFilters && machines.some(machine => machine.shifts.length > 0) && <ProductionLineOeePanel level="factory"
         key={JSON.stringify(["factory", overview.productionDay, machines.map(machine => [machineKey(machine), machine.siteId])])}
         sources={machines.map(machine => ({ machineId: machine.machineId, processorId: machine.processorId, siteId: machine.siteId, businessDate: overview.productionDay }))} />}
       {showFilters && lineMachines.some(machine => (!machineFilter || machineKey(machine) === machineFilter) && machine.shifts.length > 0) && <ProductionLineOeePanel key={JSON.stringify([overview.productionDay, lineFilter, machineFilter, machines.map(machineKey)])}
         sources={lineMachines.filter(machine => !machineFilter || machineKey(machine) === machineFilter)
           .map(machine => ({ machineId: machine.machineId, processorId: machine.processorId, siteId: machine.siteId, businessDate: overview.productionDay }))} />}
-      {showFilters && selected.length > 0 && <ManagementProductionReport key={JSON.stringify([overview.productionDay, lineFilter, machineFilter, shiftFilter, selected.map(x => [machineKey(x.machine), x.shift.shift])])} occurrences={selected} />}
       {showFilters && selected.length === 1 && <SupervisorDemoOee key={JSON.stringify([selected[0]!.machine.machineId, selected[0]!.shift.shift, selected[0]!.shift.sourceRevision])} machine={selected[0]!.machine} occurrence={selected[0]!.shift} />}
       {showFilters && selected.length !== 1 && <p className="report-scope-note">Select one machine and shift to view detailed OEE metrics.</p>}
+      </div>
+      <div className="report-section-panel" data-report-section="evidence" hidden={showFilters && activeSection !== "evidence"}>
       {selected.length > 0 && <details className="performance-evidence" aria-label="OEE reporting coverage">
         <summary>OEE reporting coverage</summary>
         <p className="report-scope-note">Counts of exact shift occurrences in the current filters, not a factory-wide OEE average or production total.</p>
@@ -110,6 +121,13 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
             : <p>No unresolved OEE evidence gaps reported for these shift occurrences.</p>;
         })()}
       </details>}
+      </div>
+      <div className="report-section-panel" data-report-section="overview" hidden={showFilters && activeSection !== "overview"}>
+      {showFilters && selected.length > 0 && <div className="report-summary-cards" aria-label="Selected shift coverage">
+        <div><span>Machines</span><strong>{new Set(selected.map(({ machine }) => machineKey(machine))).size}</strong></div>
+        <div><span>Shift occurrences</span><strong>{selected.length}</strong></div>
+        <div><span>Calculated OEE</span><strong>{selected.filter(({ shift }) => shift.oee.state === "calculated").length} / {selected.length}</strong></div>
+      </div>}
       {selected.length === 1 && <p className="report-scope-note">Selected: {selected[0]!.machine.displayName} · {selected[0]!.shift.shift.shiftId} · {formatReportTimestamp(selected[0]!.shift.shift.startsAtUtc)} – {formatReportTimestamp(selected[0]!.shift.shift.endsAtUtc)}</p>}
       {selected.length === 1 && <section className="performance-kpis" aria-label="Selected shift metrics">
         {[selected[0]!.shift.availability, selected[0]!.shift.utilization, selected[0]!.shift.performance, selected[0]!.shift.quality, selected[0]!.shift.oee].map(metric => {
@@ -168,6 +186,7 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
         : visibleGroups.map((group, index) => (
           <ShiftPerformanceGroupView key={`${group.groupName ?? "ungrouped"}-${index}`} group={group} showHeading={overview.groups.length > 1} />
         ))}
+      </div>
     </section>
   );
 }

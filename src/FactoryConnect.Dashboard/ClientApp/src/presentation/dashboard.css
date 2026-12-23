@@ -143,3 +143,14 @@ body { margin: 0; background: #f4f7fb; color: #172b3a; font: 16px/1.6 system-ui,
 .session-bar > span { margin-right: auto; font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
 .session-bar [role=alert] { flex-basis: 100%; }
 @media print { .session-bar { display: none !important; } }
+
+/* Reporting section navigation retains mounted report state. */
+.report-section-nav { display: flex; flex-wrap: wrap; gap: .4rem; border-bottom: 1px solid #d9e2ec; margin: 1rem 0; padding-bottom: .6rem; }
+.report-section-nav button { background: #eef3f8; color: #183b56; border: 1px solid #c5d3e0; }
+.report-section-nav button[aria-pressed="true"] { background: #155b91; color: white; border-color: #155b91; }
+.report-section-panel[hidden] { display: none; }
+.report-summary-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .75rem; margin: 1rem 0; }
+.report-summary-cards > div { display: grid; gap: .4rem; padding: .9rem; border: 1px solid #d9e2ec; border-radius: .5rem; background: #f4f7fb; }
+.report-summary-cards span { color: #526579; font-size: .9rem; }
+.report-summary-cards strong { font-size: 1.5rem; }
+@media print { .report-section-nav { display: none; } .report-section-panel[hidden] { display: block; } }

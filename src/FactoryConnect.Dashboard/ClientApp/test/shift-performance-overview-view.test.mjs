@@ -255,3 +255,25 @@ test("selected shift cards explain canonical evidence gaps without substituting 
   assert.match(html, />0%<\/td>/);
   assert.match(html, /<strong>Unavailable<\/strong>/);
 });
+
+test("report navigation preserves mounted sections and shared filters", async t => {
+  const { mountInDom } = await import("./dom-test-harness.mjs");
+  const h = await mountInDom(createElement(ShiftPerformanceOverviewView, {
+    overview: overview([{ groupName: "Line A", machines: [machine("M1", "One", [shift()])] }]),
+  }));
+  t.after(() => h.dispose());
+  const panel = id => h.document.querySelector(`[data-report-section="${id}"]`);
+  const nav = h.document.querySelector('nav[aria-label="Shift report sections"]');
+  const original = panel("overview");
+  assert.equal(original.hidden, false);
+  for (const id of ["production", "oee", "evidence"]) assert.equal(panel(id).hidden, true);
+  for (const id of ["production", "oee", "evidence", "overview"]) {
+    const button = [...nav.querySelectorAll("button")].find(b => b.textContent.toLowerCase() === id);
+    await h.click(button);
+    assert.equal(button.getAttribute("aria-pressed"), "true");
+    assert.equal(panel(id).hidden, false);
+    assert.equal(h.document.querySelectorAll(".report-section-panel:not([hidden])").length, 1);
+  }
+  assert.equal(panel("overview"), original);
+  assert.ok(h.document.querySelector(".report-filters"));
+});
