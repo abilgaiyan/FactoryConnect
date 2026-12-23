@@ -626,6 +626,31 @@ internal static class SqlContainmentVerifiedRead
         return summaries.AsReadOnly();
     }
 
+    // The caller has already validated complete window membership in this transaction.
+    internal static async Task<IReadOnlyList<OperationalMetricProjectionSummary>> BindWindowVerificationStatusesAsync(
+        SqlConnection connection, SqlTransaction transaction, OperationalMetricProjectionProcessorId processor,
+        IReadOnlyList<OperationalMetricProjectionSummary> summaries, CancellationToken token)
+    {
+        SqlContainmentHistoricalContributionReader.RequireStableTransaction(connection, transaction);
+        token.ThrowIfCancellationRequested();
+        if (summaries.Count == 0) return [];
+        var contract = SqlServerHistoricalVerificationExecutor.VerificationContract;
+        var identities = summaries.Select(summary => new HistoricalVerificationIdentity(processor,
+            summary.SourceRevision, summary.PublicationMetadata!, contract)).ToArray();
+        var statuses = await SqlServerHistoricalVerificationAttemptStore.ReadBoundStatusesAsync(
+            connection, transaction, identities, contract, token);
+        var output = new List<OperationalMetricProjectionSummary>(summaries.Count);
+        for (var index = 0; index < summaries.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var status = statuses[identities[index]];
+            if (status == HistoricalVerificationStatus.Invalid)
+                throw Integrity("Reporting window contains an invalid historical verification result.");
+            output.Add(summaries[index] with { HistoricalVerification = status });
+        }
+        return output.AsReadOnly();
+    }
+
     // Qualification-only detail. Keep published claims distinct from a verified projection.
     internal sealed record PublishedCandidateDetail(
         OperationalMetricProjectionSummary Summary, ContainmentResultDocument Evidence);

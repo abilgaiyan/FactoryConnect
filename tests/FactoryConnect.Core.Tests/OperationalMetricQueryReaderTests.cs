@@ -61,6 +61,21 @@ public sealed class OperationalMetricQueryReaderTests
         Assert.Null(page.ContinuationToken);
     }
 
+    [Theory]
+    [InlineData(HistoricalVerificationStatus.Pending)]
+    [InlineData(HistoricalVerificationStatus.Verified)]
+    public void QueryItemPreservesHistoricalVerification(HistoricalVerificationStatus status)
+    {
+        var machine = MachineId.New();
+        var processor = new OperationalMetricProjectionProcessorId("metrics-a");
+        var day = new ProductionDayId(new SiteId("site-a"), new DateOnly(2026, 8, 29));
+        var summary = Summary(processor, machine, new OperationalMetricPeriodId.ProductionDay(day))
+            with { HistoricalVerification = status };
+        var item = OperationalMetricQueryItem.FromSummary(summary);
+        Assert.Equal(status, item.HistoricalVerification);
+        AssertCommon(summary, item);
+    }
+
     [Fact]
     public async Task PreCancelledReadDoesNotInvokeReportingReader()
     {
@@ -94,6 +109,7 @@ public sealed class OperationalMetricQueryReaderTests
         Assert.Equal(expected.ReasonCode, actual.ReasonCode);
         Assert.Equal(expected.ReasonOperandName, actual.ReasonOperandName);
         Assert.Equal(expected.SourceRevision, actual.SourceRevision);
+        Assert.Equal(expected.HistoricalVerification, actual.HistoricalVerification);
     }
 
     private static OperationalMetricProjectionSummary Summary(

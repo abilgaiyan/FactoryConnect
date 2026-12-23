@@ -95,6 +95,8 @@ internal sealed class SqlServerOperationalMetricReportingQueryProvider :
                 var candidates = SqlContainmentVerifiedRead.MaterializePublishedCandidateSummaries(source.ProcessorId, payloads, token);
                 if (authoritative is null)
                 {
+                    candidates = await SqlContainmentVerifiedRead.BindWindowVerificationStatusesAsync(
+                        c, transaction, source.ProcessorId, candidates, token);
                     timing?.SetTag("input.count", candidates.Count);
                     timing?.SetTag("stage.completed", true);
                     return candidates;

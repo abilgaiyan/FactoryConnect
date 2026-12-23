@@ -85,6 +85,8 @@ public sealed record OperationalMetricProjectionSummary
     public OperationalMetricPublicationMetadata? PublicationMetadata { get; }
 
     public MetricAggregationCheckpoint SourceRevision { get; }
+
+    public HistoricalVerificationStatus? HistoricalVerification { get; init; }
 }
 
 public sealed record OperationalMetricReportItem

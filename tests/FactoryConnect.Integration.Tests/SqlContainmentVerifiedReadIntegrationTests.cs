@@ -962,6 +962,107 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         Assert.Null(await Reader.ReadDetailAsync(batch.Processor, missingKey, default));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReportingWindowBindsDurableStatusAndFailsClosed(bool day)
+    {
+        var envelopes = await new SqlContainmentHistoricalResultIntegrationTests(fixture).CreateVerifiedReadEvidenceAsync(day);
+        await new SqlContainmentPublicationTransaction(fixture.ConnectionString).PublishAsync(envelopes, null, default);
+        var batch = ContainmentArchiveBatch.Preflight(envelopes);
+        var key = batch.Results[0].Document.Key;
+        var query = ReportingWindowQuery(batch.Processor, key);
+        var strict = new SqlServerOperationalMetricReportingQueryProvider(fixture.ConnectionString);
+        var shadow = new SqlServerOperationalMetricReportingQueryProvider(fixture.ConnectionString, shadow: true);
+        var candidate = new SqlServerOperationalMetricReportingQueryProvider(fixture.ConnectionString, publishedCandidate: true);
+        var expected = await strict.ReadWindowAsync(query, null, 20, default);
+        Assert.Equal(5, expected.Count);
+        Assert.All(expected, item => Assert.Null(item.HistoricalVerification));
+        var pending = await candidate.ReadWindowAsync(query, null, 20, default);
+        Assert.Equal(expected.ToArray(), pending.Select(item => item with { HistoricalVerification = null }).ToArray());
+        Assert.All(pending, item => Assert.Equal(HistoricalVerificationStatus.Pending, item.HistoricalVerification));
+        var selected = pending[0];
+        var contract = SqlServerHistoricalVerificationExecutor.VerificationContract;
+        var identity = new HistoricalVerificationIdentity(batch.Processor, selected.SourceRevision, selected.PublicationMetadata!, contract);
+        var executor = new SqlServerHistoricalVerificationExecutor(fixture.ConnectionString);
+        Assert.Equal(HistoricalVerificationOutcome.Verified, (await executor.ExecuteAsync(identity)).Outcome);
+        var verified = await candidate.ReadWindowAsync(query, null, 20, default);
+        Assert.Equal(expected.ToArray(), verified.Select(item => item with { HistoricalVerification = null }).ToArray());
+        Assert.All(verified, item => Assert.Equal(item.Key == selected.Key
+            ? HistoricalVerificationStatus.Verified : HistoricalVerificationStatus.Pending, item.HistoricalVerification));
+        var page = await candidate.ReadWindowAsync(query, null, 2, default);
+        Assert.Equal(verified.Take(2).ToArray(), page.ToArray());
+        Assert.Equal(verified.Skip(2).ToArray(), (await candidate.ReadWindowAsync(query, page[^1].Key, 20, default)).ToArray());
+        var filtered = ReportingWindowQuery(batch.Processor, key, selected.Key.DefinitionId);
+        Assert.Equal(selected.Key, Assert.Single(await candidate.ReadWindowAsync(filtered, null, 20, default)).Key);
+        Assert.Equal(expected.ToArray(), (await shadow.ReadWindowAsync(query, null, 20, default)).ToArray());
+
+        var store = new SqlServerHistoricalVerificationAttemptStore(fixture.ConnectionString);
+        var now = DateTimeOffset.UtcNow;
+        await store.RecordAsync(new HistoricalVerificationAttempt(Guid.NewGuid(), identity, now, now,
+            HistoricalVerificationOutcome.IntegrityDiscrepancy));
+        await store.RecordAsync(new HistoricalVerificationAttempt(Guid.NewGuid(), identity, now, now,
+            HistoricalVerificationOutcome.Verified));
+        await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => candidate.ReadWindowAsync(query, null, 20, default).AsTask());
+        Assert.Equal(expected.ToArray(), (await strict.ReadWindowAsync(query, null, 20, default)).ToArray());
+        Assert.Equal(expected.ToArray(), (await shadow.ReadWindowAsync(query, null, 20, default)).ToArray());
+    }
+
+    [Fact]
+    public async Task ReportingWindowDoesNotInheritVerificationAcrossPublicationAdvance()
+    {
+        var (first, next) = await new SqlContainmentHistoricalResultIntegrationTests(fixture).CreatePublicationAdvanceEvidenceAsync();
+        var prior = ContainmentArchiveBatch.Preflight(first);
+        var proposed = ContainmentArchiveBatch.Preflight(next);
+        var publisher = new SqlContainmentPublicationTransaction(fixture.ConnectionString);
+        await publisher.PublishAsync(first, null, default);
+        var candidate = new SqlServerOperationalMetricReportingQueryProvider(fixture.ConnectionString, publishedCandidate: true);
+        var executor = new SqlServerHistoricalVerificationExecutor(fixture.ConnectionString);
+        var contract = SqlServerHistoricalVerificationExecutor.VerificationContract;
+        var verifiedIdentities = new HashSet<HistoricalVerificationIdentity>();
+        foreach (var key in prior.Results.Select(result => result.Document.Key))
+        {
+            var item = Assert.Single(await candidate.ReadWindowAsync(ReportingWindowQuery(prior.Processor, key, key.DefinitionId), null, 20, default),
+                item => item.Key == key);
+            var identity = new HistoricalVerificationIdentity(prior.Processor, item.SourceRevision, item.PublicationMetadata!, contract);
+            Assert.Equal(HistoricalVerificationOutcome.Verified, (await executor.ExecuteAsync(identity)).Outcome);
+            verifiedIdentities.Add(identity);
+        }
+        await publisher.PublishAsync(next, new OperationalMetricProjectionCheckpoint(prior.Processor, prior.Cut,
+            new OperationalMetricProjectionBatchManifest(prior.Results.Select(result => result.Document.Key))), default);
+        var expected = prior.Results.ToDictionary(result => result.Document.Key);
+        foreach (var result in proposed.Results) expected[result.Document.Key] = result;
+        foreach (var (key, result) in expected)
+        {
+            var item = Assert.Single(await candidate.ReadWindowAsync(ReportingWindowQuery(prior.Processor, key, key.DefinitionId), null, 20, default),
+                item => item.Key == key);
+            Assert.Equal(result.Document.SourceRevision, item.SourceRevision);
+            Assert.Equal(Convert.ToHexString(result.Id), item.PublicationMetadata!.ResultId);
+            var identity = new HistoricalVerificationIdentity(prior.Processor, item.SourceRevision, item.PublicationMetadata!, contract);
+            Assert.Equal(verifiedIdentities.Contains(identity) ? HistoricalVerificationStatus.Verified : HistoricalVerificationStatus.Pending,
+                item.HistoricalVerification);
+        }
+        Assert.Contains(expected.Values, result => result.Document.SourceRevision == prior.Cut);
+        Assert.Contains(expected.Values, result => result.Document.SourceRevision == proposed.Cut);
+    }
+
+    private static OperationalMetricReportQuery ReportingWindowQuery(OperationalMetricProjectionProcessorId processor,
+        OperationalMetricEvaluationKey key, OperationalMetricDefinitionId? definition = null)
+    {
+        var sources = new OperationalMetricReportingSourceSelection([new OperationalMetricReportingSource(key.MachineId, processor)]);
+        var metrics = definition is null ? null : new OperationalMetricDefinitionSelection([definition]);
+        return key.PeriodId switch
+        {
+            OperationalMetricPeriodId.ProductionDay day => new ProductionDayOperationalMetricReportQuery(sources,
+                day.ProductionDayId.BusinessDate, day.ProductionDayId.BusinessDate.AddDays(1), metrics, null, null,
+                OperationalMetricReportOrder.PeriodAscending, new ReportingPageRequest(20)),
+            OperationalMetricPeriodId.Shift shift => new ShiftOperationalMetricReportQuery(sources,
+                shift.ShiftOccurrenceId.StartsAtUtc, shift.ShiftOccurrenceId.StartsAtUtc.AddTicks(1), metrics, null, null,
+                OperationalMetricReportOrder.PeriodAscending, new ReportingPageRequest(20)),
+            _ => throw new InvalidOperationException("Unexpected fixture period.")
+        };
+    }
+
     [Fact]
     public async Task StatusAwareCandidateUsesExactDurableStatusAndDoesNotReconstruct()
     {
