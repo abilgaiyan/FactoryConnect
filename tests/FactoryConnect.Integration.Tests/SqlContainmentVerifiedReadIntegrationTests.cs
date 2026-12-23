@@ -1302,6 +1302,58 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
     }
 
     [Fact]
+    public async Task CandidateWindowRejectsMissingOlderMembershipEvenOutsideWindow()
+    {
+        var (first, next) = await new SqlContainmentHistoricalResultIntegrationTests(fixture).CreatePublicationAdvanceEvidenceAsync();
+        var prior = ContainmentArchiveBatch.Preflight(first);
+        var proposed = ContainmentArchiveBatch.Preflight(next);
+        var publisher = new SqlContainmentPublicationTransaction(fixture.ConnectionString);
+        await publisher.PublishAsync(first, null, default);
+        await publisher.PublishAsync(next, new OperationalMetricProjectionCheckpoint(prior.Processor, prior.Cut,
+            new OperationalMetricProjectionBatchManifest(prior.Results.Select(result => result.Document.Key))), default);
+        var older = prior.Results.First(result => proposed.Results.All(newer => newer.Document.Key != result.Document.Key));
+        var key = older.Document.Key;
+        var newKey = proposed.Results[0].Document.Key;
+        await using var c = fixture.CreateConnection();
+        await c.OpenAsync();
+        Assert.Contains(key, (await ReadAsync(key)).Keys);
+        var absent = new OperationalMetricPeriodId.ProductionDay(new ProductionDayId(new SiteId("unused-site"),
+            new DateOnly(1900, 1, 1)));
+        var absentKey = new OperationalMetricEvaluationKey(key.MachineId, absent, key.DefinitionId, key.ContextKey);
+        Assert.Empty(await ReadAsync(absentKey));
+        await using (var command = c.CreateCommand())
+        {
+            command.Parameters.Add("@Id", SqlDbType.Binary, 32).Value = older.Id;
+            command.CommandText = """
+                DELETE e FROM dbo.OperationalMetricProjectionEvidence e
+                JOIN dbo.OperationalMetricProjection p ON p.OperationalMetricProjectionRowId=e.OperationalMetricProjectionRowId
+                WHERE p.ContainmentResultId=@Id;
+                DELETE dbo.OperationalMetricProjection WHERE ContainmentResultId=@Id;
+                """;
+            Assert.True(await command.ExecuteNonQueryAsync() > 0);
+        }
+        var damaged = await SqlContainmentPublicationIntegrationTests.Snapshot(c, null);
+        await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => ReadAsync(newKey));
+        await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => ReadAsync(key));
+        await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => ReadAsync(absentKey));
+        Assert.Equal(damaged, await SqlContainmentPublicationIntegrationTests.Snapshot(c, null));
+
+        async Task<IReadOnlyDictionary<OperationalMetricEvaluationKey, byte[]>> ReadAsync(
+            OperationalMetricEvaluationKey selected) =>
+            await SqlServerOperationalMetricProjectionStableRead.ExecuteAsync(c, prior.Processor,
+                (connection, transaction, token) => selected.PeriodId switch
+                {
+                    OperationalMetricPeriodId.Shift shift => SqlContainmentVerifiedRead.ReadPublishedShiftWindowAsync(
+                        connection, transaction, prior.Processor, shift.ShiftOccurrenceId.StartsAtUtc,
+                        shift.ShiftOccurrenceId.StartsAtUtc.AddTicks(1), token),
+                    OperationalMetricPeriodId.ProductionDay day => SqlContainmentVerifiedRead.ReadPublishedDayWindowAsync(
+                        connection, transaction, prior.Processor, day.ProductionDayId.BusinessDate,
+                        day.ProductionDayId.BusinessDate.AddDays(1), token),
+                    _ => throw new InvalidOperationException("Unexpected test period.")
+                }, default);
+    }
+
+    [Fact]
     public async Task StatusAwareCandidateDistinguishesMissingRetainedOlderResultFromUnpublishedKey()
     {
         var (first, next) = await new SqlContainmentHistoricalResultIntegrationTests(fixture).CreatePublicationAdvanceEvidenceAsync();

@@ -483,6 +483,56 @@ internal static class SqlContainmentVerifiedRead
         return output.AsReadOnly();
     }
 
+    // Independently compare the latest immutable slot for every processor key.
+    // Archive keys have no date columns; processor-wide metadata validation also
+    // detects missing older rows before a retained-row window can hide them.
+    private static async Task ValidateWindowArchiveMembershipAsync(SqlConnection connection,
+        SqlTransaction transaction, OperationalMetricProjectionProcessorId processor, CancellationToken token)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.Add("@Processor", SqlDbType.VarBinary, StringOrderKeyV2Codec.MaximumEncodedLength).Value =
+            StringOrderKeyV2Codec.Encode(processor.Value);
+        command.CommandText = """
+            DECLARE @P bigint;
+            SELECT @P=OperationalMetricProjectionProcessorRowId
+            FROM dbo.OperationalMetricProjectionProcessor WHERE ProcessorKeyBinary=@Processor;
+            SELECT CASE WHEN EXISTS (
+                SELECT 1 FROM dbo.OperationalMetricProjectionProcessor
+                WHERE OperationalMetricProjectionProcessorRowId=@P
+                  AND (PublicationFormatVersion<>2 OR EvaluationPolicyId IS NULL
+                       OR EvaluationPolicyId<>N'availability-scope-containment/1'))
+            OR EXISTS (
+                SELECT 1 FROM dbo.OperationalMetricPublicationResultArchive a
+                WHERE a.OperationalMetricProjectionProcessorRowId=@P
+                  AND NOT EXISTS (
+                    SELECT 1 FROM dbo.OperationalMetricPublicationResultArchive newer
+                    WHERE newer.OperationalMetricProjectionProcessorRowId=@P
+                      AND newer.EvaluationKeyHash=a.EvaluationKeyHash
+                      AND newer.SourceRevisionPosition>a.SourceRevisionPosition)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM dbo.OperationalMetricProjection p
+                    WHERE p.OperationalMetricProjectionProcessorRowId=@P
+                      AND p.EvaluationKeyHash=a.EvaluationKeyHash
+                      AND p.EvaluationKeyBinary=a.EvaluationKeyBinary
+                      AND p.ContainmentResultId=a.ResultId
+                      AND p.SourceRevisionPosition=a.SourceRevisionPosition))
+            OR EXISTS (
+                SELECT 1 FROM dbo.OperationalMetricProjection p
+                WHERE p.OperationalMetricProjectionProcessorRowId=@P
+                  AND NOT EXISTS (
+                    SELECT 1 FROM dbo.OperationalMetricPublicationResultArchive a
+                    WHERE a.OperationalMetricProjectionProcessorRowId=@P
+                      AND a.EvaluationKeyHash=p.EvaluationKeyHash
+                      AND a.EvaluationKeyBinary=p.EvaluationKeyBinary
+                      AND a.ResultId=p.ContainmentResultId
+                      AND a.SourceRevisionPosition=p.SourceRevisionPosition))
+            THEN 1 ELSE 0 END;
+            """;
+        if (await command.ExecuteScalarAsync(token) is not int result || result != 0)
+            throw Integrity("Candidate window archive membership is contradictory.");
+    }
+
     // Qualification-only window selection. Shift windows select by UTC start, not overlap.
     internal static Task<IReadOnlyDictionary<OperationalMetricEvaluationKey, byte[]>> ReadPublishedDayWindowAsync(
         SqlConnection connection, SqlTransaction transaction, OperationalMetricProjectionProcessorId processor,
@@ -519,6 +569,7 @@ internal static class SqlContainmentVerifiedRead
         if (!IsContainmentIdentity(processor)) throw Integrity("Candidate requires an exact containment identity.");
         await SqlServerOperationalMetricProjectionProcessorGate.AcquireAsync(connection, transaction, processor,
             OperationalMetricProjectionProcessorGateMode.Shared, token);
+        await ValidateWindowArchiveMembershipAsync(connection, transaction, processor, token);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "SELECT p.OperationalMetricProjectionRowId,p.ContainmentResultId,a.ResultPayload " +
@@ -543,7 +594,8 @@ internal static class SqlContainmentVerifiedRead
                 !result.Id.AsSpan().SequenceEqual(resultId) || !selected.TryAdd(result.Document.Key, payload))
                 throw Integrity("Candidate window identity is contradictory.");
         }
-        var verified = await ReadPublishedCandidatesAsync(connection, transaction, processor, selected.Keys.ToArray(), token);
+        var verified = await ReadPublishedCandidatesAsync(connection, transaction, processor, selected.Keys.ToArray(), token,
+            requireCurrentMembership: true);
         if (verified.Count != selected.Count || selected.Any(pair => !verified.TryGetValue(pair.Key, out var payload) ||
             !payload.AsSpan().SequenceEqual(pair.Value)))
             throw Integrity("Candidate window differs from exact-key retrieval.");
