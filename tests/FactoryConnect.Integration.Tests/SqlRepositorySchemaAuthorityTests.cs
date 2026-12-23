@@ -56,6 +56,7 @@ public sealed class SqlRepositorySchemaAuthorityTests
         "OperationalMetricProjectionProcessor",
         "OperationalMetricPublicationResultArchive",
         "OperationalMetricResultWitnessReference",
+        "OperationalMetricVerificationAttempt",
         "OrganizationAudit",
         "OrganizationCompany",
         "OrganizationDepartment",

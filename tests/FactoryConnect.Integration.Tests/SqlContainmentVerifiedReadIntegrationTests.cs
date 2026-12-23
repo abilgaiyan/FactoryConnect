@@ -29,6 +29,380 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task CombinedReadMatchesIndependentAuthoritativeReadsWithOneVerification(bool unavailable)
+    {
+        var envelopes = await new SqlContainmentHistoricalResultIntegrationTests(fixture)
+            .CreateVerifiedReadEvidenceAsync(false, unavailable: unavailable);
+        await new SqlContainmentPublicationTransaction(fixture.ConnectionString).PublishAsync(envelopes, null, default);
+        var batch = ContainmentArchiveBatch.Preflight(envelopes);
+        var key = batch.Results[0].Document.Key;
+        var metric = BuiltInOperationalMetricDefinitions.AvailabilityId;
+        var reader = Reader;
+        await using var c = fixture.CreateConnection();
+        await c.OpenAsync();
+        var before = await SqlContainmentPublicationIntegrationTests.Snapshot(c, null);
+        var expected = await reader.ReadPeriodsSummariesAsync(batch.Processor, key.MachineId,
+            [key.PeriodId], key.ContextKey, default);
+        var expectedDetail = Assert.Single(await reader.ReadDetailsAsync(batch.Processor,
+            [new OperationalMetricEvaluationKey(key.MachineId, key.PeriodId, metric, key.ContextKey)], default));
+
+        using var activity = new System.Diagnostics.Activity("combined-reader-test")
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        var verifications = 0;
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "FactoryConnect.Reporting",
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                System.Diagnostics.ActivitySamplingResult.AllData,
+            ActivityStarted = span =>
+            {
+                if (span.TraceId == activity.TraceId && span.OperationName == "containment.publication.verify")
+                    Interlocked.Increment(ref verifications);
+            }
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+        var actual = await reader.ReadPeriodsWithDetailsAsync(batch.Processor, key.MachineId,
+            [key.PeriodId, key.PeriodId], key.ContextKey, metric, default);
+        Assert.Equal(1, verifications);
+        Assert.Equal(expected.ToArray(), actual.Summaries.ToArray());
+        Assert.Equal(5, actual.Summaries.Count);
+        var detail = Assert.Single(actual.Details);
+        Assert.Equal(new OperationalMetricProjectionSummary(expectedDetail), new OperationalMetricProjectionSummary(detail));
+        Assert.Equal(expectedDetail.PublicationMetadata, detail.PublicationMetadata);
+        Assert.Equal(expectedDetail.OperandEvidence.OrderBy(e => e.OperandName, StringComparer.Ordinal),
+            detail.OperandEvidence.OrderBy(e => e.OperandName, StringComparer.Ordinal));
+        if (expectedDetail.AvailabilityScopeConflictEvidence is { } witness)
+        {
+            Assert.NotNull(detail.AvailabilityScopeConflictEvidence);
+            Assert.Equal(OperationalMetricConflictWitnessV1Codec.Encode(ContainmentWitnessDocument.FromEvidence(witness)),
+                OperationalMetricConflictWitnessV1Codec.Encode(ContainmentWitnessDocument.FromEvidence(detail.AvailabilityScopeConflictEvidence)));
+        }
+        else Assert.Null(detail.AvailabilityScopeConflictEvidence);
+
+        var empty = await reader.ReadPeriodsWithDetailsAsync(batch.Processor, key.MachineId,
+            [], key.ContextKey, metric, default);
+        Assert.Empty(empty.Summaries);
+        Assert.Empty(empty.Details);
+        Assert.Equal(1, verifications);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reader.ReadPeriodsWithDetailsAsync(
+            batch.Processor, key.MachineId, [key.PeriodId], key.ContextKey, metric, cancelled.Token).AsTask());
+        Assert.Equal(1, verifications);
+        Assert.Equal(before, await SqlContainmentPublicationIntegrationTests.Snapshot(c, null));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CombinedReportReadMatchesSeparateAvailability(bool unavailable)
+    {
+        var envelopes = await new SqlContainmentHistoricalResultIntegrationTests(fixture)
+            .CreateVerifiedReadEvidenceAsync(false, unavailable: unavailable);
+        await new SqlContainmentPublicationTransaction(fixture.ConnectionString).PublishAsync(envelopes, null, default);
+        var batch = ContainmentArchiveBatch.Preflight(envelopes);
+        var key = batch.Results[0].Document.Key;
+        var shift = Assert.IsType<OperationalMetricPeriodId.Shift>(key.PeriodId).ShiftOccurrenceId;
+        var reader = new OperationalMetricReportReader(Reader);
+        var expected = Assert.Single(await reader.ReadShiftsAsync(batch.Processor, key.MachineId,
+            [shift], key.ContextKey, default));
+        Assert.NotNull(expected);
+        var availability = await new AvailabilityLossEvidenceReader(reader).ReadAsync(expected, default);
+        var combined = await reader.ReadShiftsWithAvailabilityAsync(batch.Processor, key.MachineId,
+            [shift, shift], key.ContextKey, default);
+        Assert.NotNull(combined);
+        Assert.Equal(2, combined.Count);
+        foreach (var item in combined)
+        {
+            Assert.NotNull(item.Report);
+            Assert.Equal(expected.SourceRevision, item.Report.SourceRevision);
+            Assert.Equal(expected.Metrics.ToArray(), item.Report.Metrics.ToArray());
+            Assert.Equal(availability, item.Availability);
+        }
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reader.ReadShiftsWithAvailabilityAsync(
+            batch.Processor, key.MachineId, [shift], key.ContextKey, cancelled.Token).AsTask());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CombinedDowntimeMatchesLegacyWithOneVerification(bool unavailable)
+    {
+        var (query, roster) = await CreateCombinedDowntimeSelectionAsync(unavailable);
+        var metricReader = new OperationalMetricReportReader(Reader);
+        var shifts = new ProductionDayShiftOperationalMetricReader(roster, metricReader);
+        var sql = new SqlServerHistoricalShiftDowntimeReader(fixture.ConnectionString,
+            new AvailabilityLossEvidenceReader(metricReader));
+        var legacy = new LegacyDowntimeEvidence(sql);
+        using var activity = new System.Diagnostics.Activity("combined-downtime-test")
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        var verifications = 0;
+        var availabilityReads = 0;
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "FactoryConnect.Reporting",
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                System.Diagnostics.ActivitySamplingResult.AllData,
+            ActivityStarted = span =>
+            {
+                if (span.TraceId != activity.TraceId) return;
+                if (span.OperationName == "containment.publication.verify")
+                    Interlocked.Increment(ref verifications);
+                if (span.OperationName == "downtime.availability.batch")
+                    Interlocked.Increment(ref availabilityReads);
+            }
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+        var expected = Assert.Single(await new DowntimeReportReader(shifts, legacy)
+            .ReadAsync(query, DowntimeReportLevel.Factory, default));
+        Assert.Equal(1, legacy.Calls);
+        Assert.Equal(1, availabilityReads);
+        Assert.InRange(verifications, 1, 2);
+        if (!unavailable) Assert.Equal(2, verifications);
+        verifications = 0;
+        availabilityReads = 0;
+        var actual = Assert.Single(await new DowntimeReportReader(shifts, sql)
+            .ReadAsync(query, DowntimeReportLevel.Factory, default));
+        Assert.Equal(1, verifications);
+        Assert.Equal(0, availabilityReads);
+        Assert.Equal(2, actual.ExpectedOccurrences);
+        Assert.InRange(actual.QualifiedOccurrences, 0, 1);
+        Assert.Null(actual.Metrics);
+        Assert.Equal(expected, actual);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new DowntimeReportReader(shifts, sql)
+            .ReadAsync(query, DowntimeReportLevel.Factory, cancelled.Token).AsTask());
+        Assert.Equal(1, verifications);
+    }
+
+    [Fact]
+    public async Task StatusAwareDowntimeMatchesStrictAndExposesIndependentAvailabilityStatus()
+    {
+        var (query, roster) = await CreateCombinedDowntimeSelectionAsync(false);
+        var source = Assert.Single(query.Sources);
+        var strictMetricReader = new OperationalMetricReportReader(Reader);
+        var candidateReader = new SqlServerDowntimePublishedCandidateReader(fixture.ConnectionString);
+        var fastMetricReader = new OperationalMetricReportReader(Reader, downtimeCandidates: candidateReader);
+        var evidence = new SqlServerHistoricalShiftDowntimeReader(fixture.ConnectionString,
+            new AvailabilityLossEvidenceReader(strictMetricReader));
+        var strict = new DowntimeReportReader(new ProductionDayShiftOperationalMetricReader(roster, strictMetricReader), evidence);
+        var fast = new DowntimeReportReader(new ProductionDayShiftOperationalMetricReader(roster, fastMetricReader), evidence);
+        var expected = Assert.Single(await strict.ReadAsync(query, DowntimeReportLevel.Machine, default));
+        Assert.Null(expected.AvailabilityVerification);
+        Assert.Equal(2, expected.ExpectedOccurrences);
+        using var activity = new System.Diagnostics.Activity("status-aware-downtime-test")
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        var reconstruction = 0;
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = spanSource => spanSource.Name == "FactoryConnect.Reporting",
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                System.Diagnostics.ActivitySamplingResult.AllData,
+            ActivityStarted = span =>
+            {
+                if (span.TraceId == activity.TraceId && span.OperationName == "containment.publication.verify")
+                    Interlocked.Increment(ref reconstruction);
+            }
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+        var pending = Assert.Single(await fast.ReadAsync(query, DowntimeReportLevel.Machine, default));
+        Assert.Equal(expected, pending with { AvailabilityVerification = null });
+        Assert.Equal(new DowntimeAvailabilityVerification(0, 1, 0, 0, 1), pending.AvailabilityVerification);
+        Assert.Equal(0, reconstruction);
+
+        var machineRoster = await roster.ReadAsync(source.Source.MachineId, source.ProductionDayId, default);
+        Assert.NotNull(machineRoster);
+        var periods = machineRoster.Occurrences.Select(occurrence =>
+            (OperationalMetricPeriodId)new OperationalMetricPeriodId.Shift(occurrence.ShiftOccurrenceId)).ToArray();
+        var candidates = await candidateReader.ReadAsync(source.Source.ProcessorId, source.Source.MachineId,
+            periods, query.ContextKey, default);
+        var availability = Assert.Single(candidates, candidate =>
+            candidate.Summary.Key.DefinitionId == BuiltInOperationalMetricDefinitions.AvailabilityId);
+        var identity = new HistoricalVerificationIdentity(source.Source.ProcessorId, availability.Summary.SourceRevision,
+            availability.Summary.PublicationMetadata!, SqlServerHistoricalVerificationExecutor.VerificationContract);
+        var attempt = await new SqlServerHistoricalVerificationExecutor(fixture.ConnectionString).ExecuteAsync(identity);
+        Assert.Equal(HistoricalVerificationOutcome.Verified, attempt.Outcome);
+        reconstruction = 0;
+        var verified = Assert.Single(await fast.ReadAsync(query, DowntimeReportLevel.Machine, default));
+        Assert.Equal(expected, verified with { AvailabilityVerification = null });
+        Assert.Equal(new DowntimeAvailabilityVerification(0, 0, 1, 0, 1), verified.AvailabilityVerification);
+        Assert.Equal(0, reconstruction);
+
+        var now = DateTimeOffset.UtcNow;
+        await new SqlServerHistoricalVerificationAttemptStore(fixture.ConnectionString).RecordAsync(
+            new HistoricalVerificationAttempt(Guid.NewGuid(), identity, now, now, HistoricalVerificationOutcome.IntegrityDiscrepancy));
+        var invalid = Assert.Single(await fast.ReadAsync(query, DowntimeReportLevel.Machine, default));
+        Assert.Equal(2, invalid.ExpectedOccurrences);
+        Assert.Equal(0, invalid.QualifiedOccurrences);
+        Assert.Null(invalid.Metrics);
+        Assert.Equal(new DowntimeAvailabilityVerification(0, 0, 0, 1, 1), invalid.AvailabilityVerification);
+        Assert.Equal(0, reconstruction);
+
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton<IOperationalMetricReportingQueryProvider>(new SqlServerOperationalMetricReportingQueryProvider(fixture.ConnectionString));
+        builder.Services.AddSingleton<IOperationalMetricProjectionQueryReader>(Reader);
+        builder.Services.AddSingleton<IMachineShiftOccurrenceRosterStore>(roster);
+        builder.Services.AddSingleton(fast);
+        builder.Services.AddFactoryConnectOperationalMetricReporting();
+        await using var app = builder.Build();
+        app.UseExceptionHandler();
+        app.MapOperationalMetricReportingEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        var request = new { sources = new[] { new { machineId = source.Source.MachineId.Value,
+            processorId = source.Source.ProcessorId.Value, siteId = source.ProductionDayId.SiteId.Value,
+            businessDate = source.ProductionDayId.BusinessDate } } };
+        foreach (var scope in new[] { "machines", "lines", "factories" })
+        {
+            using var response = await client.PostAsJsonAsync(
+                "/api/reporting/v1/operational-metrics/historical-" + scope + "-downtime/query", request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var row = Assert.Single(json.RootElement.EnumerateArray());
+            Assert.Equal(0, row.GetProperty("qualifiedOccurrences").GetInt32());
+            var status = row.GetProperty("availabilityVerification");
+            Assert.Equal(1, status.GetProperty("invalidOccurrences").GetInt32());
+            Assert.Equal(1, status.GetProperty("missingOccurrences").GetInt32());
+            Assert.Equal(0, status.GetProperty("verifiedOccurrences").GetInt32());
+            Assert.Equal(0, status.GetProperty("pendingOccurrences").GetInt32());
+        }
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            fast.ReadAsync(query, DowntimeReportLevel.Machine, cancelled.Token).AsTask());
+    }
+
+    [Fact]
+    public async Task CombinedDowntimeFailsClosedOnDamagedPublication()
+    {
+        var (query, roster) = await CreateCombinedDowntimeSelectionAsync(false);
+        await using var c = fixture.CreateConnection();
+        await c.OpenAsync();
+        await using var command = c.CreateCommand();
+        command.Parameters.AddWithValue("@Name", query.Sources.Single().Source.ProcessorId.Value);
+        command.CommandText = "DELETE dbo.OperationalMetricProjectionManifest WHERE OperationalMetricProjectionProcessorRowId=(SELECT OperationalMetricProjectionProcessorRowId FROM dbo.OperationalMetricProjectionProcessor WHERE ProcessorKey=@Name);";
+        Assert.True(await command.ExecuteNonQueryAsync() > 0);
+        var before = await SqlContainmentPublicationIntegrationTests.Snapshot(c, null);
+        var metricReader = new OperationalMetricReportReader(Reader);
+        var shifts = new ProductionDayShiftOperationalMetricReader(roster, metricReader);
+        var sql = new SqlServerHistoricalShiftDowntimeReader(fixture.ConnectionString,
+            new AvailabilityLossEvidenceReader(metricReader));
+        await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => new DowntimeReportReader(shifts, sql)
+            .ReadAsync(query, DowntimeReportLevel.Factory, default).AsTask());
+        var fastMetricReader = new OperationalMetricReportReader(Reader,
+            downtimeCandidates: new SqlServerDowntimePublishedCandidateReader(fixture.ConnectionString));
+        var fastShifts = new ProductionDayShiftOperationalMetricReader(roster, fastMetricReader);
+        await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => new DowntimeReportReader(fastShifts, sql)
+            .ReadAsync(query, DowntimeReportLevel.Factory, default).AsTask());
+        Assert.Equal(before, await SqlContainmentPublicationIntegrationTests.Snapshot(c, null));
+    }
+
+    private async Task<(ProductionDayShiftOperationalMetricQuery Query, SqlServerMachineShiftOccurrenceRosterStore Roster)>
+        CreateCombinedDowntimeSelectionAsync(bool unavailable)
+    {
+        var envelopes = await new SqlContainmentHistoricalResultIntegrationTests(fixture)
+            .CreateVerifiedReadEvidenceAsync(false, unavailable: unavailable);
+        await new SqlContainmentPublicationTransaction(fixture.ConnectionString).PublishAsync(envelopes, null, default);
+        var batch = ContainmentArchiveBatch.Preflight(envelopes);
+        var key = batch.Results[0].Document.Key;
+        var shift = Assert.IsType<OperationalMetricPeriodId.Shift>(key.PeriodId).ShiftOccurrenceId;
+        var day = new ProductionDayId(shift.SiteId, DateOnly.FromDateTime(shift.StartsAtUtc.UtcDateTime));
+        var line = new ProductionLineId("combined-downtime-line");
+        var missing = new ShiftOccurrenceId(shift.SiteId, shift.ShiftScheduleAssignmentId,
+            new ShiftId("combined-missing"), shift.EndsAtUtc, shift.EndsAtUtc.AddHours(1));
+        var roster = new MachineShiftOccurrenceRoster(key.MachineId, line, day,
+            new MachineShiftOccurrenceRosterRevision(1),
+            [new(key.MachineId, line, shift, day), new(key.MachineId, line, missing, day)]);
+        var store = new SqlServerMachineShiftOccurrenceRosterStore(fixture.ConnectionString);
+        await store.CommitAsync(new(null, roster), default);
+        return (new ProductionDayShiftOperationalMetricQuery(
+            [new(new OperationalMetricReportingSource(key.MachineId, batch.Processor), day)], key.ContextKey), store);
+    }
+
+    private sealed class LegacyDowntimeEvidence(SqlServerHistoricalShiftDowntimeReader sql)
+        : IHistoricalShiftDowntimeReader
+    {
+        public int Calls { get; private set; }
+        public Task<DowntimeReconciliationResult?> ReadAsync(ShiftOperationalMetricReport report,
+            CancellationToken cancellationToken) => throw new InvalidOperationException("Expected batch dispatch.");
+
+        public Task<IReadOnlyList<DowntimeReconciliationResult?>> ReadManyAsync(
+            IReadOnlyList<ShiftOperationalMetricReport?> reports, CancellationToken cancellationToken)
+        {
+            Calls++;
+            Assert.Equal(2, reports.Count);
+            Assert.NotNull(reports[0]);
+            Assert.Null(reports[1]);
+            return sql.ReadManyAsync(reports, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task CombinedReadPreservesRetainedCutsAcrossPublicationAdvance()
+    {
+        var (first, next) = await new SqlContainmentHistoricalResultIntegrationTests(fixture).CreatePublicationAdvanceEvidenceAsync();
+        var prior = ContainmentArchiveBatch.Preflight(first);
+        var proposed = ContainmentArchiveBatch.Preflight(next);
+        var publisher = new SqlContainmentPublicationTransaction(fixture.ConnectionString);
+        await publisher.PublishAsync(first, null, default);
+        var key = prior.Results[0].Document.Key;
+        var metric = BuiltInOperationalMetricDefinitions.AvailabilityId;
+        var periods = prior.Results.Concat(proposed.Results).Select(r => r.Document.Key.PeriodId).Distinct().ToArray();
+        var initial = await Reader.ReadPeriodsWithDetailsAsync(prior.Processor, key.MachineId,
+            periods, key.ContextKey, metric, default);
+        Assert.All(initial.Summaries, s => Assert.Equal(prior.Cut, s.SourceRevision));
+        await publisher.PublishAsync(next, new OperationalMetricProjectionCheckpoint(prior.Processor, prior.Cut,
+            new OperationalMetricProjectionBatchManifest(prior.Results.Select(r => r.Document.Key))), default);
+        var expected = prior.Results.ToDictionary(r => r.Document.Key);
+        foreach (var result in proposed.Results) expected[result.Document.Key] = result;
+        var actual = await Reader.ReadPeriodsWithDetailsAsync(prior.Processor, key.MachineId,
+            periods, key.ContextKey, metric, default);
+        Assert.Equal(expected.Count, actual.Summaries.Count);
+        Assert.Contains(actual.Summaries, s => s.SourceRevision == prior.Cut);
+        Assert.Contains(actual.Summaries, s => s.SourceRevision == proposed.Cut);
+        foreach (var summary in actual.Summaries)
+            Assert.Equal(expected[summary.Key].Document.SourceRevision, summary.SourceRevision);
+        Assert.Equal(expected.Values.Count(r => r.Document.Key.DefinitionId == metric), actual.Details.Count);
+        foreach (var detail in actual.Details)
+        {
+            Assert.Equal(expected[detail.Key].Document.SourceRevision, detail.SourceRevision);
+            Assert.Equal(Convert.ToHexString(expected[detail.Key].Id), detail.PublicationMetadata!.ResultId);
+        }
+        Assert.All(initial.Summaries, s => Assert.Equal(prior.Cut, s.SourceRevision));
+    }
+
+    [Fact]
+    public async Task CombinedReadsIsolateConcurrentProcessorsAndMachines()
+    {
+        var first = await Publish();
+        var second = await Publish();
+        var a = first.Results[0].Document.Key;
+        var b = second.Results[0].Document.Key;
+        Assert.NotEqual(a.MachineId, b.MachineId);
+        var reader = Reader;
+        var metric = BuiltInOperationalMetricDefinitions.AvailabilityId;
+        var results = await Task.WhenAll(
+            reader.ReadPeriodsWithDetailsAsync(first.Processor, a.MachineId, [a.PeriodId], a.ContextKey, metric, default).AsTask(),
+            reader.ReadPeriodsWithDetailsAsync(second.Processor, b.MachineId, [b.PeriodId], b.ContextKey, metric, default).AsTask());
+        Assert.NotEmpty(results[0].Summaries);
+        Assert.NotEmpty(results[1].Summaries);
+        Assert.All(results[0].Summaries, s => { Assert.Equal(first.Processor, s.ProcessorId); Assert.Equal(a.MachineId, s.Key.MachineId); });
+        Assert.All(results[1].Summaries, s => { Assert.Equal(second.Processor, s.ProcessorId); Assert.Equal(b.MachineId, s.Key.MachineId); });
+        Assert.Equal(first.Cut, Assert.Single(results[0].Details).SourceRevision);
+        Assert.Equal(second.Cut, Assert.Single(results[1].Details).SourceRevision);
+        var foreign = await reader.ReadPeriodsWithDetailsAsync(first.Processor, b.MachineId,
+            [a.PeriodId, b.PeriodId], a.ContextKey, metric, default);
+        Assert.Empty(foreign.Summaries);
+        Assert.Empty(foreign.Details);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task CandidateWindowMatchesAuthoritativePublicationInSameTransaction(bool day)
     {
         var envelopes = await new SqlContainmentHistoricalResultIntegrationTests(fixture).CreateVerifiedReadEvidenceAsync(day);
@@ -419,6 +793,45 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
     }
 
     [Fact]
+    public async Task ReportingArchiveInventoryReadsOncePerCutWithoutWrites()
+    {
+        var batch = await Publish();
+        await using var c = fixture.CreateConnection(); await c.OpenAsync();
+        var before = await SqlContainmentPublicationIntegrationTests.Snapshot(c, null);
+        using var activity = new System.Diagnostics.Activity("archive-inventory-test")
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        var inventories = 0;
+        var oldReads = 0;
+        var cuts = 0;
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "FactoryConnect.Reporting",
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                System.Diagnostics.ActivitySamplingResult.AllData,
+            ActivityStarted = span =>
+            {
+                if (span.TraceId != activity.TraceId) return;
+                if (span.OperationName == "containment.archive.inventory.batch-read")
+                    Interlocked.Increment(ref inventories);
+                if (span.OperationName is "containment.archive.slots.batch-read" or "containment.archive.digests.batch-read")
+                    Interlocked.Increment(ref oldReads);
+                if (span.OperationName == "containment.publication.archive.cut.verify")
+                    Interlocked.Increment(ref cuts);
+            }
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+        var first = batch.Results[0].Document;
+        var summaries = await Reader.ReadPeriodSummariesAsync(batch.Processor,
+            first.Key.MachineId, first.Key.PeriodId, first.Key.ContextKey, default);
+        Assert.Equal(2, summaries.Count);
+        Assert.All(summaries, summary => Assert.Equal(batch.Cut, summary.SourceRevision));
+        Assert.Equal(1, cuts);
+        Assert.Equal(cuts, inventories);
+        Assert.Equal(0, oldReads);
+        Assert.Equal(before, await SqlContainmentPublicationIntegrationTests.Snapshot(c, null));
+    }
+
+    [Fact]
     public async Task DetailSummaryAndCheckpointReturnVerifiedWitnessAndRecursiveOeeWithoutWrites()
     {
         var batch = await Publish();
@@ -474,9 +887,10 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ActualDetailReaderWaitsForAtomicPublicationAndCancellationDoesNotExposePartialRows(bool multiPeriod)
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ActualDetailReaderWaitsForAtomicPublicationAndCancellationDoesNotExposePartialRows(int readKind)
     {
         var (envelopes, _) = await new SqlContainmentHistoricalResultIntegrationTests(fixture).CreateArchiveTestEvidenceAsync();
         var batch = ContainmentArchiveBatch.Preflight(envelopes);
@@ -488,9 +902,14 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         await reached.Task.WaitAsync(timeout.Token);
         using var cancelRead = new CancellationTokenSource();
         var key = batch.Results[0].Document.Key;
-        Task reading = multiPeriod
-            ? Reader.ReadPeriodsSummariesAsync(batch.Processor, key.MachineId, [key.PeriodId], key.ContextKey, cancelRead.Token).AsTask()
-            : Reader.ReadDetailAsync(batch.Processor, key, cancelRead.Token).AsTask();
+        Task reading = readKind switch
+        {
+            0 => Reader.ReadDetailAsync(batch.Processor, key, cancelRead.Token).AsTask(),
+            1 => Reader.ReadPeriodsSummariesAsync(batch.Processor, key.MachineId, [key.PeriodId], key.ContextKey, cancelRead.Token).AsTask(),
+            2 => Reader.ReadPeriodsWithDetailsAsync(batch.Processor, key.MachineId, [key.PeriodId],
+                key.ContextKey, key.DefinitionId, cancelRead.Token).AsTask(),
+            _ => throw new ArgumentOutOfRangeException(nameof(readKind))
+        };
         try
         {
             await using var monitor = fixture.CreateConnection(); await monitor.OpenAsync(timeout.Token);
@@ -524,6 +943,15 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         var original = await Reader.ReadDetailAsync(legacyId, first.Key, default);
         Assert.NotNull(original); Assert.Equal(0.5m, original.Value); Assert.Null(original.EvaluationPolicyId);
         Assert.Equal(OperationalMetricPublicationMetadata.Legacy, original.PublicationMetadata);
+        var combined = await Reader.ReadPeriodsWithDetailsAsync(legacyId, first.Key.MachineId,
+            [first.Key.PeriodId], first.Key.ContextKey, first.Key.DefinitionId, default);
+        Assert.Equal(new OperationalMetricProjectionSummary(original), Assert.Single(combined.Summaries));
+        Assert.Equal(new OperationalMetricProjectionSummary(original),
+            new OperationalMetricProjectionSummary(Assert.Single(combined.Details)));
+        var absent = await Reader.ReadPeriodsWithDetailsAsync(new OperationalMetricProjectionProcessorId("unregistered-exact-processor"),
+            first.Key.MachineId, [first.Key.PeriodId], first.Key.ContextKey, first.Key.DefinitionId, default);
+        Assert.Empty(absent.Summaries);
+        Assert.Empty(absent.Details);
         var contained = await Reader.ReadDetailAsync(batch.Processor, first.Key, default);
         Assert.NotNull(contained); Assert.Null(contained.Value); Assert.Equal(AvailabilityContainmentV1.PolicyId, contained.EvaluationPolicyId);
         Assert.Equal(2, contained.PublicationMetadata!.PublicationFormatVersion);
@@ -532,6 +960,163 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         Assert.Null(await Reader.ReadDetailAsync(AvailabilityContainmentV1.ProjectionProcessorId(new MachineId(Guid.NewGuid())), first.Key, default));
         var missingKey = new OperationalMetricEvaluationKey(first.Key.MachineId, first.Key.PeriodId, BuiltInOperationalMetricDefinitions.UtilizationId, first.Key.ContextKey);
         Assert.Null(await Reader.ReadDetailAsync(batch.Processor, missingKey, default));
+    }
+
+    [Fact]
+    public async Task StatusAwareCandidateUsesExactDurableStatusAndDoesNotReconstruct()
+    {
+        var batch = await Publish();
+        var keys = batch.Results.Select(result => result.Document.Key).ToArray();
+        var contract = SqlServerHistoricalVerificationExecutor.VerificationContract;
+        var store = new SqlServerHistoricalVerificationAttemptStore(fixture.ConnectionString);
+        await using var c = fixture.CreateConnection();
+        await c.OpenAsync();
+        var before = await SqlContainmentPublicationIntegrationTests.Snapshot(c, null);
+        var initial = await ReadAsync();
+        Assert.Equal(keys.Length, initial.Count);
+        Assert.All(initial, item => Assert.Equal(HistoricalVerificationStatus.Pending, item.VerificationStatus));
+        var identity = initial[0].Identity;
+        Assert.All(initial, item =>
+        {
+            Assert.Equal(batch.Processor, item.Identity.ProcessorId);
+            Assert.Equal(batch.Cut, item.Identity.SourceCut);
+            Assert.Equal(contract, item.Identity.VerificationContract);
+            Assert.Equal(item.Detail.Summary.PublicationMetadata, item.Identity.Publication);
+        });
+
+        var now = DateTimeOffset.UtcNow;
+        Task RecordAsync(HistoricalVerificationIdentity target, HistoricalVerificationOutcome outcome) =>
+            store.RecordAsync(new HistoricalVerificationAttempt(Guid.NewGuid(), target, now, now, outcome));
+        var foreignContract = new HistoricalVerificationIdentity(identity.ProcessorId, identity.SourceCut,
+            identity.Publication, contract + "\0");
+        await RecordAsync(foreignContract, HistoricalVerificationOutcome.Verified);
+        foreach (var outcome in new[] { HistoricalVerificationOutcome.OperationalFailure,
+            HistoricalVerificationOutcome.Cancelled, HistoricalVerificationOutcome.UnsupportedCodec,
+            HistoricalVerificationOutcome.MissingHistoricalAuthority })
+            await RecordAsync(identity, outcome);
+        Assert.All(await ReadAsync(), item => Assert.Equal(HistoricalVerificationStatus.Pending, item.VerificationStatus));
+
+        var attempt = await new SqlServerHistoricalVerificationExecutor(fixture.ConnectionString).ExecuteAsync(identity);
+        Assert.Equal(HistoricalVerificationOutcome.Verified, attempt.Outcome);
+        await CheckAsync(HistoricalVerificationStatus.Verified);
+        await RecordAsync(identity, HistoricalVerificationOutcome.IntegrityDiscrepancy);
+        await RecordAsync(identity, HistoricalVerificationOutcome.Verified);
+        await CheckAsync(HistoricalVerificationStatus.Invalid);
+
+        await SqlServerOperationalMetricProjectionStableRead.ExecuteAsync(c, batch.Processor,
+            async (connection, transaction, token) =>
+            {
+                var empty = await SqlContainmentVerifiedRead.ReadStatusAwarePublishedCandidatesAsync(
+                    connection, transaction, batch.Processor, [], token);
+                Assert.Empty(empty);
+                var cut = identity.SourceCut;
+                var wrong = new HistoricalVerificationIdentity(identity.ProcessorId,
+                    new(cut.ProcessorId, cut.StreamId, new MetricInputPosition(cut.Position.Value + 1UL)),
+                    identity.Publication, contract);
+                await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() =>
+                    SqlServerHistoricalVerificationAttemptStore.ReadBoundStatusesAsync(
+                        connection, transaction, [wrong], contract, token));
+                using var cancelled = new CancellationTokenSource();
+                cancelled.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                    SqlContainmentVerifiedRead.ReadStatusAwarePublishedCandidatesAsync(
+                        connection, transaction, batch.Processor, keys, cancelled.Token));
+                return true;
+            }, default);
+        Assert.Equal(before, await SqlContainmentPublicationIntegrationTests.Snapshot(c, null));
+
+        var other = await Publish();
+        Assert.NotEqual(batch.Processor, other.Processor);
+        var otherKeys = other.Results.Select(result => result.Document.Key).ToArray();
+        var unrelated = await SqlServerOperationalMetricProjectionStableRead.ExecuteAsync(c, other.Processor,
+            (connection, transaction, token) => SqlContainmentVerifiedRead.ReadStatusAwarePublishedCandidatesAsync(
+                connection, transaction, other.Processor, otherKeys, token), default);
+        Assert.Equal(otherKeys.Length, unrelated.Count);
+        Assert.All(unrelated, item => Assert.Equal(HistoricalVerificationStatus.Pending, item.VerificationStatus));
+        await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(async () =>
+        {
+            await SqlServerOperationalMetricProjectionStableRead.ExecuteAsync(c, other.Processor,
+                (connection, transaction, token) => SqlContainmentVerifiedRead.ReadStatusAwarePublishedCandidatesAsync(
+                    connection, transaction, other.Processor, keys, token), default);
+        });
+
+        async Task<IReadOnlyList<SqlContainmentVerifiedRead.StatusAwarePublishedCandidate>> ReadAsync()
+        {
+            using var activity = new System.Diagnostics.Activity("candidate-status-test")
+                .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+            var verifications = 0;
+            using var listener = new System.Diagnostics.ActivityListener
+            {
+                ShouldListenTo = source => source.Name == "FactoryConnect.Reporting",
+                Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                    System.Diagnostics.ActivitySamplingResult.AllData,
+                ActivityStarted = span =>
+                {
+                    if (span.TraceId == activity.TraceId && span.OperationName == "containment.publication.verify")
+                        Interlocked.Increment(ref verifications);
+                }
+            };
+            System.Diagnostics.ActivitySource.AddActivityListener(listener);
+            var result = await SqlServerOperationalMetricProjectionStableRead.ExecuteAsync(c, batch.Processor,
+                (connection, transaction, token) => SqlContainmentVerifiedRead.ReadStatusAwarePublishedCandidatesAsync(
+                    connection, transaction, batch.Processor, [.. keys, keys[0]], token), default);
+            Assert.Equal(0, verifications);
+            return result;
+        }
+
+        async Task CheckAsync(HistoricalVerificationStatus status)
+        {
+            var actual = await ReadAsync();
+            Assert.Equal(initial.Count, actual.Count);
+            foreach (var item in actual)
+            {
+                Assert.Equal(item.Identity == identity ? status : HistoricalVerificationStatus.Pending,
+                    item.VerificationStatus);
+                Assert.Equal(await store.ReadStatusAsync(item.Identity), item.VerificationStatus);
+                var seed = Assert.Single(initial, previous => previous.Identity == item.Identity);
+                Assert.Equal(seed.Detail.Summary, item.Detail.Summary);
+                Assert.Equal(OperationalMetricDependencySnapshotV2Codec.Encode(seed.Detail.Evidence),
+                    OperationalMetricDependencySnapshotV2Codec.Encode(item.Detail.Evidence));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task StatusAwareCandidateRetainsIndividualCutsWithoutInheritingPriorStatus()
+    {
+        var (first, next) = await new SqlContainmentHistoricalResultIntegrationTests(fixture).CreatePublicationAdvanceEvidenceAsync();
+        var prior = ContainmentArchiveBatch.Preflight(first);
+        var proposed = ContainmentArchiveBatch.Preflight(next);
+        var publisher = new SqlContainmentPublicationTransaction(fixture.ConnectionString);
+        await publisher.PublishAsync(first, null, default);
+        var expected = prior.Results.ToDictionary(result => result.Document.Key);
+        await using var c = fixture.CreateConnection();
+        await c.OpenAsync();
+        var initial = await ReadAsync();
+        var executor = new SqlServerHistoricalVerificationExecutor(fixture.ConnectionString);
+        foreach (var item in initial)
+            Assert.Equal(HistoricalVerificationOutcome.Verified, (await executor.ExecuteAsync(item.Identity)).Outcome);
+        await publisher.PublishAsync(next, new OperationalMetricProjectionCheckpoint(prior.Processor, prior.Cut,
+            new OperationalMetricProjectionBatchManifest(prior.Results.Select(result => result.Document.Key))), default);
+        foreach (var result in proposed.Results) expected[result.Document.Key] = result;
+        var actual = await ReadAsync();
+        Assert.Equal(expected.Count, actual.Count);
+        Assert.Contains(actual, item => item.Identity.SourceCut == prior.Cut);
+        Assert.Contains(actual, item => item.Identity.SourceCut == proposed.Cut);
+        foreach (var item in actual)
+        {
+            var result = expected[item.Detail.Summary.Key];
+            Assert.Equal(result.Document.SourceRevision, item.Identity.SourceCut);
+            Assert.Equal(Convert.ToHexString(result.Id), item.Identity.Publication.ResultId);
+            Assert.Equal(initial.Any(previous => previous.Identity == item.Identity)
+                ? HistoricalVerificationStatus.Verified : HistoricalVerificationStatus.Pending, item.VerificationStatus);
+            Assert.Equal(result.Payload.ToArray(), OperationalMetricDependencySnapshotV2Codec.Encode(item.Detail.Evidence));
+        }
+
+        async Task<IReadOnlyList<SqlContainmentVerifiedRead.StatusAwarePublishedCandidate>> ReadAsync() =>
+            await SqlServerOperationalMetricProjectionStableRead.ExecuteAsync(c, prior.Processor,
+                (connection, transaction, token) => SqlContainmentVerifiedRead.ReadStatusAwarePublishedCandidatesAsync(
+                    connection, transaction, prior.Processor, expected.Keys.ToArray(), token), default);
     }
 
     [Fact]
@@ -648,6 +1233,8 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => Reader.ReadPeriodSummariesAsync(batch.Processor, first.Key.MachineId, first.Key.PeriodId, first.Key.ContextKey, default).AsTask());
         await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => Reader.ReadPeriodsSummariesAsync(
             batch.Processor, first.Key.MachineId, [first.Key.PeriodId], first.Key.ContextKey, default).AsTask());
+        await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => Reader.ReadPeriodsWithDetailsAsync(
+            batch.Processor, first.Key.MachineId, [first.Key.PeriodId], first.Key.ContextKey, first.Key.DefinitionId, default).AsTask());
         await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => new SqlServerOperationalMetricProjectionStore(fixture.ConnectionString).ReadCheckpointAsync(batch.Processor, batch.Cut.StreamId, default).AsTask());
         Assert.Equal(damaged, await SqlContainmentPublicationIntegrationTests.Snapshot(c, null));
     }
@@ -684,6 +1271,88 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
     }
 
     [Theory]
+    [InlineData("manifest")]
+    [InlineData("checkpoint")]
+    public async Task StatusAwareCandidateRejectsMissingCurrentMembership(string damage)
+    {
+        var batch = await Publish();
+        await using var c = fixture.CreateConnection();
+        await c.OpenAsync();
+        var keys = batch.Results.Select(result => result.Document.Key).ToArray();
+        var healthy = await ReadAsync();
+        Assert.Equal(keys.Length, healthy.Count);
+        var unchanged = await SqlContainmentPublicationIntegrationTests.Snapshot(c, null);
+        await using (var command = c.CreateCommand())
+        {
+            command.Parameters.AddWithValue("@Name", batch.Processor.Value);
+            command.CommandText = damage == "manifest"
+                ? "DELETE dbo.OperationalMetricProjectionManifest WHERE OperationalMetricProjectionProcessorRowId=(SELECT OperationalMetricProjectionProcessorRowId FROM dbo.OperationalMetricProjectionProcessor WHERE ProcessorKey=@Name);"
+                : "DELETE dbo.OperationalMetricProjectionCheckpoint WHERE OperationalMetricProjectionProcessorRowId=(SELECT OperationalMetricProjectionProcessorRowId FROM dbo.OperationalMetricProjectionProcessor WHERE ProcessorKey=@Name);";
+            Assert.True(await command.ExecuteNonQueryAsync() > 0);
+        }
+        var damaged = await SqlContainmentPublicationIntegrationTests.Snapshot(c, null);
+        Assert.NotEqual(unchanged, damaged);
+        await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => ReadAsync());
+        Assert.Equal(damaged, await SqlContainmentPublicationIntegrationTests.Snapshot(c, null));
+
+        async Task<IReadOnlyList<SqlContainmentVerifiedRead.StatusAwarePublishedCandidate>> ReadAsync() =>
+            await SqlServerOperationalMetricProjectionStableRead.ExecuteAsync(c, batch.Processor,
+                (connection, transaction, token) => SqlContainmentVerifiedRead.ReadStatusAwarePublishedCandidatesAsync(
+                    connection, transaction, batch.Processor, keys, token), default);
+    }
+
+    [Fact]
+    public async Task StatusAwareCandidateDistinguishesMissingRetainedOlderResultFromUnpublishedKey()
+    {
+        var (first, next) = await new SqlContainmentHistoricalResultIntegrationTests(fixture).CreatePublicationAdvanceEvidenceAsync();
+        var prior = ContainmentArchiveBatch.Preflight(first);
+        var proposed = ContainmentArchiveBatch.Preflight(next);
+        var publisher = new SqlContainmentPublicationTransaction(fixture.ConnectionString);
+        await publisher.PublishAsync(first, null, default);
+        await publisher.PublishAsync(next, new OperationalMetricProjectionCheckpoint(prior.Processor, prior.Cut,
+            new OperationalMetricProjectionBatchManifest(prior.Results.Select(result => result.Document.Key))), default);
+        var older = prior.Results.First(result => proposed.Results.All(newer => newer.Document.Key != result.Document.Key));
+        var key = older.Document.Key;
+        var newKey = proposed.Results[0].Document.Key;
+        await using var c = fixture.CreateConnection();
+        await c.OpenAsync();
+        var healthy = Assert.Single(await ReadAsync(key));
+        Assert.Equal(prior.Cut, healthy.Identity.SourceCut);
+        var absentDay = key.PeriodId switch
+        {
+            OperationalMetricPeriodId.Shift shift => new ProductionDayId(shift.ShiftOccurrenceId.SiteId,
+                DateOnly.FromDateTime(shift.ShiftOccurrenceId.StartsAtUtc.UtcDateTime).AddDays(100)),
+            OperationalMetricPeriodId.ProductionDay day => new ProductionDayId(
+                day.ProductionDayId.SiteId, day.ProductionDayId.BusinessDate.AddDays(100)),
+            _ => throw new InvalidOperationException("Unexpected test period.")
+        };
+        var absentKey = new OperationalMetricEvaluationKey(key.MachineId,
+            new OperationalMetricPeriodId.ProductionDay(absentDay), key.DefinitionId, key.ContextKey);
+        Assert.Empty(await ReadAsync(absentKey));
+        await using (var command = c.CreateCommand())
+        {
+            command.Parameters.Add("@Id", SqlDbType.Binary, 32).Value = older.Id;
+            command.CommandText = """
+                DELETE e FROM dbo.OperationalMetricProjectionEvidence e
+                JOIN dbo.OperationalMetricProjection p ON p.OperationalMetricProjectionRowId=e.OperationalMetricProjectionRowId
+                WHERE p.ContainmentResultId=@Id;
+                DELETE dbo.OperationalMetricProjection WHERE ContainmentResultId=@Id;
+                """;
+            Assert.True(await command.ExecuteNonQueryAsync() > 0);
+        }
+        var damaged = await SqlContainmentPublicationIntegrationTests.Snapshot(c, null);
+        Assert.Equal(proposed.Cut, Assert.Single(await ReadAsync(newKey)).Identity.SourceCut);
+        await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => ReadAsync(key));
+        Assert.Equal(damaged, await SqlContainmentPublicationIntegrationTests.Snapshot(c, null));
+
+        async Task<IReadOnlyList<SqlContainmentVerifiedRead.StatusAwarePublishedCandidate>> ReadAsync(
+            OperationalMetricEvaluationKey selected) =>
+            await SqlServerOperationalMetricProjectionStableRead.ExecuteAsync(c, prior.Processor,
+                (connection, transaction, token) => SqlContainmentVerifiedRead.ReadStatusAwarePublishedCandidatesAsync(
+                    connection, transaction, prior.Processor, [selected], token), default);
+    }
+
+    [Theory]
     [InlineData("projection")]
     [InlineData("evidence")]
     public async Task CandidateRejectsSelectedPublicationDamageWithoutRepair(string kind)
@@ -702,7 +1371,7 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(async () =>
         {
             await SqlServerOperationalMetricProjectionStableRead.ExecuteAsync(c, batch.Processor,
-                (connection, transaction, token) => SqlContainmentVerifiedRead.ReadPublishedCandidatesAsync(
+                (connection, transaction, token) => SqlContainmentVerifiedRead.ReadStatusAwarePublishedCandidatesAsync(
                     connection, transaction, batch.Processor, batch.Results.Select(r => r.Document.Key).ToArray(), token), default);
         });
         Assert.Equal(damaged, await SqlContainmentPublicationIntegrationTests.Snapshot(c, null));

@@ -1,0 +1,235 @@
+using System.Buffers.Binary;
+using System.Data;
+using FactoryConnect.Abstractions;
+using Microsoft.Data.SqlClient;
+
+namespace FactoryConnect.Persistence.SqlServer;
+
+public sealed class SqlServerHistoricalVerificationAttemptStore(string connectionString)
+    : IHistoricalVerificationAttemptStore
+{
+    public async Task RecordAsync(HistoricalVerificationAttempt attempt,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await RecordOnConnectionAsync(connection, attempt, cancellationToken);
+    }
+
+    internal static async Task RecordOnConnectionAsync(SqlConnection connection,
+        HistoricalVerificationAttempt attempt, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(attempt);
+        cancellationToken.ThrowIfCancellationRequested();
+        var identity = attempt.Identity;
+        var contract = EncodeContract(identity.VerificationContract);
+        var resultId = Convert.FromHexString(identity.Publication.ResultId!);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+        await RequireAuthorityAsync(connection, transaction, identity, resultId, cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT ResultId, VerificationContractKey, StartedAtUtc, CompletedAtUtc, Outcome
+            FROM dbo.OperationalMetricVerificationAttempt WITH (UPDLOCK,HOLDLOCK)
+            WHERE AttemptId = @attempt;
+            """;
+        command.Parameters.Add("@attempt", SqlDbType.UniqueIdentifier).Value = attempt.AttemptId;
+        bool exists;
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            exists = await reader.ReadAsync(cancellationToken);
+            if (exists &&
+                (!((byte[])reader[0]).AsSpan().SequenceEqual(resultId) ||
+                 !((byte[])reader[1]).AsSpan().SequenceEqual(contract) ||
+                 reader.GetDateTimeOffset(2) != attempt.StartedAt ||
+                 reader.GetDateTimeOffset(3) != attempt.CompletedAt ||
+                 reader.GetByte(4) != (byte)attempt.Outcome))
+                throw new InvalidOperationException("Verification attempt identity already binds different content.");
+        }
+        if (!exists)
+        {
+            command.CommandText = """
+                INSERT dbo.OperationalMetricVerificationAttempt
+                    (AttemptId, ResultId, VerificationContractKey, StartedAtUtc, CompletedAtUtc, Outcome)
+                VALUES (@attempt, @result, @contract, @started, @completed, @outcome);
+                """;
+            AddIdentityParameters(command, resultId, contract);
+            command.Parameters.Add("@started", SqlDbType.DateTimeOffset).Value = attempt.StartedAt;
+            command.Parameters["@started"].Scale = 7;
+            command.Parameters.Add("@completed", SqlDbType.DateTimeOffset).Value = attempt.CompletedAt;
+            command.Parameters["@completed"].Scale = 7;
+            command.Parameters.Add("@outcome", SqlDbType.TinyInt).Value = (byte)attempt.Outcome;
+            if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+                throw new InvalidOperationException("Verification attempt was not inserted.");
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task<HistoricalVerificationStatus> ReadStatusAsync(HistoricalVerificationIdentity identity,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        cancellationToken.ThrowIfCancellationRequested();
+        var contract = EncodeContract(identity.VerificationContract);
+        var resultId = Convert.FromHexString(identity.Publication.ResultId!);
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+        await RequireAuthorityAsync(connection, transaction, identity, resultId, cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT CASE
+                WHEN EXISTS (SELECT 1 FROM dbo.OperationalMetricVerificationAttempt
+                    WHERE ResultId = @result AND VerificationContractKey = @contract
+                      AND DATALENGTH(VerificationContractKey) = DATALENGTH(@contract)
+                      AND Outcome = 2) THEN 2
+                WHEN EXISTS (SELECT 1 FROM dbo.OperationalMetricVerificationAttempt
+                    WHERE ResultId = @result AND VerificationContractKey = @contract
+                      AND DATALENGTH(VerificationContractKey) = DATALENGTH(@contract)
+                      AND Outcome = 1) THEN 1
+                ELSE 0 END;
+            """;
+        AddIdentityParameters(command, resultId, contract);
+        var value = await command.ExecuteScalarAsync(cancellationToken);
+        var status = value switch
+        {
+            0 => HistoricalVerificationStatus.Pending,
+            1 => HistoricalVerificationStatus.Verified,
+            2 => HistoricalVerificationStatus.Invalid,
+            _ => throw new InvalidOperationException("Unexpected verification status.")
+        };
+        cancellationToken.ThrowIfCancellationRequested();
+        await transaction.CommitAsync(cancellationToken);
+        return status;
+    }
+
+    internal static async Task RequireAuthorityAsync(SqlConnection connection, SqlTransaction transaction,
+        HistoricalVerificationIdentity identity, byte[] resultId, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = AuthorityColumns + AuthorityJoins + " WHERE r.ResultId = @result;";
+        command.Parameters.Add("@result", SqlDbType.Binary, 32).Value = resultId;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+            throw new MissingContainmentHistoricalAuthorityException("Verification requires an existing archived result.");
+        MatchAuthority(reader, identity);
+    }
+
+    // Same exact archive binding used by the individual attempt store. The caller
+    // owns the stable transaction and the publication membership gate.
+    internal static async Task<Dictionary<HistoricalVerificationIdentity, HistoricalVerificationStatus>> ReadBoundStatusesAsync(
+        SqlConnection connection, SqlTransaction transaction, IReadOnlyList<HistoricalVerificationIdentity> identities,
+        string verificationContract, CancellationToken token)
+    {
+        SqlContainmentHistoricalContributionReader.RequireStableTransaction(connection, transaction);
+        token.ThrowIfCancellationRequested();
+        var contract = EncodeContract(verificationContract);
+        var output = new Dictionary<HistoricalVerificationIdentity, HistoricalVerificationStatus>();
+        foreach (var chunk in identities.Distinct().Chunk(128))
+        {
+            token.ThrowIfCancellationRequested();
+            if (chunk.Any(identity => identity.VerificationContract != verificationContract))
+                throw new ArgumentException("Verification contracts must match exactly.", nameof(identities));
+            var requested = chunk.ToDictionary(identity => identity.Publication.ResultId!, StringComparer.Ordinal);
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.Parameters.Add("@contract", SqlDbType.VarBinary, 512).Value = contract;
+            var names = new string[chunk.Length];
+            for (var index = 0; index < chunk.Length; index++)
+            {
+                var name = "@result" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                names[index] = name;
+                command.Parameters.Add(name, SqlDbType.Binary, 32).Value =
+                    Convert.FromHexString(chunk[index].Publication.ResultId!);
+            }
+            command.CommandText = AuthorityColumns + ", r.ResultId, COALESCE(a.Status, 0)" + AuthorityJoins + " " + """
+                OUTER APPLY (SELECT MAX(CASE WHEN v.Outcome=2 THEN 2 WHEN v.Outcome=1 THEN 1 ELSE 0 END) AS Status
+                    FROM dbo.OperationalMetricVerificationAttempt v
+                    WHERE v.ResultId=r.ResultId AND v.VerificationContractKey=@contract
+                      AND DATALENGTH(v.VerificationContractKey)=DATALENGTH(@contract)
+                      AND v.Outcome IN (1,2)) a
+                WHERE r.ResultId IN (
+                """ + string.Join(",", names) + ");";
+            await using var reader = await command.ExecuteReaderAsync(token);
+            while (await reader.ReadAsync(token))
+            {
+                var digest = Convert.ToHexString((byte[])reader[13]);
+                if (!requested.Remove(digest, out var identity))
+                    throw new ContainmentHistoricalIntegrityException("Unexpected verification status identity.");
+                MatchAuthority(reader, identity);
+                var status = reader.GetInt32(14) switch
+                {
+                    0 => HistoricalVerificationStatus.Pending,
+                    1 => HistoricalVerificationStatus.Verified,
+                    2 => HistoricalVerificationStatus.Invalid,
+                    _ => throw new InvalidOperationException("Unexpected verification status.")
+                };
+                output.Add(identity, status);
+            }
+            if (requested.Count != 0)
+                throw new MissingContainmentHistoricalAuthorityException("Verification requires an existing archived result.");
+        }
+        token.ThrowIfCancellationRequested();
+        return output;
+    }
+
+    private const string AuthorityColumns = """
+            SELECT p.ProcessorKey, p.ProcessorKeyBinary, p.PublicationFormatVersion, p.EvaluationPolicyId,
+                   ap.ProcessorKey, ap.ProcessorKeyBinary, s.MachineId, s.StreamKey, s.StreamKeyBinary,
+                   r.SourceRevisionPosition, r.PublicationFormatVersion, r.EvaluationPolicyId, r.ConflictWitnessId
+            """;
+
+    private const string AuthorityJoins = """
+
+            FROM dbo.OperationalMetricPublicationResultArchive r
+            JOIN dbo.OperationalMetricProjectionProcessor p
+              ON p.OperationalMetricProjectionProcessorRowId = r.OperationalMetricProjectionProcessorRowId
+             AND p.MetricAggregationProcessorRowId = r.MetricAggregationProcessorRowId
+             AND p.MetricInputStreamRowId = r.MetricInputStreamRowId
+            JOIN dbo.MetricAggregationProcessor ap
+              ON ap.MetricAggregationProcessorRowId = r.MetricAggregationProcessorRowId
+             AND ap.MetricInputStreamRowId = r.MetricInputStreamRowId
+            JOIN dbo.MetricInputStream s ON s.MetricInputStreamRowId = r.MetricInputStreamRowId
+            """;
+
+    private static void MatchAuthority(SqlDataReader reader, HistoricalVerificationIdentity identity)
+    {
+        var cut = identity.SourceCut;
+        var publication = identity.Publication;
+        var witness = reader.IsDBNull(12) ? null : Convert.ToHexString((byte[])reader[12]);
+        if (reader.GetString(0) != identity.ProcessorId.Value ||
+            !((byte[])reader[1]).AsSpan().SequenceEqual(StringOrderKeyV2Codec.Encode(identity.ProcessorId.Value)) ||
+            reader.GetInt16(2) != publication.PublicationFormatVersion || reader.IsDBNull(3) ||
+            reader.GetString(3) != publication.EvaluationPolicyId ||
+            reader.GetString(4) != cut.ProcessorId.Value ||
+            !((byte[])reader[5]).AsSpan().SequenceEqual(OrdinalStringKeyCodec.Encode(cut.ProcessorId.Value)) ||
+            reader.GetGuid(6) != cut.StreamId.MachineId.Value || reader.GetString(7) != cut.StreamId.StreamKey ||
+            !((byte[])reader[8]).AsSpan().SequenceEqual(OrdinalStringKeyCodec.Encode(cut.StreamId.StreamKey)) ||
+            SqlServerUInt64.Materialize(reader.GetDecimal(9)) != cut.Position.Value ||
+            reader.GetInt16(10) != publication.PublicationFormatVersion ||
+            reader.GetString(11) != publication.EvaluationPolicyId || witness != publication.ConflictWitnessId)
+            throw new ContainmentHistoricalIntegrityException("Archived result contradicts the exact verification identity.");
+    }
+
+    private static void AddIdentityParameters(SqlCommand command, byte[] resultId, byte[] contract)
+    {
+        command.Parameters.Add("@result", SqlDbType.Binary, 32).Value = resultId;
+        command.Parameters.Add("@contract", SqlDbType.VarBinary, 512).Value = contract;
+    }
+
+    internal static byte[] EncodeContract(string contract)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(contract);
+        if (contract.Length > 256)
+            throw new ArgumentException("Verification contract exceeds 256 UTF-16 code units.", nameof(contract));
+        var bytes = new byte[contract.Length * 2];
+        for (var index = 0; index < contract.Length; index++)
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(index * 2, 2), contract[index]);
+        return bytes;
+    }
+}

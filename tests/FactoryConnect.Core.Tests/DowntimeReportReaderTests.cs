@@ -198,6 +198,78 @@ public sealed class DowntimeReportReaderTests
         Assert.Null(factory.Metrics);
     }
 
+    [Fact]
+    public async Task ReportDispatchesOneBatchWithExactCutsAndMissingSlots()
+    {
+        var (query, row) = Fixture();
+        var other = new OperationalMetricReportingSource(MachineId.New(),
+            new OperationalMetricProjectionProcessorId("other-projection"));
+        MetricAggregationCheckpoint Cut(OperationalMetricReportingSource source, int position) =>
+            new(new MetricAggregationProcessorId("aggregation"),
+                new MetricInputStreamId(source.MachineId, "input"), new MetricInputPosition((ulong)position));
+        var firstCut = Cut(row.Source, 1);
+        var otherCut = Cut(other, 2);
+        var first = new ProductionDayShiftOperationalMetricReport(row.Source, row.ProductionDayId,
+            row.ProductionLineId, row.ShiftOccurrenceId, row.ContextKey, firstCut, []);
+        var second = new ProductionDayShiftOperationalMetricReport(other, row.ProductionDayId,
+            row.ProductionLineId, row.ShiftOccurrenceId, row.ContextKey, otherCut, []);
+        var next = new ShiftOccurrenceId(row.ProductionDayId.SiteId,
+            new ShiftScheduleAssignmentId("assignment"), new ShiftId("next"),
+            row.ShiftOccurrenceId.EndsAtUtc, row.ShiftOccurrenceId.EndsAtUtc.AddHours(8));
+        var missing = new ProductionDayShiftOperationalMetricReport(row.Source, row.ProductionDayId,
+            row.ProductionLineId, next, row.ContextKey, null, []);
+        var selection = new ProductionDayShiftOperationalMetricQuery(
+            [..query.Sources, new(other, row.ProductionDayId)], query.ContextKey);
+        var batch = new RecordingBatch();
+        var singles = new RecordingSingles();
+        var rows = new Rows([first, missing, second]);
+        var actual = Assert.Single(await new DowntimeReportReader(rows, batch)
+            .ReadAsync(selection, DowntimeReportLevel.Factory, default));
+        var expected = Assert.Single(await new DowntimeReportReader(rows, singles)
+            .ReadAsync(selection, DowntimeReportLevel.Factory, default));
+        Assert.Equal(1, batch.Calls);
+        Assert.Equal(3, batch.Requests.Length);
+        Assert.Null(batch.Requests[1]);
+        Assert.Equal(firstCut, batch.Requests[0]!.SourceRevision);
+        Assert.Equal(otherCut, batch.Requests[2]!.SourceRevision);
+        Assert.Equal(row.Source.ProcessorId, batch.Requests[0]!.ProcessorId);
+        Assert.Equal(other.ProcessorId, batch.Requests[2]!.ProcessorId);
+        Assert.Equal(row.Source.MachineId, batch.Requests[0]!.MachineId);
+        Assert.Equal(other.MachineId, batch.Requests[2]!.MachineId);
+        Assert.Equal(2, singles.Calls);
+        Assert.Equal(expected, actual);
+        Assert.Equal(3, actual.ExpectedOccurrences);
+        Assert.Equal(2, actual.QualifiedOccurrences);
+        Assert.Null(actual.Metrics);
+    }
+
+    private sealed class RecordingBatch : IHistoricalShiftDowntimeReader
+    {
+        public int Calls { get; private set; }
+        public ShiftOperationalMetricReport?[] Requests { get; private set; } = [];
+        public Task<DowntimeReconciliationResult?> ReadAsync(ShiftOperationalMetricReport report,
+            CancellationToken cancellationToken) => throw new InvalidOperationException("Single dispatch forbidden.");
+        public Task<IReadOnlyList<DowntimeReconciliationResult?>> ReadManyAsync(
+            IReadOnlyList<ShiftOperationalMetricReport?> reports, CancellationToken cancellationToken)
+        {
+            Calls++;
+            Requests = reports.ToArray();
+            return Task.FromResult<IReadOnlyList<DowntimeReconciliationResult?>>(reports.Select(r =>
+                r is null ? null : DowntimeReconciliation.Calculate([], [], 0)).ToArray());
+        }
+    }
+
+    private sealed class RecordingSingles : IHistoricalShiftDowntimeReader
+    {
+        public int Calls { get; private set; }
+        public Task<DowntimeReconciliationResult?> ReadAsync(ShiftOperationalMetricReport report,
+            CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult<DowntimeReconciliationResult?>(DowntimeReconciliation.Calculate([], [], 0));
+        }
+    }
+
     private sealed class CoveredRows(
         IReadOnlyList<ProductionDayShiftOperationalMetricReport> rows,
         IReadOnlyList<MachineShiftOccurrenceRoster> emptyRosters)

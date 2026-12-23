@@ -10,6 +10,8 @@ public sealed class SqlServerPersistenceOptions
 
     public bool ReportingPublishedCandidate { get; set; }
 
+    public bool ReportingStatusAwareDowntime { get; set; }
+
     public SqlServerStartupOptions Startup { get; set; } = new();
 
     internal string GetRequiredConnectionString()

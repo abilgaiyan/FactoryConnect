@@ -101,7 +101,38 @@ internal static class SqlRepositorySchemaDescriptors
                 })] }
             : table).ToImmutableArray());
 
-    public static SqlSchemaDescriptor Current { get; } = new([.. Post063.Tables, AdministrationUserAudit(), SupervisorPublicationReplacement(), SupervisorReplacementPreparation()]);
+    private static SqlSchemaDescriptor Post068 { get; } = new([.. Post063.Tables, AdministrationUserAudit(), SupervisorPublicationReplacement(), SupervisorReplacementPreparation(), OperationalMetricVerificationAttempt()]);
+
+    public static SqlSchemaDescriptor Current { get; } = new(
+        Post068.Tables.Select(table => table.Name == new SqlObjectName("dbo", "OperationalMetricPublicationResultArchive")
+            ? table with { Indexes = [.. table.Indexes,
+                Index("IX_OMPRA_VerificationDiscovery",
+                    ["OperationalMetricProjectionProcessorRowId", "SourceRevisionPosition", "ResultId"], [])] }
+            : table).ToImmutableArray());
+
+    private static SqlTableDescriptor OperationalMetricVerificationAttempt() => new(
+        new SqlObjectName("dbo", "OperationalMetricVerificationAttempt"),
+        [Column("AttemptId", "uniqueidentifier"), Column("ResultId", "binary", 32),
+            Column("VerificationContractKey", "varbinary", 512), DateTimeOffset("StartedAtUtc", 7),
+            DateTimeOffset("CompletedAtUtc", 7), Column("Outcome", "tinyint")],
+        PrimaryKey("PK_OMVA", "AttemptId"), [],
+        [ForeignKey("FK_OMVA_Result", ["ResultId"], "OperationalMetricPublicationResultArchive", ["ResultId"])],
+        [Check("CK_OMVA_AttemptId", "([AttemptId]<>'00000000-0000-0000-0000-000000000000')"),
+            Check("CK_OMVA_Contract", "(datalength([VerificationContractKey])>=(2) AND datalength([VerificationContractKey])<=(512) AND datalength([VerificationContractKey])%(2)=(0))"),
+            Check("CK_OMVA_Outcome", "([Outcome]=(6) OR [Outcome]=(5) OR [Outcome]=(4) OR [Outcome]=(3) OR [Outcome]=(2) OR [Outcome]=(1))"),
+            Check("CK_OMVA_Time", "(datepart(tzoffset,[StartedAtUtc])=(0) AND datepart(tzoffset,[CompletedAtUtc])=(0) AND [CompletedAtUtc]>=[StartedAtUtc])")],
+        [Index("IX_OMVA_ResultContract", ["ResultId", "VerificationContractKey", "Outcome"], [])],
+        [new SqlTriggerDescriptor("TR_OMVA_Immutable", """
+            CREATE TRIGGER dbo.TR_OMVA_Immutable
+            ON dbo.OperationalMetricVerificationAttempt
+            AFTER UPDATE, DELETE
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+                IF EXISTS (SELECT 1 FROM deleted)
+                    THROW 51021, 'Completed verification attempts cannot be updated or deleted.', 1;
+            END;
+            """, true, false, false)]);
 
     private static SqlTableDescriptor SupervisorReplacementPreparation() => Table("SupervisorReplacementPreparation",
         columns: [Column("PreparationId", "uniqueidentifier"),

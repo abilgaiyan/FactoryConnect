@@ -3,6 +3,7 @@ using FactoryConnect.Abstractions;
 using FactoryConnect.Api;
 using FactoryConnect.Api.Machines;
 using FactoryConnect.Api.Reporting;
+using FactoryConnect.Api.Verification;
 using FactoryConnect.Core.Machines;
 using FactoryConnect.Edge;
 using FactoryConnect.Infrastructure;
@@ -43,6 +44,7 @@ builder.Services.AddFactoryConnectPersistence(
     PersistenceProviderCapabilities.MachineShiftOccurrenceRoster |
     PersistenceProviderCapabilities.CurrentStateAuthorityReading);
 builder.Services.AddFactoryConnectOperationalMetricReporting();
+builder.Services.AddHistoricalVerificationWorker(builder.Configuration);
 builder.Services.AddSingleton<IProductionContextActivityReader>(provider =>
     provider.GetRequiredService<PersistenceProviderServices>().ProductionContextActivityReader
     ?? throw new InvalidOperationException("Selected provider has no machine activity reader."));

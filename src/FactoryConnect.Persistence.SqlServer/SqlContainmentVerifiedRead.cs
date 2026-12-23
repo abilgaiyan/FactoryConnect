@@ -298,7 +298,7 @@ internal static class SqlContainmentVerifiedRead
     // Bounded exact-key batches; the caller supplies the requested period/metric identities.
     internal static async Task<IReadOnlyDictionary<OperationalMetricEvaluationKey, byte[]>> ReadPublishedCandidatesAsync(
         SqlConnection connection, SqlTransaction transaction, OperationalMetricProjectionProcessorId processor,
-        IReadOnlyList<OperationalMetricEvaluationKey> keys, CancellationToken token)
+        IReadOnlyList<OperationalMetricEvaluationKey> keys, CancellationToken token, bool requireCurrentMembership = false)
     {
         SqlContainmentHistoricalContributionReader.RequireStableTransaction(connection, transaction);
         if (!IsContainmentIdentity(processor) || keys.Any(key => processor != AvailabilityContainmentV1.ProjectionProcessorId(key.MachineId)))
@@ -307,6 +307,9 @@ internal static class SqlContainmentVerifiedRead
             OperationalMetricProjectionProcessorGateMode.Shared, token);
         var output = new Dictionary<OperationalMetricEvaluationKey, byte[]>();
         var source = await SqlServerOperationalMetricProjectionCommitTransaction.ReadCheckpointHeaderAsync(connection, transaction, processor, token);
+        if (requireCurrentMembership)
+            await ValidateCandidateCurrentMembershipAsync(connection, transaction, processor,
+                source is null ? null : source.Position.Value, token);
         foreach (var chunk in keys.Distinct().Chunk(128))
         {
             token.ThrowIfCancellationRequested();
@@ -334,6 +337,42 @@ internal static class SqlContainmentVerifiedRead
             var evidenceByRow = (await Read(command, token)).GroupBy(r => (long)r["OperationalMetricProjectionRowId"]!)
                 .ToDictionary(g => g.Key, g => g.OrderBy(r => (byte)r["EvidenceKind"]!).ThenBy(r => (int)r["EvidenceOrdinal"]!).ToArray());
             var requested = chunk.ToHashSet();
+            if (requireCurrentMembership)
+            {
+                // Check latest immutable archive identity for every requested key,
+                // including keys missing from the retained projection. Only narrow
+                // archive metadata is returned, never historical payloads.
+                command.CommandText = """
+                    WITH SelectedArchive AS
+                    (
+                        SELECT a.ResultId, a.EvaluationKeyHash, a.EvaluationKeyBinary,
+                               a.SourceRevisionPosition,
+                               ROW_NUMBER() OVER (PARTITION BY a.EvaluationKeyHash
+                                   ORDER BY a.SourceRevisionPosition DESC) AS ArchiveRank
+                        FROM dbo.OperationalMetricProjectionProcessor pp
+                        JOIN dbo.OperationalMetricPublicationResultArchive a
+                          ON a.OperationalMetricProjectionProcessorRowId=pp.OperationalMetricProjectionProcessorRowId
+                        WHERE pp.ProcessorKeyBinary=@Processor AND a.EvaluationKeyHash IN (
+                    """ + string.Join(",", names) + ")) SELECT ResultId,EvaluationKeyHash,EvaluationKeyBinary,SourceRevisionPosition FROM SelectedArchive WHERE ArchiveRank=1;";
+                var latest = await Read(command, token);
+                var byHash = latest.ToDictionary(row => Convert.ToHexString((byte[])row["EvaluationKeyHash"]!), StringComparer.Ordinal);
+                var retainedByHash = rows.ToDictionary(row => Convert.ToHexString((byte[])row["EvaluationKeyHash"]!), StringComparer.Ordinal);
+                foreach (var key in chunk)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var canonical = OperationalMetricEvaluationKeyV1Codec.Encode(key);
+                    var hash = Convert.ToHexString(OperationalMetricEvaluationKeyV1Codec.ComputeHash(canonical));
+                    var archived = byHash.GetValueOrDefault(hash);
+                    var retainedRow = retainedByHash.GetValueOrDefault(hash);
+                    if (archived is null && retainedRow is null) continue;
+                    if (archived is null || retainedRow is null ||
+                        !Equal(archived["EvaluationKeyBinary"], canonical) ||
+                        !Equal(retainedRow["EvaluationKeyBinary"], canonical) ||
+                        !Equal(archived["ResultId"], retainedRow["ContainmentResultId"]) ||
+                        !Equal(archived["SourceRevisionPosition"], retainedRow["SourceRevisionPosition"]))
+                        throw Integrity("Requested candidate differs from its latest immutable archive identity.");
+                }
+            }
             foreach (var row in rows)
             {
                 token.ThrowIfCancellationRequested();
@@ -357,6 +396,91 @@ internal static class SqlContainmentVerifiedRead
             }
         }
         return output;
+    }
+
+    // Current membership is still a synchronous requirement. Compare narrow
+    // checkpoint/manifest/archive identities, not historical evidence payloads.
+    private static async Task ValidateCandidateCurrentMembershipAsync(SqlConnection connection,
+        SqlTransaction transaction, OperationalMetricProjectionProcessorId processor,
+        ulong? checkpoint, CancellationToken token)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.Add("@Processor", SqlDbType.VarBinary, StringOrderKeyV2Codec.MaximumEncodedLength).Value =
+            StringOrderKeyV2Codec.Encode(processor.Value);
+        var position = command.Parameters.Add("@Position", SqlDbType.Decimal);
+        position.Precision = 20;
+        position.Scale = 0;
+        position.Value = checkpoint is { } value ? (decimal)value : DBNull.Value;
+        command.CommandText = """
+            DECLARE @P bigint;
+            SELECT @P=OperationalMetricProjectionProcessorRowId
+            FROM dbo.OperationalMetricProjectionProcessor WHERE ProcessorKeyBinary=@Processor;
+            SELECT CASE WHEN
+                (@Position IS NULL AND (
+                    EXISTS (SELECT 1 FROM dbo.OperationalMetricProjection WHERE OperationalMetricProjectionProcessorRowId=@P)
+                    OR EXISTS (SELECT 1 FROM dbo.OperationalMetricProjectionManifest WHERE OperationalMetricProjectionProcessorRowId=@P)
+                    OR EXISTS (SELECT 1 FROM dbo.OperationalMetricPublicationResultArchive WHERE OperationalMetricProjectionProcessorRowId=@P)))
+                OR (@Position IS NOT NULL AND (
+                    NOT EXISTS (SELECT 1 FROM dbo.OperationalMetricProjectionManifest WHERE OperationalMetricProjectionProcessorRowId=@P)
+                    OR EXISTS (SELECT 1 FROM dbo.OperationalMetricProjection WHERE OperationalMetricProjectionProcessorRowId=@P AND SourceRevisionPosition>@Position)
+                    OR EXISTS (SELECT 1 FROM dbo.OperationalMetricPublicationResultArchive WHERE OperationalMetricProjectionProcessorRowId=@P AND SourceRevisionPosition>@Position)
+                    OR EXISTS (
+                        SELECT OperationalMetricProjectionRowId FROM dbo.OperationalMetricProjection
+                        WHERE OperationalMetricProjectionProcessorRowId=@P AND SourceRevisionPosition=@Position
+                        EXCEPT
+                        SELECT OperationalMetricProjectionRowId FROM dbo.OperationalMetricProjectionManifest WHERE OperationalMetricProjectionProcessorRowId=@P)
+                    OR EXISTS (
+                        SELECT OperationalMetricProjectionRowId FROM dbo.OperationalMetricProjectionManifest WHERE OperationalMetricProjectionProcessorRowId=@P
+                        EXCEPT
+                        SELECT OperationalMetricProjectionRowId FROM dbo.OperationalMetricProjection
+                        WHERE OperationalMetricProjectionProcessorRowId=@P AND SourceRevisionPosition=@Position)
+                    OR EXISTS (
+                        SELECT ResultId FROM dbo.OperationalMetricPublicationResultArchive
+                        WHERE OperationalMetricProjectionProcessorRowId=@P AND SourceRevisionPosition=@Position
+                        EXCEPT
+                        SELECT ContainmentResultId FROM dbo.OperationalMetricProjection
+                        WHERE OperationalMetricProjectionProcessorRowId=@P AND SourceRevisionPosition=@Position)
+                    OR EXISTS (
+                        SELECT ContainmentResultId FROM dbo.OperationalMetricProjection
+                        WHERE OperationalMetricProjectionProcessorRowId=@P AND SourceRevisionPosition=@Position
+                        EXCEPT
+                        SELECT ResultId FROM dbo.OperationalMetricPublicationResultArchive
+                        WHERE OperationalMetricProjectionProcessorRowId=@P AND SourceRevisionPosition=@Position)
+                )) THEN 1 ELSE 0 END;
+            """;
+        if (await command.ExecuteScalarAsync(token) is not int result || result != 0)
+            throw Integrity("Candidate checkpoint, manifest or latest archive membership is contradictory.");
+    }
+
+    // Qualification-only: a durable result status is not proof of complete
+    // current publication membership, nor a substitute for full historical verification.
+    internal sealed record StatusAwarePublishedCandidate(
+        PublishedCandidateDetail Detail, HistoricalVerificationIdentity Identity,
+        HistoricalVerificationStatus VerificationStatus);
+
+    internal static async Task<IReadOnlyList<StatusAwarePublishedCandidate>> ReadStatusAwarePublishedCandidatesAsync(
+        SqlConnection connection, SqlTransaction transaction, OperationalMetricProjectionProcessorId processor,
+        IReadOnlyList<OperationalMetricEvaluationKey> keys, CancellationToken token)
+    {
+        SqlContainmentHistoricalContributionReader.RequireStableTransaction(connection, transaction);
+        token.ThrowIfCancellationRequested();
+        if (keys.Count == 0) return [];
+        var payloads = await ReadPublishedCandidatesAsync(connection, transaction, processor, keys, token,
+            requireCurrentMembership: true);
+        var details = MaterializePublishedCandidateDetails(processor, payloads, token);
+        var contract = SqlServerHistoricalVerificationExecutor.VerificationContract;
+        var identities = details.Select(detail => new HistoricalVerificationIdentity(processor,
+            detail.Summary.SourceRevision, detail.Summary.PublicationMetadata!, contract)).ToArray();
+        var statuses = await SqlServerHistoricalVerificationAttemptStore.ReadBoundStatusesAsync(
+            connection, transaction, identities, contract, token);
+        var output = new List<StatusAwarePublishedCandidate>(details.Count);
+        for (var index = 0; index < details.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            output.Add(new(details[index], identities[index], statuses[identities[index]]));
+        }
+        return output.AsReadOnly();
     }
 
     // Qualification-only window selection. Shift windows select by UTC start, not overlap.

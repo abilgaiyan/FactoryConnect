@@ -1,0 +1,251 @@
+using System.Data;
+using FactoryConnect.Abstractions;
+using Microsoft.Data.SqlClient;
+
+namespace FactoryConnect.Persistence.SqlServer;
+
+/// <summary>Verifies one immutable archived result, not current publication membership.</summary>
+public sealed class SqlServerHistoricalVerificationExecutor(string connectionString)
+{
+    public const string VerificationContract = "historical/archive-result/1";
+
+    public async Task<HistoricalVerificationAttempt> ExecuteAsync(HistoricalVerificationIdentity identity,
+        CancellationToken cancellationToken = default) =>
+        await ExecuteCoreAsync(identity, null, cancellationToken);
+
+    private async Task<HistoricalVerificationAttempt> ExecuteCoreAsync(HistoricalVerificationIdentity identity,
+        SqlConnection? owner, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        if (identity.VerificationContract != VerificationContract)
+            throw new ArgumentException("Unsupported verification contract.", nameof(identity));
+        cancellationToken.ThrowIfCancellationRequested();
+        var attemptId = Guid.NewGuid();
+        var started = DateTimeOffset.UtcNow;
+        var outcome = await VerifyAsync(identity, cancellationToken);
+        var completed = DateTimeOffset.UtcNow;
+        var attempt = new HistoricalVerificationAttempt(attemptId, identity, started,
+            completed < started ? started : completed, outcome);
+        // The read transaction has ended. A bounded independent token allows recording
+        // cancellation without treating the cancelled verification as a success.
+        using var persistence = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await PersistAsync(owner, attempt, persistence.Token);
+        return attempt;
+    }
+
+    /// <summary>Coordinates incremental workers and skips durably resolved results.</summary>
+    public async Task<IReadOnlyList<HistoricalVerificationAttempt>> ExecutePendingBatchAsync(
+        IReadOnlyList<HistoricalVerificationIdentity> identities, CancellationToken cancellationToken = default)
+    {
+        var work = ValidateBatch(identities);
+        cancellationToken.ThrowIfCancellationRequested();
+        // Session ownership survives individual attempt commits. Never reconnect a lost owner.
+        var settings = new SqlConnectionStringBuilder(connectionString) { Pooling = false, ConnectRetryCount = 0 };
+        await using var connection = new SqlConnection(settings.ConnectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandTimeout = 20;
+        command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock " +
+            "@Resource=@resource, @LockMode='Exclusive', @LockOwner='Session', " +
+            "@DbPrincipal='public', @LockTimeout=15000; SELECT @result;";
+        // The resource version binds the single supported verification contract.
+        command.Parameters.Add("@resource", SqlDbType.NVarChar, 255).Value =
+            "FactoryConnect:HistoricalVerification:archive-result:1:" +
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                StringOrderKeyV2Codec.Encode(work[0].ProcessorId.Value)));
+        int result;
+        try
+        {
+            result = Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken),
+                System.Globalization.CultureInfo.InvariantCulture);
+        }
+        catch (SqlException error) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("Verification ownership cancelled.", error, cancellationToken);
+        }
+        if (result == -2) throw new OperationCanceledException("Verification ownership cancelled.", cancellationToken);
+        if (result == -1) throw new TimeoutException("Verification ownership timed out.");
+        if (result < 0) throw new InvalidOperationException($"Verification ownership failed: {result}.");
+        var store = new SqlServerHistoricalVerificationAttemptStore(connectionString);
+        var pending = new List<HistoricalVerificationIdentity>(work.Length);
+        foreach (var identity in work)
+        {
+            if (await store.ReadStatusAsync(identity, cancellationToken) == HistoricalVerificationStatus.Pending)
+                pending.Add(identity);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        var attempts = pending.Count == 0
+            ? Array.Empty<HistoricalVerificationAttempt>()
+            : await ExecuteBatchCoreAsync(pending, connection, cancellationToken);
+        return attempts;
+    }
+
+    /// <summary>Verifies a bounded exact-cut batch; evidence failures are isolated by fresh single-result reads.</summary>
+    public async Task<IReadOnlyList<HistoricalVerificationAttempt>> ExecuteBatchAsync(
+        IReadOnlyList<HistoricalVerificationIdentity> identities, CancellationToken cancellationToken = default)
+    {
+        return await ExecuteBatchCoreAsync(ValidateBatch(identities), null, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<HistoricalVerificationAttempt>> ExecuteBatchCoreAsync(
+        IReadOnlyList<HistoricalVerificationIdentity> work, SqlConnection? owner, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var started = DateTimeOffset.UtcNow;
+        bool verified;
+        try
+        {
+            await VerifyBatchAsync(work.ToArray(), cancellationToken);
+            verified = true;
+        }
+        catch (SqlException error) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(
+                "Historical batch verification was cancelled.",
+                error,
+                cancellationToken);
+        }
+        catch (Exception error) when (error is IOperationalMetricReportingReadFailure or InvalidDataException)
+        {
+            verified = false;
+        }
+        var attempts = new List<HistoricalVerificationAttempt>(work.Count);
+        if (!verified)
+        {
+            // Never reuse a failed transaction or infer individual outcomes from a batch failure.
+            foreach (var identity in work)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                attempts.Add(await ExecuteCoreAsync(identity, owner, cancellationToken));
+            }
+            return attempts;
+        }
+        var completed = DateTimeOffset.UtcNow;
+        using var persistence = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        foreach (var identity in work)
+        {
+            var attempt = new HistoricalVerificationAttempt(Guid.NewGuid(), identity, started,
+                completed < started ? started : completed, HistoricalVerificationOutcome.Verified);
+            await PersistAsync(owner, attempt, persistence.Token);
+            attempts.Add(attempt);
+        }
+        return attempts;
+    }
+
+    private Task PersistAsync(SqlConnection? owner, HistoricalVerificationAttempt attempt, CancellationToken token) =>
+        owner is null
+            ? new SqlServerHistoricalVerificationAttemptStore(connectionString).RecordAsync(attempt, token)
+            : SqlServerHistoricalVerificationAttemptStore.RecordOnConnectionAsync(owner, attempt, token);
+
+    private static HistoricalVerificationIdentity[] ValidateBatch(IReadOnlyList<HistoricalVerificationIdentity> identities)
+    {
+        ArgumentNullException.ThrowIfNull(identities);
+        var work = identities.ToArray();
+        if (work.Length is < 1 or > 128)
+            throw new ArgumentOutOfRangeException(nameof(identities));
+        var first = work[0];
+        ArgumentNullException.ThrowIfNull(first);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var identity in work)
+        {
+            ArgumentNullException.ThrowIfNull(identity);
+            if (identity.ProcessorId != first.ProcessorId || identity.SourceCut != first.SourceCut ||
+                identity.VerificationContract != VerificationContract || !ids.Add(identity.Publication.ResultId!))
+                throw new ArgumentException("Batch requires distinct results at one exact cut and contract.", nameof(identities));
+        }
+        return work;
+    }
+
+    private async Task VerifyBatchAsync(HistoricalVerificationIdentity[] work, CancellationToken token)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(token);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, token);
+        await SqlServerOperationalMetricProjectionProcessorGate.AcquireAsync(connection, transaction,
+            work[0].ProcessorId, OperationalMetricProjectionProcessorGateMode.Shared, token);
+        var payloads = new List<ReadOnlyMemory<byte>>(work.Length);
+        foreach (var identity in work)
+        {
+            var id = Convert.FromHexString(identity.Publication.ResultId!);
+            await SqlServerHistoricalVerificationAttemptStore.RequireAuthorityAsync(connection, transaction, identity, id, token);
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT ResultPayload FROM dbo.OperationalMetricPublicationResultArchive WHERE ResultId=@id;";
+            command.Parameters.Add("@id", SqlDbType.Binary, 32).Value = id;
+            if (await command.ExecuteScalarAsync(token) is not byte[] payload)
+                throw new MissingContainmentHistoricalAuthorityException("Archived result payload is absent.");
+            var single = ContainmentArchiveBatch.Preflight([(ReadOnlyMemory<byte>)payload]);
+            if (!single.Results[0].Id.AsSpan().SequenceEqual(id) || single.Processor != identity.ProcessorId || single.Cut != identity.SourceCut)
+                throw new ContainmentHistoricalIntegrityException("Archived payload contradicts verification identity.");
+            payloads.Add(payload);
+        }
+        var ordered = ContainmentArchiveBatch.Preflight(payloads);
+        var handoffs = await SqlContainmentArchiveTransaction.VerifyExistingAsync(connection, transaction, payloads, token);
+        if (handoffs.Count != work.Length || ordered.Results.Count != work.Length)
+            throw new ContainmentHistoricalIntegrityException("Unexpected verified batch inventory.");
+        for (var i = 0; i < handoffs.Count; i++)
+        {
+            var result = ordered.Results[i];
+            _ = handoffs[i].Read(connection, transaction, result.Id, result.Document.Key, ordered.Cut, token);
+        }
+        token.ThrowIfCancellationRequested();
+        await transaction.CommitAsync(token);
+    }
+
+    private async Task<HistoricalVerificationOutcome> VerifyAsync(HistoricalVerificationIdentity identity,
+        CancellationToken cancellationToken)
+    {
+        var resultId = Convert.FromHexString(identity.Publication.ResultId!);
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+        await SqlServerOperationalMetricProjectionProcessorGate.AcquireAsync(connection, transaction,
+            identity.ProcessorId, OperationalMetricProjectionProcessorGateMode.Shared, cancellationToken);
+        // Reject unbound requests before classifying evidence failures. The attempt FK
+        // cannot represent an absent result, and a foreign identity must not poison status.
+        await SqlServerHistoricalVerificationAttemptStore.RequireAuthorityAsync(connection, transaction,
+            identity, resultId, cancellationToken);
+        try
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT ResultPayload FROM dbo.OperationalMetricPublicationResultArchive WHERE ResultId=@id;";
+            command.Parameters.Add("@id", SqlDbType.Binary, 32).Value = resultId;
+            if (await command.ExecuteScalarAsync(cancellationToken) is not byte[] payload)
+                throw new MissingContainmentHistoricalAuthorityException("Archived result payload is absent.");
+            ContainmentArchiveBatch batch;
+            try { batch = ContainmentArchiveBatch.Preflight([(ReadOnlyMemory<byte>)payload]); }
+            catch (InvalidDataException error)
+            { throw new ContainmentHistoricalIntegrityException("Malformed archived result.", error); }
+            var result = batch.Results[0];
+            if (!result.Id.AsSpan().SequenceEqual(resultId) || batch.Processor != identity.ProcessorId ||
+                batch.Cut != identity.SourceCut)
+                throw new ContainmentHistoricalIntegrityException("Archived payload contradicts verification identity.");
+            var handoffs = await SqlContainmentArchiveTransaction.VerifyExistingAsync(connection, transaction,
+                [(ReadOnlyMemory<byte>)payload], cancellationToken);
+            if (handoffs.Count != 1)
+                throw new ContainmentHistoricalIntegrityException("Unexpected verified result count.");
+            _ = handoffs[0].Read(connection, transaction, resultId, result.Document.Key, batch.Cut, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            await transaction.CommitAsync(cancellationToken);
+            return HistoricalVerificationOutcome.Verified;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        { return HistoricalVerificationOutcome.Cancelled; }
+        catch (Exception error) when (error is IOperationalMetricReportingReadFailure)
+        {
+            return ((IOperationalMetricReportingReadFailure)error).ReportingFailure switch
+            {
+                OperationalMetricReportingReadFailure.Integrity => HistoricalVerificationOutcome.IntegrityDiscrepancy,
+                OperationalMetricReportingReadFailure.MissingHistoricalAuthority => HistoricalVerificationOutcome.MissingHistoricalAuthority,
+                OperationalMetricReportingReadFailure.UnsupportedCodec => HistoricalVerificationOutcome.UnsupportedCodec,
+                _ => throw new InvalidOperationException("Unknown historical verification failure.", error)
+            };
+        }
+        catch (SqlException) when (cancellationToken.IsCancellationRequested)
+        { return HistoricalVerificationOutcome.Cancelled; }
+        catch (SqlException) { return HistoricalVerificationOutcome.OperationalFailure; }
+        catch (TimeoutException) { return HistoricalVerificationOutcome.OperationalFailure; }
+    }
+}

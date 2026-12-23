@@ -98,7 +98,8 @@ internal sealed class SqlServerSchemaMetadataReader
         SqlConnection connection, SqlTransaction? transaction, SqlResolvedObject table, CancellationToken token)
     {
         if (table.RepositoryIdentity.ObjectName is not ("OperationalMetricConflictWitnessArchive" or
-            "OperationalMetricPublicationResultArchive" or "OperationalMetricResultWitnessReference")) return [];
+            "OperationalMetricPublicationResultArchive" or "OperationalMetricResultWitnessReference" or
+            "OperationalMetricVerificationAttempt")) return [];
         await using var command = connection.CreateCommand(); command.Transaction = transaction;
         command.CommandText = """
             SELECT t.name, m.definition, t.is_disabled, t.is_instead_of_trigger, t.is_not_for_replication

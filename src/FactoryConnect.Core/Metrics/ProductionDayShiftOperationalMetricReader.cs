@@ -32,6 +32,20 @@ public sealed class ProductionDayShiftOperationalMetricReader :
         ProductionDayShiftOperationalMetricQuery query,
         CancellationToken cancellationToken)
     {
+        return (await ReadCoreAsync(query, false, cancellationToken).ConfigureAwait(false))!.Value.Coverage;
+    }
+
+    internal ValueTask<(ProductionDayShiftRosterReadResult Coverage,
+        IReadOnlyDictionary<ProductionDayShiftOperationalMetricReport, AvailabilityLossOperands?> Availability,
+        IReadOnlyDictionary<ProductionDayShiftOperationalMetricReport, DowntimeAvailabilityAuthority> Authorities)?>
+        ReadWithAvailabilityAsync(ProductionDayShiftOperationalMetricQuery query, CancellationToken cancellationToken) =>
+        ReadCoreAsync(query, true, cancellationToken);
+
+    private async ValueTask<(ProductionDayShiftRosterReadResult Coverage,
+        IReadOnlyDictionary<ProductionDayShiftOperationalMetricReport, AvailabilityLossOperands?> Availability,
+        IReadOnlyDictionary<ProductionDayShiftOperationalMetricReport, DowntimeAvailabilityAuthority> Authorities)?>
+        ReadCoreAsync(ProductionDayShiftOperationalMetricQuery query, bool combined, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(query);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -49,6 +63,9 @@ public sealed class ProductionDayShiftOperationalMetricReader :
         }
 
         var results = new List<ProductionDayShiftOperationalMetricReport>();
+        var availability = new Dictionary<ProductionDayShiftOperationalMetricReport, AvailabilityLossOperands?>();
+        var authorities = new Dictionary<ProductionDayShiftOperationalMetricReport, DowntimeAvailabilityAuthority>();
+        if (combined && _metricReader is not OperationalMetricReportReader) return null;
         foreach (var group in selections.GroupBy(static item => item.Selection.Source))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -64,10 +81,19 @@ public sealed class ProductionDayShiftOperationalMetricReader :
                 throw new InvalidDataException("Authoritative shift roster contains duplicate exact shift occurrences.");
 
             if (occurrences.Length == 0) continue;
-            var metricReports = await _metricReader.ReadShiftsAsync(
-                source.ProcessorId, source.MachineId,
-                occurrences.Select(static item => item.Ownership.ShiftOccurrenceId).ToArray(),
-                query.ContextKey, cancellationToken).ConfigureAwait(false);
+            var ids = occurrences.Select(static item => item.Ownership.ShiftOccurrenceId).ToArray();
+            DowntimeShiftEvidence[]? paired = null;
+            IReadOnlyList<ShiftOperationalMetricReport?> metricReports;
+            if (combined)
+            {
+                paired = await ((OperationalMetricReportReader)_metricReader).ReadDowntimeShiftsAsync(
+                    source.ProcessorId, source.MachineId, ids, query.ContextKey, cancellationToken).ConfigureAwait(false);
+                if (paired is null) return null;
+                metricReports = paired.Select(item => item.Report).ToArray();
+            }
+            else
+                metricReports = await _metricReader.ReadShiftsAsync(source.ProcessorId, source.MachineId,
+                    ids, query.ContextKey, cancellationToken).ConfigureAwait(false);
             if (metricReports.Count != occurrences.Length)
                 throw new InvalidDataException("Operational metric reader returned incomplete shift selection.");
 
@@ -93,14 +119,20 @@ public sealed class ProductionDayShiftOperationalMetricReader :
                     .ToArray()
                     ?? [];
 
-                results.Add(new ProductionDayShiftOperationalMetricReport(
+                var row = new ProductionDayShiftOperationalMetricReport(
                     source,
                     roster.ProductionDayId,
                     roster.ProductionLineId,
                     ownership.ShiftOccurrenceId,
                     query.ContextKey,
                     metricReport?.SourceRevision,
-                    metrics));
+                    metrics);
+                results.Add(row);
+                if (paired is not null)
+                {
+                    availability.Add(row, paired[index].Availability);
+                    authorities.Add(row, paired[index].Authority);
+                }
             }
         }
 
@@ -114,8 +146,8 @@ public sealed class ProductionDayShiftOperationalMetricReader :
             .ThenBy(static report => report.ShiftOccurrenceId.ShiftScheduleAssignmentId.Value, StringComparer.Ordinal)
             .ThenBy(static report => report.ShiftOccurrenceId.ShiftId.Value, StringComparer.Ordinal)
             .ToArray();
-        return new(ordered, selections.Where(item => item.Roster.Occurrences.Count == 0)
-            .Select(item => item.Roster).ToArray());
+        return (new ProductionDayShiftRosterReadResult(ordered, selections.Where(item => item.Roster.Occurrences.Count == 0)
+            .Select(item => item.Roster).ToArray()), availability, authorities);
     }
 
     private static void ValidateRoster(

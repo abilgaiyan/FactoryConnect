@@ -9,6 +9,7 @@ internal static partial class ReportingTimingInstrumentation
     {
         if (!app.Configuration.GetValue<bool>("ReportingDiagnostics:Enabled")) return;
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("FactoryConnect.Reporting.Timing");
+        var profile = new DowntimeRequestProfile();
         var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == "FactoryConnect.Reporting",
@@ -17,6 +18,7 @@ internal static partial class ReportingTimingInstrumentation
             ActivityStopped = activity => Write(activity, "stopped")
         };
         ActivitySource.AddActivityListener(listener);
+        app.Lifetime.ApplicationStopped.Register(profile.Dispose);
         app.Lifetime.ApplicationStopped.Register(listener.Dispose);
         app.Use(async (context, next) =>
         {
@@ -25,6 +27,7 @@ internal static partial class ReportingTimingInstrumentation
                 await next(context);
                 return;
             }
+            using var capture = profile.Begin(context);
             var started = Stopwatch.GetTimestamp();
             var traceId = Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier;
             using var scope = logger.BeginScope(new Dictionary<string, object?>
@@ -55,6 +58,7 @@ internal static partial class ReportingTimingInstrumentation
         void Write(Activity activity, string phase)
         {
             if (!logger.IsEnabled(LogLevel.Information)) return;
+            profile.Record(activity, phase);
             var traceId = activity.TraceId.ToString();
             var spanId = activity.SpanId.ToString();
             var parentSpanId = activity.ParentSpanId.ToString();

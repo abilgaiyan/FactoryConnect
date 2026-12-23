@@ -6,7 +6,7 @@ using Microsoft.Data.SqlClient;
 
 namespace FactoryConnect.Persistence.SqlServer;
 
-internal sealed class SqlServerOperationalMetricProjectionQueryReader : IOperationalMetricProjectionQueryReader
+internal sealed class SqlServerOperationalMetricProjectionQueryReader : IOperationalMetricProjectionQueryReader, ICombinedOperationalMetricProjectionReader
 {
     private readonly string _connectionString;
     private readonly SqlServerOperationalMetricProjectionSummaryReader _summaryReader;
@@ -36,6 +36,85 @@ internal sealed class SqlServerOperationalMetricProjectionQueryReader : IOperati
             periodId,
             contextKey,
             cancellationToken);
+
+    // A single authority read produces both views. Only materialized rows leave the
+    // stable-read transaction; the verified publication is never cached across reads.
+    public async ValueTask<(IReadOnlyList<OperationalMetricProjectionSummary> Summaries,
+        IReadOnlyList<OperationalMetricProjection> Details)> ReadPeriodsWithDetailsAsync(
+        OperationalMetricProjectionProcessorId processorId, MachineId machineId,
+        IReadOnlyList<OperationalMetricPeriodId> periodIds,
+        OperationalMetricEvaluationContextKey contextKey,
+        OperationalMetricDefinitionId detailDefinitionId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(processorId);
+        if (machineId.IsEmpty) throw new ArgumentException("Machine ID is required.", nameof(machineId));
+        ArgumentNullException.ThrowIfNull(periodIds);
+        ArgumentNullException.ThrowIfNull(contextKey);
+        ArgumentNullException.ThrowIfNull(detailDefinitionId);
+        contextKey.Validate();
+        var periods = periodIds.ToHashSet();
+        foreach (var period in periods) ArgumentNullException.ThrowIfNull(period);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (periods.Count == 0) return ([], []);
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        return await SqlServerOperationalMetricProjectionStableRead.ExecuteAsync<
+            (IReadOnlyList<OperationalMetricProjectionSummary> Summaries,
+            IReadOnlyList<OperationalMetricProjection> Details)>(
+            connection, processorId, async (c, transaction, token) =>
+            {
+                var verified = await SqlContainmentVerifiedRead.TryReadAsync(c, transaction, processorId, token);
+                IReadOnlyList<OperationalMetricProjectionSummary> summaries;
+                IReadOnlyList<OperationalMetricProjection> details;
+                if (verified is not null)
+                {
+                    var selected = verified.Projections.Where(p => p.Key.MachineId == machineId &&
+                        periods.Contains(p.Key.PeriodId) && p.Key.ContextKey == contextKey).ToArray();
+                    summaries = selected.Select(p => new OperationalMetricProjectionSummary(p)).ToArray();
+                    details = selected.Where(p => p.Key.DefinitionId == detailDefinitionId).ToArray();
+                }
+                else
+                {
+                    // Preserve the existing legacy summary and detail validation paths.
+                    // Both run under this same processor gate and stable-read transaction.
+                    var publication = await SqlServerOperationalMetricProjectionSummaryReader.ReadSummariesAsync(
+                        c, transaction, processorId, false, token);
+                    summaries = publication.Where(p => p.Key.MachineId == machineId &&
+                        periods.Contains(p.Key.PeriodId) && p.Key.ContextKey == contextKey).ToArray();
+                    var keys = summaries.Where(p => p.Key.DefinitionId == detailDefinitionId)
+                        .Select(p => p.Key).ToHashSet();
+                    details = keys.Count == 0 ? [] : await ReadProjectionsAsync(
+                        c, transaction, processorId, token, keys: keys);
+                }
+
+                token.ThrowIfCancellationRequested();
+                var byKey = new Dictionary<OperationalMetricEvaluationKey, OperationalMetricProjectionSummary>();
+                foreach (var summary in summaries)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (summary.ProcessorId != processorId || summary.Key.MachineId != machineId ||
+                        !periods.Contains(summary.Key.PeriodId) || summary.Key.ContextKey != contextKey ||
+                        !byKey.TryAdd(summary.Key, summary))
+                        throw new InvalidDataException("Combined projection read returned foreign or duplicate summary identity.");
+                }
+
+                var remaining = byKey.Values.Where(p => p.Key.DefinitionId == detailDefinitionId)
+                    .Select(p => p.Key).ToHashSet();
+                foreach (var detail in details)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!remaining.Remove(detail.Key) || !byKey.TryGetValue(detail.Key, out var summary) ||
+                        !summary.Equals(new OperationalMetricProjectionSummary(detail)))
+                        throw new InvalidDataException("Combined projection read returned inconsistent detail evidence.");
+                }
+                if (remaining.Count != 0)
+                    throw new InvalidDataException("Combined projection read returned incomplete detail evidence.");
+
+                return (summaries.OrderBy(static p => p.Key.DefinitionId.MetricKey, StringComparer.Ordinal)
+                    .ThenBy(static p => p.Key.DefinitionId.Version, StringComparer.Ordinal).ToArray(), details);
+            }, cancellationToken);
+    }
 
     public async ValueTask<OperationalMetricProjection?> ReadDetailAsync(
         OperationalMetricProjectionProcessorId processorId,

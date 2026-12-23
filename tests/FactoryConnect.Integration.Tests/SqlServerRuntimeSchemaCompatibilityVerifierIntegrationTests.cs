@@ -186,6 +186,136 @@ public sealed class SqlServerRuntimeSchemaCompatibilityVerifierIntegrationTests
         await sharedScope.RollbackAsync(CancellationToken.None);
     }
 
+    [Fact]
+    public async Task VerificationAttemptSchemaDriftIsRejected()
+    {
+        await using var database = await IsolatedRuntimeCompatibilityDatabase.CreateAsync();
+        await using var connection = database.CreateConnection();
+        await connection.OpenAsync();
+        await ApplyCurrentAsync(connection);
+
+        var migration = SqlMigrationCatalog.Load().Migrations.Single(
+            static item => item.MigrationId == 68);
+
+        var historyCount = await CountHistoryRowsAsync(connection);
+        Assert.Equal(SqlMigrationTestExpectations.CurrentMigrationVersion, historyCount);
+
+        var mutations = new (string Name, string Sql)[]
+        {
+            ("Missing table",
+                "DROP TABLE dbo.OperationalMetricVerificationAttempt;"),
+
+            ("Missing trigger",
+                "DROP TRIGGER dbo.TR_OMVA_Immutable;"),
+
+            ("Disabled trigger",
+                "DISABLE TRIGGER dbo.TR_OMVA_Immutable ON dbo.OperationalMetricVerificationAttempt;"),
+
+            ("Modified trigger",
+                """
+                ALTER TRIGGER dbo.TR_OMVA_Immutable
+                ON dbo.OperationalMetricVerificationAttempt
+                AFTER UPDATE, DELETE
+                AS
+                BEGIN
+                    SET NOCOUNT ON;
+                END;
+                """),
+
+            ("Incorrect contract key length",
+                """
+                DROP INDEX IX_OMVA_ResultContract
+                    ON dbo.OperationalMetricVerificationAttempt;
+                ALTER TABLE dbo.OperationalMetricVerificationAttempt
+                    DROP CONSTRAINT CK_OMVA_Contract;
+                ALTER TABLE dbo.OperationalMetricVerificationAttempt
+                    ALTER COLUMN VerificationContractKey varbinary(510) NOT NULL;
+                ALTER TABLE dbo.OperationalMetricVerificationAttempt
+                    ADD CONSTRAINT CK_OMVA_Contract CHECK
+                    (DATALENGTH(VerificationContractKey) BETWEEN 2 AND 512
+                     AND DATALENGTH(VerificationContractKey) % 2 = 0);
+                CREATE NONCLUSTERED INDEX IX_OMVA_ResultContract
+                    ON dbo.OperationalMetricVerificationAttempt
+                    (ResultId, VerificationContractKey, Outcome);
+                """),
+
+            ("Disabled check constraint",
+                """
+                ALTER TABLE dbo.OperationalMetricVerificationAttempt
+                    NOCHECK CONSTRAINT CK_OMVA_Outcome;
+                """),
+
+            ("Untrusted check constraint",
+                """
+                ALTER TABLE dbo.OperationalMetricVerificationAttempt
+                    NOCHECK CONSTRAINT CK_OMVA_Outcome;
+                ALTER TABLE dbo.OperationalMetricVerificationAttempt
+                    WITH NOCHECK CHECK CONSTRAINT CK_OMVA_Outcome;
+                """),
+
+            ("Missing foreign key",
+                """
+                ALTER TABLE dbo.OperationalMetricVerificationAttempt
+                    DROP CONSTRAINT FK_OMVA_Result;
+                """),
+
+            ("Incorrect index ordering",
+                """
+                DROP INDEX IX_OMVA_ResultContract
+                    ON dbo.OperationalMetricVerificationAttempt;
+                CREATE NONCLUSTERED INDEX IX_OMVA_ResultContract
+                    ON dbo.OperationalMetricVerificationAttempt
+                    (VerificationContractKey, ResultId, Outcome);
+                """)
+        };
+
+        foreach (var mutation in mutations)
+        {
+            var baseline = await VerifyAsync(connection);
+            Assert.Equal(
+                SqlRuntimeCompatibilityClassification.Compatible,
+                baseline.Classification);
+
+            await ExecuteAsync(connection, mutation.Sql);
+
+            var result = await VerifyAsync(connection);
+
+            Assert.True(
+                result.Classification ==
+                    SqlRuntimeCompatibilityClassification.MigrationSchemaDrift,
+                $"{mutation.Name}: unexpected classification {result.Classification}.");
+
+            Assert.False(result.IsCompatible);
+            Assert.Equal(historyCount, await CountHistoryRowsAsync(connection));
+
+            await using var transaction = connection.BeginTransaction();
+
+            await using (var reset = connection.CreateCommand())
+            {
+                reset.Transaction = transaction;
+                reset.CommandText =
+                    "DROP TABLE IF EXISTS dbo.OperationalMetricVerificationAttempt;";
+                await reset.ExecuteNonQueryAsync();
+            }
+
+            await SqlServerMigrationExecutor.ExecuteAsync(
+                connection,
+                transaction,
+                migration,
+                CancellationToken.None);
+
+            await transaction.CommitAsync();
+
+            var restored = await VerifyAsync(connection);
+            Assert.Equal(
+                SqlRuntimeCompatibilityClassification.Compatible,
+                restored.Classification);
+            Assert.True(restored.IsCompatible);
+            Assert.Equal(historyCount, await CountHistoryRowsAsync(connection));
+        }
+    }
+
+
     private static async Task<SqlRuntimeCompatibilityResult> VerifyAsync(SqlConnection connection) =>
         await SqlServerRuntimeSchemaCompatibilityVerifier.CreateDefault().VerifyAsync(
             connection,

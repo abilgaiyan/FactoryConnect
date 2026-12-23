@@ -33,6 +33,27 @@ internal static class SqlMigrationExecutionBatches
             foreach (var batch in domainBatches) SqlMigrationLexicalPolicy.Validate(batch, migration.TransactionPolicy);
             return domainBatches;
         }
+        if (migration.MigrationId == 68)
+        {
+            if (migration.Name != "HistoricalVerificationAttempts" ||
+                migration.ResourceName != SqlMigrationCatalog.ResourcePrefix + "068_HistoricalVerificationAttempts.sql" ||
+                migration.TransactionPolicy != SqlMigrationTransactionPolicy.EngineOwned)
+                throw new InvalidDataException("Migration 068 does not match its reviewed execution identity.");
+
+            var verificationBatches = migration.CanonicalSql.ReplaceLineEndings("\n").Split("\n" + Marker + "\n", StringSplitOptions.None);
+            if (verificationBatches.Length != 2 || verificationBatches.Any(string.IsNullOrWhiteSpace))
+                throw new InvalidDataException("Migration 068 requires exactly two nonempty compilation batches.");
+
+            SqlMigrationLexicalPolicy.Validate(migration.CanonicalSql, migration.TransactionPolicy);
+            foreach (var batch in verificationBatches)
+                SqlMigrationLexicalPolicy.Validate(batch, migration.TransactionPolicy);
+
+            if (!verificationBatches[1].TrimStart().StartsWith("CREATE TRIGGER", StringComparison.Ordinal))
+                throw new InvalidDataException("Migration 068 trigger definition must start its own batch.");
+
+            return verificationBatches;
+        }
+
         if (migration.MigrationId != 21)
         {
             if (migration.CanonicalSql.Contains(Marker, StringComparison.Ordinal))

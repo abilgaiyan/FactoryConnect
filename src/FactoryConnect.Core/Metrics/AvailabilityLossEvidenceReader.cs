@@ -18,6 +18,14 @@ public sealed class AvailabilityLossEvidenceReader(IOperationalMetricReportReade
         return details.Select(Materialize).ToArray();
     }
 
+    internal static AvailabilityLossOperands? MaterializeCombined(ShiftOperationalMetricReport report,
+        OperationalMetricReportDetail detail) => Materialize(HistoricalRatioEvidenceReader.MaterializeCombined(
+            report, BuiltInOperationalMetricDefinitions.AvailabilityId, detail));
+
+    internal static AvailabilityLossOperands? MaterializeCandidate(ShiftOperationalMetricReport report,
+        AggregateOeeMetricEvidence evidence) => Materialize(HistoricalRatioEvidenceReader.MaterializeCandidate(
+            report, BuiltInOperationalMetricDefinitions.AvailabilityId, evidence));
+
     private static AvailabilityLossOperands? Materialize(AggregateOeeMetricEvidence? detail)
     {
         if (detail is null) return null;

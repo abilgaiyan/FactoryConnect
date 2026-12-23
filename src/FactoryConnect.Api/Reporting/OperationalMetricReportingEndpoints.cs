@@ -642,7 +642,13 @@ public static class OperationalMetricReportingEndpoints
             return Results.Ok(reports.Select(x => new HistoricalDowntimeResponse(
                 x.SiteId.Value, x.MachineId?.Value, x.ProductionLineId?.Value, x.From, x.Through, x.ExpectedOccurrences, x.QualifiedOccurrences,
                 x.Metrics?.Classified.Select(r => new DowntimeReasonResponse(r.ReasonCode,r.Seconds)).ToArray(),
-                x.Metrics?.UnclassifiedSeconds, x.Metrics is null ? null : x.Metrics.Classified.Sum(r => r.Seconds) + x.Metrics.UnclassifiedSeconds, "machine-seconds", "selected-machines")).ToArray());
+                x.Metrics?.UnclassifiedSeconds, x.Metrics is null ? null : x.Metrics.Classified.Sum(r => r.Seconds) + x.Metrics.UnclassifiedSeconds, "machine-seconds", "selected-machines")
+            {
+                AvailabilityVerification = x.AvailabilityVerification is { } verification
+                    ? new HistoricalDowntimeVerificationResponse(verification.StrictOccurrences, verification.PendingOccurrences,
+                        verification.VerifiedOccurrences, verification.InvalidOccurrences, verification.MissingOccurrences)
+                    : null
+            }).ToArray());
         }
         catch (ArgumentException)
         {
@@ -681,7 +687,13 @@ public static class OperationalMetricReportingEndpoints
             return Results.Ok(reports.Select(x => new HistoricalDowntimeResponse(
                 x.SiteId.Value, x.MachineId?.Value, x.ProductionLineId?.Value, x.From, x.Through, x.ExpectedOccurrences, x.QualifiedOccurrences,
                 x.Metrics?.Classified.Select(r => new DowntimeReasonResponse(r.ReasonCode,r.Seconds)).ToArray(),
-                x.Metrics?.UnclassifiedSeconds, x.Metrics is null ? null : x.Metrics.Classified.Sum(r => r.Seconds) + x.Metrics.UnclassifiedSeconds, "machine-seconds", "selected-machines")).ToArray());
+                x.Metrics?.UnclassifiedSeconds, x.Metrics is null ? null : x.Metrics.Classified.Sum(r => r.Seconds) + x.Metrics.UnclassifiedSeconds, "machine-seconds", "selected-machines")
+            {
+                AvailabilityVerification = x.AvailabilityVerification is { } verification
+                    ? new HistoricalDowntimeVerificationResponse(verification.StrictOccurrences, verification.PendingOccurrences,
+                        verification.VerifiedOccurrences, verification.InvalidOccurrences, verification.MissingOccurrences)
+                    : null
+            }).ToArray());
         }
         catch (ArgumentException)
         {
@@ -720,7 +732,13 @@ public static class OperationalMetricReportingEndpoints
             return Results.Ok(reports.Select(x => new HistoricalDowntimeResponse(
                 x.SiteId.Value, x.MachineId?.Value, x.ProductionLineId?.Value, x.From, x.Through, x.ExpectedOccurrences, x.QualifiedOccurrences,
                 x.Metrics?.Classified.Select(r => new DowntimeReasonResponse(r.ReasonCode,r.Seconds)).ToArray(),
-                x.Metrics?.UnclassifiedSeconds, x.Metrics is null ? null : x.Metrics.Classified.Sum(r => r.Seconds) + x.Metrics.UnclassifiedSeconds, "machine-seconds", "selected-machines")).ToArray());
+                x.Metrics?.UnclassifiedSeconds, x.Metrics is null ? null : x.Metrics.Classified.Sum(r => r.Seconds) + x.Metrics.UnclassifiedSeconds, "machine-seconds", "selected-machines")
+            {
+                AvailabilityVerification = x.AvailabilityVerification is { } verification
+                    ? new HistoricalDowntimeVerificationResponse(verification.StrictOccurrences, verification.PendingOccurrences,
+                        verification.VerifiedOccurrences, verification.InvalidOccurrences, verification.MissingOccurrences)
+                    : null
+            }).ToArray());
         }
         catch (ArgumentException)
         {

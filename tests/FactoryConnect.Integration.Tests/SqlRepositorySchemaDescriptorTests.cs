@@ -93,7 +93,8 @@ public sealed class SqlRepositorySchemaDescriptorTests
                 "PlanningScheduleRevision",
                 "AdministrationUserAudit",
                 "SupervisorPublicationReplacement",
-                "SupervisorReplacementPreparation"
+                "SupervisorReplacementPreparation",
+                "OperationalMetricVerificationAttempt"
             ],
             current.Tables.Skip(legacy.Tables.Length).Select(static table => table.Name.ObjectName));
     }

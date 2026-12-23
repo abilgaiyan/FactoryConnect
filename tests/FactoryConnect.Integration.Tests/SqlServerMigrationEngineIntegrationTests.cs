@@ -7,6 +7,32 @@ namespace FactoryConnect.Integration.Tests;
 [Trait("Category", "SqlServerIntegration")]
 public sealed class SqlServerMigrationEngineIntegrationTests
 {
+    private static readonly string[] ExpectedHistoricalShiftColumns =
+    [
+        "SiteId|nvarchar|512|0|Latin1_General_100_BIN2|0",
+        "ScheduleAssignmentId|nvarchar|512|0|Latin1_General_100_BIN2|0",
+        "ShiftId|nvarchar|512|0|Latin1_General_100_BIN2|0",
+        "StartsAtUtc|datetimeoffset|10|7|-|0",
+        "EndsAtUtc|datetimeoffset|10|7|-|0"
+    ];
+
+    private static readonly string[] ExpectedHistoricalShiftParameters =
+    [
+        "@ProcessorRowId|bigint|0|0|-",
+        "@StreamRowId|bigint|0|0|-",
+        "@ThroughPosition|decimal|0|0|20,0",
+        "@AfterPosition|decimal|0|0|20,0",
+        "@BatchSize|int|0|0|-",
+        "@ExactShifts|ExactShiftRequest|1|0|dbo",
+        "@PlannedDurationOnly|bit|0|0|-",
+        "@DurationPlanned|nvarchar|0|0|512",
+        "@DurationRunning|nvarchar|0|0|512",
+        "@DurationIdle|nvarchar|0|0|512",
+        "@DurationStopped|nvarchar|0|0|512",
+        "@DurationAlarm|nvarchar|0|0|512",
+        "@DurationOffline|nvarchar|0|0|512"
+    ];
+
     [Fact]
     public async Task FreshInstallFromBlankDatabaseProducesExactCurrentState()
     {
@@ -20,6 +46,8 @@ public sealed class SqlServerMigrationEngineIntegrationTests
 
         await AssertCurrentStateAsync(connection);
         Assert.True(await ObjectExistsAsync(connection, "dbo.CustomerOwnedProbe"));
+        Assert.True(await ObjectExistsAsync(connection, "dbo.OperationalMetricVerificationAttempt"));
+        await AssertVerificationDiscoveryIndexAsync(connection);
     }
 
     [Fact]
@@ -74,6 +102,7 @@ public sealed class SqlServerMigrationEngineIntegrationTests
     [InlineData(3)]
     [InlineData(4)]
     [InlineData(5)]
+    [InlineData(67)]
     public async Task ExactLedgerPrefixExecutesOnlyPendingCatalogSuffix(int prefixLength)
     {
         await using var database = await IsolatedMigrationDatabase.CreateAsync();
@@ -243,6 +272,145 @@ public sealed class SqlServerMigrationEngineIntegrationTests
             engine.ApplyAsync(connection, TimeSpan.FromSeconds(10), CancellationToken.None));
 
         Assert.True(await ObjectExistsAsync(connection, "dbo.FactoryConnectMigrationHistory"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Migration067InstallsHistoricalEvidenceContractAndReruns(bool upgrade)
+    {
+        await using var database = await IsolatedMigrationDatabase.CreateAsync();
+        await using var connection = database.CreateConnection();
+        await connection.OpenAsync();
+        var catalog = SqlMigrationCatalog.Load();
+        string[] prefix = [];
+        if (upgrade)
+        {
+            await CreateExactPrefixAsync(connection, catalog, 66);
+            prefix = await ReadHistoryIdentityAsync(connection);
+            Assert.Equal(66, prefix.Length);
+            Assert.False(await ObjectExistsAsync(connection, "dbo.ReadHistoricalShiftEvidence"));
+        }
+        var engine = CreateEngine();
+        await engine.ApplyAsync(connection, TimeSpan.FromMinutes(2), CancellationToken.None);
+        await AssertCurrentStateAsync(connection);
+        var history = await ReadHistoryIdentityAsync(connection);
+        Assert.Equal(SqlMigrationTestExpectations.CurrentMigrationVersion, history.Length);
+        if (upgrade)
+            Assert.Equal(prefix, history.Take(66).ToArray());
+
+        await AssertHistoricalEvidenceContractAsync(connection);
+        await engine.ApplyAsync(connection, TimeSpan.FromMinutes(2), CancellationToken.None);
+        Assert.Equal(history, await ReadHistoryIdentityAsync(connection));
+        await AssertCurrentStateAsync(connection);
+        await AssertHistoricalEvidenceContractAsync(connection);
+    }
+
+    [Fact]
+    public async Task Migration069UpgradesExact068PrefixAndReruns()
+    {
+        await using var database = await IsolatedMigrationDatabase.CreateAsync();
+        await using var connection = database.CreateConnection();
+        await connection.OpenAsync();
+        var catalog = SqlMigrationCatalog.Load();
+        await CreateExactPrefixAsync(connection, catalog, 68);
+        var prefix = await ReadHistoryIdentityAsync(connection);
+        Assert.Equal(68, prefix.Length);
+        await using var probe = connection.CreateCommand();
+        probe.CommandText = """
+            SELECT COUNT(*) FROM sys.indexes
+            WHERE object_id=OBJECT_ID('dbo.OperationalMetricPublicationResultArchive')
+              AND name='IX_OMPRA_VerificationDiscovery';
+            """;
+        Assert.Equal(0, (int)(await probe.ExecuteScalarAsync())!);
+
+        var engine = CreateEngine();
+        await engine.ApplyAsync(connection, TimeSpan.FromSeconds(10), CancellationToken.None);
+        await AssertCurrentStateAsync(connection);
+        var history = await ReadHistoryIdentityAsync(connection);
+        Assert.Equal(SqlMigrationTestExpectations.CurrentMigrationVersion, history.Length);
+        Assert.Equal(prefix, history.Take(68).ToArray());
+        await AssertVerificationDiscoveryIndexAsync(connection);
+        await engine.ApplyAsync(connection, TimeSpan.FromSeconds(10), CancellationToken.None);
+        Assert.Equal(history, await ReadHistoryIdentityAsync(connection));
+        await AssertCurrentStateAsync(connection);
+        await AssertVerificationDiscoveryIndexAsync(connection);
+    }
+
+    private static async Task AssertVerificationDiscoveryIndexAsync(SqlConnection connection)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT CONCAT(c.name, '|', ic.key_ordinal, '|', ic.is_descending_key, '|', ic.is_included_column,
+                '|', i.type, '|', i.is_unique, '|', i.is_disabled, '|', i.has_filter)
+            FROM sys.indexes i
+            JOIN sys.index_columns ic ON ic.object_id=i.object_id AND ic.index_id=i.index_id
+            JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id
+            WHERE i.object_id=OBJECT_ID('dbo.OperationalMetricPublicationResultArchive')
+              AND i.name='IX_OMPRA_VerificationDiscovery'
+            ORDER BY ic.index_column_id;
+            """;
+        var columns = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) columns.Add(reader.GetString(0));
+        Assert.Equal(
+            ["OperationalMetricProjectionProcessorRowId|1|0|0|2|0|0|0",
+             "SourceRevisionPosition|2|0|0|2|0|0|0",
+             "ResultId|3|0|0|2|0|0|0"],
+            columns.ToArray());
+    }
+
+    private static async Task AssertHistoricalEvidenceContractAsync(SqlConnection connection)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT CONCAT(c.name, '|', TYPE_NAME(c.user_type_id), '|', c.max_length, '|',
+                c.scale, '|', COALESCE(c.collation_name, '-'), '|', c.is_nullable)
+            FROM sys.table_types t JOIN sys.columns c ON c.object_id = t.type_table_object_id
+            WHERE t.schema_id = SCHEMA_ID('dbo') AND t.name = 'ExactShiftRequest'
+            ORDER BY c.column_id;
+            """;
+        var columns = new List<string>();
+        await using (var reader = await command.ExecuteReaderAsync())
+            while (await reader.ReadAsync()) columns.Add(reader.GetString(0));
+       Assert.Equal(
+        ExpectedHistoricalShiftColumns,
+        columns.ToArray());
+        command.CommandText = """
+            SELECT CONCAT(p.name, '|', TYPE_NAME(p.user_type_id), '|', p.is_readonly, '|', p.is_output,
+                '|', CASE WHEN TYPE_NAME(p.user_type_id) = 'decimal' THEN CONCAT(p.precision, ',', p.scale)
+                          WHEN TYPE_NAME(p.user_type_id) = 'nvarchar' THEN CONVERT(varchar(10), p.max_length)
+                          WHEN p.is_readonly = 1 THEN (SELECT SCHEMA_NAME(t.schema_id) FROM sys.types t WHERE t.user_type_id = p.user_type_id) ELSE '-' END)
+            FROM sys.parameters p WHERE p.object_id = OBJECT_ID('dbo.ReadHistoricalShiftEvidence', 'P')
+            ORDER BY p.parameter_id;
+            """;
+        var parameters = new List<string>();
+        await using (var reader = await command.ExecuteReaderAsync())
+            while (await reader.ReadAsync()) parameters.Add(reader.GetString(0));
+      Assert.Equal(
+        ExpectedHistoricalShiftParameters,
+        parameters.ToArray());
+        foreach (var page in new[] { "NULL", "0", "-1", "2049" })
+        {
+            command.CommandText = "DECLARE @s dbo.ExactShiftRequest; EXEC dbo.ReadHistoricalShiftEvidence 0, 0, 0, 0, " + page + ", @s, 0;";
+            var error = await Assert.ThrowsAsync<SqlException>(() => command.ExecuteNonQueryAsync());
+            Assert.Equal(50001, error.Number);
+        }
+        command.CommandText = """
+            DECLARE @s dbo.ExactShiftRequest;
+            DECLARE @i int = 0;
+            WHILE @i < 129
+            BEGIN
+                INSERT @s VALUES ('S', 'A', CONVERT(nvarchar(256), @i), '2026-01-01T00:00:00+00:00', '2026-01-01T08:00:00+00:00');
+                SET @i += 1;
+            END;
+            EXEC dbo.ReadHistoricalShiftEvidence 0, 0, 0, 0, 2048, @s, 0;
+            """;
+        var batchError = await Assert.ThrowsAsync<SqlException>(() => command.ExecuteNonQueryAsync());
+        Assert.Equal(50002, batchError.Number);
+        command.CommandText = "DECLARE @s dbo.ExactShiftRequest; EXEC dbo.ReadHistoricalShiftEvidence 0, 0, 0, 0, 2048, @s, 0;";
+        await using var empty = await command.ExecuteReaderAsync();
+        Assert.False(await empty.ReadAsync());
     }
 
     private static SqlServerMigrationEngine CreateEngine() =>

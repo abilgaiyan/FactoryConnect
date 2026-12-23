@@ -58,20 +58,16 @@ internal static class SqlContainmentArchiveTransaction
         await SqlServerOperationalMetricProjectionProcessorGate.AcquireAsync(connection, transaction, batch.Processor,
             verifyOnly ? OperationalMetricProjectionProcessorGateMode.Shared : OperationalMetricProjectionProcessorGateMode.Exclusive, cancellationToken);
         var binding = await ReadBinding(connection, transaction, batch, verifyOnly, cancellationToken);
-        // Reporting verifies an immutable exact cut under the caller's Serializable transaction.
-        // Read the slot and digest inventories in two set-based passes rather than issuing
-        // two round trips for every result. The independent comparisons below remain intact.
+        // Reporting reads one exact-cut inventory under the caller's Serializable transaction.
+        // Independent slot and digest lookups and canonical comparisons remain intact.
         Dictionary<string, ResultRow>? reportingSlots = null;
         Dictionary<string, ResultRow>? reportingDigests = null;
         if (verifyOnly)
         {
-            reportingSlots = await ReadReportingResultBatchAsync(
-                connection, transaction, binding.Processor, batch.Cut.Position.Value,
-                "containment.archive.slots.batch-read", cancellationToken);
-            reportingDigests = await ReadReportingResultBatchAsync(
-                connection, transaction, binding.Processor, batch.Cut.Position.Value,
-                "containment.archive.digests.batch-read", cancellationToken);
+            (reportingSlots, reportingDigests) = await ReadReportingResultBatchAsync(
+                connection, transaction, binding.Processor, batch.Cut.Position.Value, cancellationToken);
         }
+
         // Caller holds the retained prefix first; these archive locks continue in reviewed deterministic order.
         using var slotTiming = OperationalMetricReportingDiagnostics.Source.StartActivity("containment.archive.slots.read");
         var existing = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -291,18 +287,19 @@ internal static class SqlContainmentArchiveTransaction
     // Read-only reporting fast path. Publication continues to use its existing
     // deterministic per-row lock and write sequence. No ORDER BY or wide SQL sort:
     // rows are keyed and verified by the caller against canonical result identities.
-    private static async Task<Dictionary<string, ResultRow>> ReadReportingResultBatchAsync(
+    private static async Task<(Dictionary<string, ResultRow> Slots, Dictionary<string, ResultRow> Digests)> ReadReportingResultBatchAsync(
         SqlConnection connection, SqlTransaction transaction, long processor, ulong position,
-        string stage, CancellationToken token)
+        CancellationToken token)
     {
-        using var timing = OperationalMetricReportingDiagnostics.Source.StartActivity(stage);
+        using var timing = OperationalMetricReportingDiagnostics.Source.StartActivity("containment.archive.inventory.batch-read");
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = ResultSelect +
             " WHERE OperationalMetricProjectionProcessorRowId=@P AND SourceRevisionPosition=@A;";
         command.Parameters.AddWithValue("@P", processor);
         command.Parameters.Add(SqlServerUInt64.CreateParameter("@A", position));
-        var rows = new Dictionary<string, ResultRow>(StringComparer.Ordinal);
+        var slots = new Dictionary<string, ResultRow>(StringComparer.Ordinal);
+        var digests = new Dictionary<string, ResultRow>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token))
         {
@@ -313,14 +310,13 @@ internal static class SqlContainmentArchiveTransaction
                 (byte[])reader[10], reader.GetByte(11),
                 reader.IsDBNull(12) ? null : reader.GetByte(12),
                 reader.IsDBNull(13) ? null : (byte[])reader[13]);
-            // Key by slot for the first pass, and by immutable digest for the second.
-            var key = stage.Contains("slots", StringComparison.Ordinal)
-                ? Convert.ToHexString(row.KeyHash) : Convert.ToHexString(row.Id);
-            if (!rows.TryAdd(key, row))
+            if (!slots.TryAdd(Convert.ToHexString(row.KeyHash), row) ||
+                !digests.TryAdd(Convert.ToHexString(row.Id), row))
                 throw Integrity("Duplicate archive slot or digest in reporting batch.");
         }
-        timing?.SetTag("result.count", rows.Count);
-        return rows;
+        token.ThrowIfCancellationRequested();
+        timing?.SetTag("result.count", slots.Count);
+        return (slots, digests);
     }
 
     internal sealed class VerifiedProjectionHandoff

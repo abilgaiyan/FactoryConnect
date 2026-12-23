@@ -58,6 +58,7 @@ internal static class SqlRepositorySchemaAuthority
         Table("OperationalMetricProjectionProcessor"),
         Table("OperationalMetricPublicationResultArchive"),
         Table("OperationalMetricResultWitnessReference"),
+        Table("OperationalMetricVerificationAttempt"),
         Table("OperationMaster"),
         Table("SupervisorCompletionEvidence"),
         Table("SupervisorCycleReview"),

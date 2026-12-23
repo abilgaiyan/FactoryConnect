@@ -14,18 +14,40 @@ public interface IAggregateOeePublishedSummaryReader
         CancellationToken cancellationToken);
 }
 
+/// <summary>Selected publication claims and independent historical verification status, read together.</summary>
+public sealed record DowntimePublishedCandidate(OperationalMetricProjectionSummary Summary,
+    AggregateOeeMetricEvidence Evidence, HistoricalVerificationStatus VerificationStatus);
+
+public interface IDowntimePublishedCandidateReader
+{
+    bool CanRead(OperationalMetricProjectionProcessorId processorId);
+    ValueTask<IReadOnlyList<DowntimePublishedCandidate>> ReadAsync(
+        OperationalMetricProjectionProcessorId processorId, MachineId machineId,
+        IReadOnlyList<OperationalMetricPeriodId> periods, OperationalMetricEvaluationContextKey contextKey,
+        CancellationToken cancellationToken);
+}
+
+internal enum DowntimeAvailabilityAuthority { Strict, Pending, Verified, Invalid, Missing }
+
+internal sealed record DowntimeShiftEvidence(ShiftOperationalMetricReport? Report,
+    AvailabilityLossOperands? Availability, DowntimeAvailabilityAuthority Authority);
+
 public sealed class OperationalMetricReportReader : IOperationalMetricReportReader
 {
     private readonly IOperationalMetricProjectionQueryReader _projectionReader;
 
     private readonly IAggregateOeePublishedSummaryReader? _publishedSummaries;
 
+    private readonly IDowntimePublishedCandidateReader? _downtimeCandidates;
+
     public OperationalMetricReportReader(IOperationalMetricProjectionQueryReader projectionReader,
-        IAggregateOeePublishedSummaryReader? publishedSummaries = null)
+        IAggregateOeePublishedSummaryReader? publishedSummaries = null,
+        IDowntimePublishedCandidateReader? downtimeCandidates = null)
     {
         ArgumentNullException.ThrowIfNull(projectionReader);
         _projectionReader = projectionReader;
         _publishedSummaries = publishedSummaries;
+        _downtimeCandidates = downtimeCandidates;
     }
 
     public async ValueTask<IReadOnlyList<ShiftOperationalMetricReport?>> ReadShiftsAsync(
@@ -45,6 +67,110 @@ public sealed class OperationalMetricReportReader : IOperationalMetricReportRead
             ? await _publishedSummaries.ReadAsync(processorId, machineId, periods, contextKey, cancellationToken).ConfigureAwait(false)
             : await _projectionReader.ReadPeriodsSummariesAsync(
                 processorId, machineId, periods, contextKey, cancellationToken).ConfigureAwait(false);
+        return MaterializeShifts(processorId, machineId, shiftOccurrenceIds, periods, contextKey, summaries, cancellationToken);
+    }
+
+    /// <summary>Returns null only when the combined authoritative capability is unsupported.</summary>
+    public async ValueTask<IReadOnlyList<(ShiftOperationalMetricReport? Report, AvailabilityLossOperands? Availability)>?>
+        ReadShiftsWithAvailabilityAsync(OperationalMetricProjectionProcessorId processorId, MachineId machineId,
+            IReadOnlyList<ShiftOccurrenceId> shiftOccurrenceIds, OperationalMetricEvaluationContextKey contextKey,
+            CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(shiftOccurrenceIds);
+        var periods = shiftOccurrenceIds.Select(shift =>
+            (OperationalMetricPeriodId)new OperationalMetricPeriodId.Shift(shift)).ToArray();
+        foreach (var period in periods) ValidateIdentity(processorId, machineId, period, contextKey);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_projectionReader is not ICombinedOperationalMetricProjectionReader combined ||
+            (_publishedSummaries is not null && _publishedSummaries.CanRead(processorId))) return null;
+        if (periods.Length == 0) return [];
+        var id = BuiltInOperationalMetricDefinitions.AvailabilityId;
+        var (summaries, details) = await combined.ReadPeriodsWithDetailsAsync(processorId, machineId,
+            periods, contextKey, id, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var reports = MaterializeShifts(processorId, machineId, shiftOccurrenceIds, periods, contextKey, summaries, cancellationToken);
+        var expected = summaries.Where(s => s.Key.DefinitionId == id).ToDictionary(s => s.Key);
+        var evidence = new Dictionary<OperationalMetricEvaluationKey, OperationalMetricReportDetail>();
+        foreach (var detail in details)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!expected.TryGetValue(detail.Key, out var summary) ||
+                !summary.Equals(new OperationalMetricProjectionSummary(detail)) ||
+                !evidence.TryAdd(detail.Key, new OperationalMetricReportDetail(detail)))
+                throw new InvalidDataException("Combined report reader returned inconsistent availability evidence.");
+        }
+        if (evidence.Count != expected.Count)
+            throw new InvalidDataException("Combined report reader returned incomplete availability evidence.");
+        var result = new (ShiftOperationalMetricReport? Report, AvailabilityLossOperands? Availability)[reports.Length];
+        for (var i = 0; i < reports.Length; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var report = reports[i];
+            var key = new OperationalMetricEvaluationKey(machineId, periods[i], id, contextKey);
+            result[i] = (report, report is not null && evidence.TryGetValue(key, out var detail)
+                ? AvailabilityLossEvidenceReader.MaterializeCombined(report, detail) : null);
+        }
+        return result;
+    }
+
+    // Only the downtime roster pipeline calls this method. Other report and correction
+    // readers retain their existing authority path.
+    internal async ValueTask<DowntimeShiftEvidence[]?> ReadDowntimeShiftsAsync(
+        OperationalMetricProjectionProcessorId processorId, MachineId machineId,
+        IReadOnlyList<ShiftOccurrenceId> shiftOccurrenceIds, OperationalMetricEvaluationContextKey contextKey,
+        CancellationToken cancellationToken)
+    {
+        if (_downtimeCandidates is null || !_downtimeCandidates.CanRead(processorId))
+        {
+            var strict = await ReadShiftsWithAvailabilityAsync(processorId, machineId,
+                shiftOccurrenceIds, contextKey, cancellationToken).ConfigureAwait(false);
+            return strict?.Select(item => new DowntimeShiftEvidence(item.Report, item.Availability,
+                DowntimeAvailabilityAuthority.Strict)).ToArray();
+        }
+        ArgumentNullException.ThrowIfNull(shiftOccurrenceIds);
+        var periods = shiftOccurrenceIds.Select(shift =>
+            (OperationalMetricPeriodId)new OperationalMetricPeriodId.Shift(shift)).ToArray();
+        foreach (var period in periods) ValidateIdentity(processorId, machineId, period, contextKey);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (periods.Length == 0) return [];
+        var candidates = await _downtimeCandidates.ReadAsync(processorId, machineId, periods,
+            contextKey, cancellationToken).ConfigureAwait(false);
+        var reports = MaterializeShifts(processorId, machineId, shiftOccurrenceIds, periods, contextKey,
+            candidates.Select(item => item.Summary).ToArray(), cancellationToken);
+        var id = BuiltInOperationalMetricDefinitions.AvailabilityId;
+        var availability = candidates.Where(item => item.Summary.Key.DefinitionId == id)
+            .ToDictionary(item => item.Summary.Key);
+        var result = new DowntimeShiftEvidence[reports.Length];
+        for (var i = 0; i < reports.Length; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var key = new OperationalMetricEvaluationKey(machineId, periods[i], id, contextKey);
+            if (!availability.TryGetValue(key, out var candidate))
+            {
+                result[i] = new(reports[i], null, DowntimeAvailabilityAuthority.Missing);
+                continue;
+            }
+            var authority = candidate.VerificationStatus switch
+            {
+                HistoricalVerificationStatus.Pending => DowntimeAvailabilityAuthority.Pending,
+                HistoricalVerificationStatus.Verified => DowntimeAvailabilityAuthority.Verified,
+                HistoricalVerificationStatus.Invalid => DowntimeAvailabilityAuthority.Invalid,
+                _ => throw new InvalidDataException("Unknown historical verification status.")
+            };
+            if (reports[i] is not { } report)
+                throw new InvalidDataException("Availability candidate has no matching report.");
+            result[i] = new(report, authority == DowntimeAvailabilityAuthority.Invalid ? null :
+                AvailabilityLossEvidenceReader.MaterializeCandidate(report, candidate.Evidence), authority);
+        }
+        return result;
+    }
+
+    private static ShiftOperationalMetricReport?[] MaterializeShifts(
+        OperationalMetricProjectionProcessorId processorId, MachineId machineId,
+        IReadOnlyList<ShiftOccurrenceId> shiftOccurrenceIds, OperationalMetricPeriodId[] periods,
+        OperationalMetricEvaluationContextKey contextKey, IReadOnlyList<OperationalMetricProjectionSummary> summaries,
+        CancellationToken cancellationToken)
+    {
         if (summaries.Any(summary => summary.ProcessorId != processorId ||
             summary.Key.MachineId != machineId || summary.Key.ContextKey != contextKey ||
             !periods.Contains(summary.Key.PeriodId)))

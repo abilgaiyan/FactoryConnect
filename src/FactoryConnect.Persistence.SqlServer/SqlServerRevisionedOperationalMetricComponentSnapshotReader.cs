@@ -293,11 +293,17 @@ internal sealed partial class SqlServerMetricAggregationStore
         ShiftOccurrenceId? exactShift = null,
         Func<PositionedMetricInputFact, bool>? retainInput = null,
         ProductionDayId? exactDay = null,
-        ShiftOccurrenceId[]? exactShifts = null)
+        ShiftOccurrenceId[]? exactShifts = null,
+        bool plannedDurationOnly = false)
     {
         if (exactShifts is not null && (exactShift is not null || exactDay is not null ||
             exactShifts.Length > 128))
             throw new ArgumentException("Invalid exact shift batch.", nameof(exactShifts));
+        if (plannedDurationOnly &&
+            (exactShifts is null || quantityMachine is not null))
+            throw new ArgumentException(
+                "Duration filtering requires an exact shift batch.");
+
         if (exactShifts is { Length: 0 })
             return [];
         cancellationToken.ThrowIfCancellationRequested();
@@ -305,23 +311,25 @@ internal sealed partial class SqlServerMetricAggregationStore
         command.Transaction = transaction;
         // Bound each SQL result and sort grant; preserve the exact immutable revision cut.
         const int batchSize = 2048;
-        var shiftPredicates = new List<string>();
+        using var shiftRows = new DataTable();
         if (exactShifts is not null)
         {
-            for (var i = 0; i < exactShifts.Length; i++)
-            {
-                var item = exactShifts[i];
-                var suffix = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                shiftPredicates.Add($"(f.OccurrenceSiteId = @BSite{suffix} AND f.OccurrenceShiftScheduleAssignmentId = @BAssignment{suffix} AND f.OccurrenceShiftId = @BShift{suffix} AND f.OccurrenceStartsAtUtc = @BStart{suffix} AND f.OccurrenceEndsAtUtc = @BEnd{suffix})");
-                command.Parameters.Add("@BSite" + suffix, SqlDbType.NVarChar, -1).Value = item.SiteId.Value;
-                command.Parameters.Add("@BAssignment" + suffix, SqlDbType.NVarChar, -1).Value = item.ShiftScheduleAssignmentId.Value;
-                command.Parameters.Add("@BShift" + suffix, SqlDbType.NVarChar, -1).Value = item.ShiftId.Value;
-                command.Parameters.Add("@BStart" + suffix, SqlDbType.DateTimeOffset).Value = item.StartsAtUtc;
-                command.Parameters.Add("@BEnd" + suffix, SqlDbType.DateTimeOffset).Value = item.EndsAtUtc;
-            }
+            shiftRows.Columns.Add("SiteId", typeof(string)).MaxLength = 256;
+            shiftRows.Columns.Add("ScheduleAssignmentId", typeof(string)).MaxLength = 256;
+            shiftRows.Columns.Add("ShiftId", typeof(string)).MaxLength = 256;
+            shiftRows.Columns.Add("StartsAtUtc", typeof(DateTimeOffset));
+            shiftRows.Columns.Add("EndsAtUtc", typeof(DateTimeOffset));
+            foreach (DataColumn column in shiftRows.Columns)
+                column.AllowDBNull = false;
+            foreach (var item in exactShifts)
+                shiftRows.Rows.Add(item.SiteId.Value, item.ShiftScheduleAssignmentId.Value,
+                    item.ShiftId.Value, item.StartsAtUtc, item.EndsAtUtc);
+            var shiftsParameter = command.Parameters.Add("@ExactShifts", SqlDbType.Structured);
+            shiftsParameter.TypeName = "dbo.ExactShiftRequest";
+            shiftsParameter.Value = shiftRows;
         }
-        command.CommandText =
-            "SELECT TOP (@BatchSize) s.MachineId, s.StreamKey, f.Position, f.FactId, f.MetricInputKey, " +
+        const string evidenceProjection =
+            "s.MachineId, s.StreamKey, f.Position, f.FactId, f.MetricInputKey, " +
             "f.MetricValue, f.Unit, f.StartsAtUtc, f.EndsAtUtc, f.CompanyId, f.SiteId, " +
             "f.ProductionLineId, f.MachineId, f.ShiftId, f.ShiftScheduleAssignmentId, " +
             "f.ProductionContextAssignmentId, f.ProductionOrderId, f.OperationId, f.PartId, " +
@@ -329,13 +337,19 @@ internal sealed partial class SqlServerMetricAggregationStore
             "f.SourceContextualizedActivityIntervalId, f.SourceEligibilityIntervalId, " +
             "f.SourceQuantityEvidenceId, f.OccurrenceSiteId, f.OccurrenceShiftScheduleAssignmentId, " +
             "f.OccurrenceShiftId, f.OccurrenceStartsAtUtc, f.OccurrenceEndsAtUtc, " +
-            "f.ProductionDaySiteId, f.ProductionBusinessDate " +
+            "f.ProductionDaySiteId, f.ProductionBusinessDate ";
+        var qualifyingRows =
             "FROM dbo.MetricAggregationContribution c " +
             "JOIN dbo.MetricInputFact f ON f.MetricInputFactRowId = c.MetricInputFactRowId " +
             "JOIN dbo.MetricInputStream s ON s.MetricInputStreamRowId = f.MetricInputStreamRowId " +
             "WHERE c.MetricAggregationProcessorRowId = @ProcessorRowId " +
             "AND c.MetricInputStreamRowId = @StreamRowId AND c.Position <= @ThroughPosition " +
             "AND c.Position > @AfterPosition " +
+            (plannedDurationOnly ?
+                "AND f.IsPlannedProductionTime = 1 " +
+                "AND f.MetricInputKey IN (@DurationPlanned, " +
+                "@DurationRunning, @DurationIdle, @DurationStopped, " +
+                "@DurationAlarm, @DurationOffline) " : "") +
             (quantityMachine is null ? "" :
                 "AND f.MachineId = @QuantityMachine AND f.SourceQuantityEvidenceId IS NOT NULL " +
                 "AND f.MetricInputKey IN (@ProducedKey, @GoodKey, @RejectedKey) " +
@@ -354,8 +368,26 @@ internal sealed partial class SqlServerMetricAggregationStore
                 "AND f.OccurrenceEndsAtUtc = @ShiftEnd ") +
             (exactDay is null ? "" :
                 "AND f.ProductionDaySiteId = @DaySite AND f.ProductionBusinessDate = @DayDate ") +
-            (shiftPredicates.Count == 0 ? "" : "AND (" + string.Join(" OR ", shiftPredicates) + ") ") +
-            "ORDER BY c.Position ASC;";
+            (exactShifts is null ? "" :
+                "AND EXISTS (SELECT 1 FROM @ExactShifts sh " +
+                "WHERE sh.SiteId = f.OccurrenceSiteId " +
+                "AND sh.ScheduleAssignmentId = f.OccurrenceShiftScheduleAssignmentId " +
+                "AND sh.ShiftId = f.OccurrenceShiftId " +
+                "AND sh.StartsAtUtc = f.OccurrenceStartsAtUtc " +
+                "AND sh.EndsAtUtc = f.OccurrenceEndsAtUtc) ");
+        var materializePage = exactShifts is not null && quantityMachine is null;
+        if (materializePage)
+        {
+            command.CommandType = CommandType.StoredProcedure;
+            command.CommandText = "dbo.ReadHistoricalShiftEvidence";
+            command.Parameters.Add("@PlannedDurationOnly", SqlDbType.Bit).Value = plannedDurationOnly;
+        }
+        else
+        {
+            command.CommandText =
+                "SELECT TOP (@BatchSize) " + evidenceProjection + qualifyingRows +
+                "ORDER BY c.Position ASC;";
+        }
         if (exactDay is { } day)
         {
             command.Parameters.Add("@DaySite", SqlDbType.NVarChar, -1).Value = day.SiteId.Value;
@@ -378,6 +410,22 @@ internal sealed partial class SqlServerMetricAggregationStore
             if (previousQuantityPosition is { } previous)
                 command.Parameters.Add(SqlServerUInt64.CreateParameter("@PreviousQuantityPosition", previous.Value));
         }
+        if (plannedDurationOnly)
+        {
+            command.Parameters.Add("@DurationPlanned", SqlDbType.NVarChar, 256)
+                .Value = MetricInputFactKeys.PlannedProductionDuration;
+            command.Parameters.Add("@DurationRunning", SqlDbType.NVarChar, 256)
+                .Value = MetricInputFactKeys.RunningDuration;
+            command.Parameters.Add("@DurationIdle", SqlDbType.NVarChar, 256)
+                .Value = MetricInputFactKeys.IdleDuration;
+            command.Parameters.Add("@DurationStopped", SqlDbType.NVarChar, 256)
+                .Value = MetricInputFactKeys.StoppedDuration;
+            command.Parameters.Add("@DurationAlarm", SqlDbType.NVarChar, 256)
+                .Value = MetricInputFactKeys.AlarmDuration;
+            command.Parameters.Add("@DurationOffline", SqlDbType.NVarChar, 256)
+                .Value = MetricInputFactKeys.OfflineDuration;
+        }
+
         command.Parameters.Add("@ProcessorRowId", SqlDbType.BigInt).Value = processorRowId;
         command.Parameters.Add("@StreamRowId", SqlDbType.BigInt).Value = streamRowId;
         command.Parameters.Add(SqlServerUInt64.CreateParameter("@ThroughPosition", throughPosition.Value));
@@ -390,15 +438,52 @@ internal sealed partial class SqlServerMetricAggregationStore
         {
             var count = 0;
             ulong lastPosition = 0;
+            var page = materializePage ? new List<PositionedMetricInputFact>(batchSize) : null;
+            using var pageSpan = OperationalMetricReportingDiagnostics.Source.StartActivity("historical.page");
+            long readTicks = 0, materializeTicks = 0;
             await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
             {
-                while (await reader.ReadAsync(cancellationToken))
+                while (true)
                 {
+                    var readStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var hasRow = await reader.ReadAsync(cancellationToken);
+                    readTicks += System.Diagnostics.Stopwatch.GetTimestamp() - readStart;
+                    if (!hasRow) break;
+                    var materializeStart = System.Diagnostics.Stopwatch.GetTimestamp();
                     var input = MaterializeHistoricalInput(reader);
+                    materializeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - materializeStart;
+                    if (page is not null)
+                    {
+                        var contributionPosition = SqlServerUInt64.Materialize(reader.GetDecimal(reader.FieldCount - 1));
+                        if (contributionPosition != input.Position.Value ||
+                            contributionPosition <= (decimal)after.Value ||
+                            contributionPosition > throughPosition.Value || count >= batchSize)
+                            throw new InvalidDataException("Invalid historical contribution page.");
+                        page.Add(input);
+                    }
+                    else
+                    {
+                        lastPosition = input.Position.Value;
+                        if (retainInput is null || retainInput(input))
+                            inputs.Add(input);
+                    }
+                    count++;
+                }
+            }
+            pageSpan?.SetTag("rows.read", count);
+            pageSpan?.SetTag("reader.read.ms", readTicks * 1000d / System.Diagnostics.Stopwatch.Frequency);
+            pageSpan?.SetTag("materialize.ms", materializeTicks * 1000d / System.Diagnostics.Stopwatch.Frequency);
+            if (page is not null)
+            {
+                page.Sort(static (left, right) => left.Position.Value.CompareTo(right.Position.Value));
+                foreach (var input in page)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (input.Position.Value <= lastPosition)
+                        throw new InvalidDataException("Duplicate or unordered historical contribution.");
                     lastPosition = input.Position.Value;
                     if (retainInput is null || retainInput(input))
                         inputs.Add(input);
-                    count++;
                 }
             }
             if (count < batchSize)

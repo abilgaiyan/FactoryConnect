@@ -45,6 +45,22 @@ public static class SqlServerPersistenceServiceCollectionExtensions
         services.AddSingleton<IHistoricalShiftDowntimeReader>(provider => new SqlServerHistoricalShiftDowntimeReader(
             configurationSnapshot.Value.ConnectionString, provider.GetRequiredService<AvailabilityLossEvidenceReader>()));
 
+        // Opt in only for downtime. Never replace shared reporting/correction readers.
+        services.AddSingleton<DowntimeReportReader>(provider =>
+        {
+            var evidence = provider.GetRequiredService<IHistoricalShiftDowntimeReader>();
+            if (provider.GetService<PersistenceOptions>()?.Provider != PersistenceProviderKey.Normalize(ProviderKey) ||
+                !configurationSnapshot.Value.ReportingStatusAwareDowntime)
+                return new DowntimeReportReader(provider.GetRequiredService<IProductionDayShiftOperationalMetricReader>(), evidence);
+            var snapshot = configurationSnapshot.Value;
+            if (snapshot.ReportingShadowVerification || snapshot.ReportingPublishedCandidate)
+                throw new InvalidOperationException("Status-aware downtime requires strict defaults for other reporting modes.");
+            var reader = new OperationalMetricReportReader(provider.GetRequiredService<IOperationalMetricProjectionQueryReader>(),
+                downtimeCandidates: new SqlServerDowntimePublishedCandidateReader(snapshot.ConnectionString));
+            return new DowntimeReportReader(new ProductionDayShiftOperationalMetricReader(
+                provider.GetRequiredService<IMachineShiftOccurrenceRosterStore>(), reader), evidence);
+        });
+
         // Scope candidate claims to aggregate OEE; other reporting and correction readers stay authoritative.
         services.AddSingleton<ProductionLineOeeReader>(provider =>
         {
@@ -176,7 +192,8 @@ public static class SqlServerPersistenceServiceCollectionExtensions
         string ConnectionString,
         SqlPersistenceStartupOptions StartupOptions,
         bool ReportingShadowVerification,
-        bool ReportingPublishedCandidate)
+        bool ReportingPublishedCandidate,
+        bool ReportingStatusAwareDowntime)
     {
         public static SqlServerPersistenceConfigurationSnapshot Create(
             IConfiguration configuration)
@@ -188,7 +205,8 @@ public static class SqlServerPersistenceServiceCollectionExtensions
                 options.GetRequiredConnectionString(),
                 options.GetStartupOptions(),
                 options.ReportingShadowVerification,
-                options.ReportingPublishedCandidate);
+                options.ReportingPublishedCandidate,
+                options.ReportingStatusAwareDowntime);
         }
     }
 }

@@ -19,6 +19,549 @@ public sealed class SqlServerMetricAggregationStoreIntegrationTests :
     }
 
     [Fact]
+    public async Task DowntimeShiftBatchPreservesExactCuts()
+    {
+
+        var machine = new MachineId(Guid.NewGuid());
+        var stream = MetricInputStreamId.ForMachine(machine);
+
+        var processor = new MetricAggregationProcessorId(
+            $"downtime-batch-{Guid.NewGuid():N}");
+
+        var inputStore = new SqlServerMetricInputStore(
+            _fixture.ConnectionString);
+
+        var store = new SqlServerMetricAggregationStore(
+            _fixture.ConnectionString);
+
+        var site = new SiteId("SITE-1");
+
+        var start = new DateTimeOffset(
+            2026,8,27,6,0,0,TimeSpan.Zero);
+
+        var shifts = Enumerable.Range(0,130)
+            .Select(i => new ShiftOccurrenceId(
+                site,
+                new ShiftScheduleAssignmentId("SCHEDULE-A"),
+                new ShiftId("SHIFT-A"),
+                start.AddDays(i),
+                start.AddDays(i).AddHours(8)))
+            .ToArray();
+
+        async Task<PositionedMetricInputFact[]> AppendAsync(
+            int index)
+        {
+            var shift = shifts[index];
+
+            var day = new ProductionDayId(
+                site,DateOnly.FromDateTime(
+                    shift.StartsAtUtc.UtcDateTime));
+
+            var context = new ContextualizedActivityIntervalId(
+                Guid.NewGuid().ToString("D"));
+
+            var eligibility = new ProductionTimeEligibilityIntervalId(
+                Guid.NewGuid().ToString("D"));
+
+            var facts = new List<PositionedMetricInputFact>();
+
+            foreach (var key in new[]
+            {
+                MetricInputFactKeys.PlannedProductionDuration,
+                MetricInputFactKeys.StoppedDuration
+            })
+            {
+                var fact = new DurableMetricInputFact
+                {
+                    Id = new MetricInputFactId(
+                        Guid.NewGuid().ToString("D")),
+                    Key = key,
+                    Value = 60m,
+                    Unit = MetricInputFactUnits.Seconds,
+                    StartsAtUtc = shift.StartsAtUtc,
+                    EndsAtUtc = shift.StartsAtUtc.AddMinutes(1),
+                    CompanyId = new CompanyId("COMP-1"),
+                    SiteId = site,
+                    MachineId = machine,
+                    ShiftId = shift.ShiftId,
+                    ShiftScheduleAssignmentId =
+                        shift.ShiftScheduleAssignmentId,
+                    IsPlannedProductionTime = true,
+                    PlannedProductionScheduleAssignmentId =
+                        new PlannedProductionScheduleAssignmentId("plan"),
+                    SourceContextualizedActivityIntervalId = context,
+                    SourceEligibilityIntervalId = eligibility
+                };
+
+                facts.Add(await inputStore.AppendAsync(
+                    new DurableMetricInputAppend(
+                        stream,fact,shift,day),
+                    CancellationToken.None));
+            }
+
+            return facts.ToArray();
+        }
+
+        var initial = await AppendAsync(0);
+
+        var firstRevision = new MetricAggregationCheckpoint(
+            processor,stream,initial[^1].Position);
+
+        await store.CommitAsync(
+            new MetricAggregationCommit(
+                processor,null,firstRevision,initial),
+            CancellationToken.None);
+
+        var additional = new List<PositionedMetricInputFact>();
+
+        for (var i = 1; i < 129; i++)
+            additional.AddRange(await AppendAsync(i));
+
+        var latestRevision = new MetricAggregationCheckpoint(
+            processor,stream,additional[^1].Position);
+
+        await store.CommitAsync(
+            new MetricAggregationCommit(
+                processor,firstRevision,latestRevision,additional),
+            CancellationToken.None);
+
+        // Extend the historical cut with evidence that must not
+        // contribute to planned downtime reconciliation.
+        var mixedFacts = new List<PositionedMetricInputFact>();
+
+        foreach (var original in initial)
+        {
+            var unplanned = original.Fact with
+            {
+                Id = new MetricInputFactId(
+                    Guid.NewGuid().ToString("D")),
+                IsPlannedProductionTime = false,
+                PlannedProductionScheduleAssignmentId = null
+            };
+
+            mixedFacts.Add(await inputStore.AppendAsync(
+                new DurableMetricInputAppend(
+                    stream,unplanned,
+                    original.ShiftOccurrenceId,
+                    original.ProductionDayId),
+                CancellationToken.None));
+        }
+
+        var quantity = initial[0].Fact with
+        {
+            Id = new MetricInputFactId(
+                Guid.NewGuid().ToString("D")),
+            Key = MetricInputFactKeys.PartCountIncrement,
+            Value = 5m,
+            Unit = "count",
+            SourceContextualizedActivityIntervalId = null,
+            SourceEligibilityIntervalId = null,
+            SourceQuantityEvidenceId =
+                new ProductionQuantityEvidenceId(
+                    Guid.NewGuid().ToString("D"))
+        };
+
+        mixedFacts.Add(await inputStore.AppendAsync(
+            new DurableMetricInputAppend(
+                stream,quantity,
+                initial[0].ShiftOccurrenceId,
+                initial[0].ProductionDayId),
+            CancellationToken.None));
+
+        var mixedRevision = new MetricAggregationCheckpoint(
+            processor,stream,mixedFacts[^1].Position);
+
+        await store.CommitAsync(
+            new MetricAggregationCommit(
+                processor,latestRevision,mixedRevision,mixedFacts),
+            CancellationToken.None);
+
+        var mixedSelection = shifts.Reverse()
+            .Append(shifts[0])
+            .ToArray();
+
+        var mixedUnfiltered =
+            await store.ReadShiftDowntimeFactsManyAsync(
+                mixedRevision,mixedSelection,
+                CancellationToken.None,
+                filterDurationInSql: false);
+
+        var mixedFiltered =
+            await store.ReadShiftDowntimeFactsManyAsync(
+                mixedRevision,mixedSelection,
+                CancellationToken.None,
+                filterDurationInSql: true);
+
+        Assert.Equal(mixedSelection.Length,mixedFiltered.Count);
+        Assert.Equal(mixedUnfiltered.Count,mixedFiltered.Count);
+
+        var excludedPositions = mixedFacts
+            .Select(x => x.Position)
+            .ToHashSet();
+
+        for (var i = 0; i < mixedSelection.Length; i++)
+        {
+            var expected = await store.ReadShiftDowntimeFactsAsync(
+                latestRevision,mixedSelection[i],
+                CancellationToken.None);
+
+            Assert.Equal(
+                expected.ToArray(),mixedUnfiltered[i].ToArray());
+
+            Assert.Equal(
+                expected.ToArray(),mixedFiltered[i].ToArray());
+
+            Assert.All(mixedFiltered[i],fact =>
+            {
+                Assert.True(fact.Fact.IsPlannedProductionTime == true);
+                Assert.DoesNotContain(
+                    fact.Position,excludedPositions);
+            });
+        }
+
+        Console.WriteLine(
+            $"Mixed duration evidence qualification: " +
+            $"Revision={mixedRevision.Position} " +
+            $"ExcludedFacts={mixedFacts.Count} " +
+            $"ReturnedFacts={mixedFiltered.Sum(x => x.Count)} " +
+            $"Result=PASS");
+
+
+        var requested = shifts.Reverse()
+            .Append(shifts[0])
+            .ToArray();
+
+        var historical = await store.ReadShiftDowntimeFactsManyAsync(
+            firstRevision,requested,CancellationToken.None);
+
+        Assert.Equal(requested.Length,historical.Count);
+
+        for (var i = 0; i < requested.Length; i++)
+        {
+            if (requested[i] == shifts[0])
+                Assert.Equal(initial,historical[i].ToArray());
+            else
+                Assert.Empty(historical[i]);
+        }
+
+        var latest = await store.ReadShiftDowntimeFactsManyAsync(
+            latestRevision,requested,CancellationToken.None);
+
+        Assert.Equal(requested.Length,latest.Count);
+
+        for (var i = 0; i < requested.Length; i++)
+        {
+            var expected = await store.ReadShiftDowntimeFactsAsync(
+                latestRevision,requested[i],
+                CancellationToken.None);
+
+            Assert.Equal(expected.ToArray(),latest[i].ToArray());
+
+            if (requested[i] == shifts[129])
+                Assert.Empty(latest[i]);
+            else
+                Assert.Equal(2,latest[i].Count);
+        }
+
+        foreach (var revision in new[]
+        {
+            firstRevision,
+            latestRevision
+        })
+        {
+            foreach (var count in new[]
+            {
+                0,1,10,66,127,128,129,130
+            })
+            {
+                var selection = shifts.Take(count)
+                    .Reverse()
+                    .Concat(shifts.Take(count))
+                    .ToArray();
+
+                var unfiltered =
+                    await store.ReadShiftDowntimeFactsManyAsync(
+                        revision,selection,CancellationToken.None,
+                        filterDurationInSql: false);
+
+                var filtered =
+                    await store.ReadShiftDowntimeFactsManyAsync(
+                        revision,selection,CancellationToken.None,
+                        filterDurationInSql: true);
+
+                Assert.Equal(selection.Length,filtered.Count);
+                Assert.Equal(unfiltered.Count,filtered.Count);
+
+                for (var i = 0; i < filtered.Count; i++)
+                {
+                    Assert.Equal(
+                        unfiltered[i].ToArray(),
+                        filtered[i].ToArray());
+                }
+
+                Console.WriteLine(
+                    $"Duration filter equivalence: " +
+                    $"Revision={revision.Position} " +
+                    $"DistinctShifts={count} " +
+                    $"Requests={selection.Length} " +
+                    $"Facts={filtered.Sum(x => x.Count)} " +
+                    $"Result=PASS");
+            }
+        }
+
+
+        using var counter = new CompletionAuthoritySqlCounter(
+            _fixture.ConnectionString);
+
+        var measuredStore = new SqlServerMetricAggregationStore(
+            counter.ConnectionString);
+
+        var singleTimer = System.Diagnostics.Stopwatch.StartNew();
+
+        var expectedResults =
+            new List<IReadOnlyList<PositionedMetricInputFact>>();
+
+        foreach (var shift in shifts.Take(129))
+        {
+            expectedResults.Add(
+                await measuredStore.ReadShiftDowntimeFactsAsync(
+                    latestRevision,shift,CancellationToken.None));
+        }
+
+        singleTimer.Stop();
+
+        var singleCommands = counter.Executions.Length;
+
+        Assert.True(singleCommands > 0);
+
+        Console.WriteLine(
+            $"Duration facts SQL baseline: " +
+            $"Shifts=129 Commands={singleCommands} " +
+            $"WallMs={singleTimer.Elapsed.TotalMilliseconds:F3}");
+
+        int? authorityCommands = null;
+
+        foreach (var count in new[]
+        {
+            0,1,10,30,66,100,127,128,129
+        })
+        {
+            var before = counter.Executions.Length;
+
+            var selection = shifts.Take(count)
+                .Concat(shifts.Take(count))
+                .ToArray();
+
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+
+            var measured =
+                await measuredStore.ReadShiftDowntimeFactsManyAsync(
+                    latestRevision,selection,CancellationToken.None);
+
+            timer.Stop();
+
+            Assert.Equal(selection.Length,measured.Count);
+
+            for (var i = 0; i < measured.Count; i++)
+            {
+                Assert.Equal(
+                    expectedResults[i % count].ToArray(),
+                    measured[i].ToArray());
+            }
+
+            var executions = counter.Executions
+                .Skip(before)
+                .ToArray();
+
+            var commands = executions.Length;
+
+            if (count == 0)
+            {
+                Assert.Equal(0,commands);
+            }
+            else
+            {
+                authorityCommands ??= commands - 1;
+
+                Assert.True(authorityCommands.Value >= 0);
+
+                Assert.Equal(
+                    authorityCommands.Value + (count + 127) / 128,
+                    commands);
+            }
+
+            Assert.All(executions,x => Assert.False(x.Failed));
+
+            Assert.Equal(0,counter.PendingCount);
+            Assert.Null(counter.ListenerError);
+
+            Console.WriteLine(
+                $"Duration facts SQL benchmark: " +
+                $"DistinctShifts={count} " +
+                $"Requests={selection.Length} " +
+                $"Commands={commands} " +
+                $"AuthorityCommands={authorityCommands} " +
+                $"SqlMs={executions.Sum(x => x.ElapsedMilliseconds):F3} " +
+                $"WallMs={timer.Elapsed.TotalMilliseconds:F3}");
+
+            if (count == 129)
+            {
+                Assert.True(commands < singleCommands);
+
+                var reduction =
+                    100d * (singleCommands - commands) /
+                    singleCommands;
+
+                Console.WriteLine(
+                    $"Duration facts SQL reduction: " +
+                    $"Single={singleCommands} Batch={commands} " +
+                    $"Reduction={reduction:F2}%");
+            }
+        }
+
+        // Force historical contribution retrieval across
+        // the 2,048-row SQL pagination boundary.
+        var paginationFacts =
+            new List<PositionedMetricInputFact>();
+
+        for (var i = 0; i < 2050; i++)
+        {
+            var original = initial[i % initial.Length];
+
+            var fact = original.Fact with
+            {
+                Id = new MetricInputFactId(
+                    Guid.NewGuid().ToString("D"))
+            };
+
+            paginationFacts.Add(
+                await inputStore.AppendAsync(
+                    new DurableMetricInputAppend(
+                        stream,fact,
+                        original.ShiftOccurrenceId,
+                        original.ProductionDayId),
+                    CancellationToken.None));
+        }
+
+        var paginationRevision =
+            new MetricAggregationCheckpoint(
+                processor,stream,paginationFacts[^1].Position);
+
+        await store.CommitAsync(
+            new MetricAggregationCommit(
+                processor,mixedRevision,
+                paginationRevision,paginationFacts),
+            CancellationToken.None);
+
+        var expectedPagination = initial
+            .Concat(paginationFacts)
+            .OrderBy(x => x.Position)
+            .ToArray();
+
+        var paginationSelection = new[]
+        {
+            shifts[0],
+            shifts[129],
+            shifts[0]
+        };
+
+        foreach (var filter in new[] { false,true })
+        {
+            var before = counter.Executions.Length;
+
+            var timer =
+                System.Diagnostics.Stopwatch.StartNew();
+
+            var result =
+                await measuredStore.ReadShiftDowntimeFactsManyAsync(
+                    paginationRevision,
+                    paginationSelection,
+                    CancellationToken.None,
+                    filterDurationInSql: filter);
+
+            timer.Stop();
+
+            Assert.Equal(3,result.Count);
+
+            Assert.Equal(2052,result[0].Count);
+            Assert.Empty(result[1]);
+            Assert.Equal(2052,result[2].Count);
+
+            Assert.Equal(
+                expectedPagination,result[0].ToArray());
+
+            Assert.Equal(
+                expectedPagination,result[2].ToArray());
+
+            Assert.Equal(
+                2052,
+                result[0].Select(x => x.Position)
+                    .Distinct().Count());
+
+            var executions = counter.Executions
+                .Skip(before)
+                .ToArray();
+
+            Assert.Equal(5,executions.Length);
+
+            for (var commandIndex = 0;
+                commandIndex < executions.Length;
+                commandIndex++)
+            {
+                var execution = executions[commandIndex];
+
+                Console.WriteLine(
+                    $"Duration pagination SQL command: " +
+                    $"Filter={filter} " +
+                    $"Command={commandIndex + 1} " +
+                    $"ElapsedMs={execution.ElapsedMilliseconds:F3} " +
+                    $"Failed={execution.Failed}");
+            }
+
+
+            Assert.All(
+                executions,x => Assert.False(x.Failed));
+
+            Assert.Equal(0,counter.PendingCount);
+            Assert.Null(counter.ListenerError);
+
+            Console.WriteLine(
+                $"Duration pagination qualification: " +
+                $"Filter={filter} " +
+                $"Revision={paginationRevision.Position} " +
+                $"UniqueFacts={result[0].Count} " +
+                $"Commands={executions.Length} " +
+                $"SqlMs={executions.Sum(x => x.ElapsedMilliseconds):F3} " +
+                $"WallMs={timer.Elapsed.TotalMilliseconds:F3} " +
+                $"Result=PASS");
+        }
+
+        // Later commits must not alter an earlier cut.
+        var originalCut =
+            await store.ReadShiftDowntimeFactsManyAsync(
+                firstRevision,new[] { shifts[0] },
+                CancellationToken.None,
+                filterDurationInSql: true);
+
+        Assert.Equal(initial,originalCut[0].ToArray());
+
+
+        Assert.All(counter.Executions,x => Assert.False(x.Failed));
+
+
+        Assert.Empty(await store.ReadShiftDowntimeFactsManyAsync(
+            latestRevision,[],CancellationToken.None));
+
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => store.ReadShiftDowntimeFactsManyAsync(
+                latestRevision,requested,cancellation.Token));
+    }
+
+
+    [Fact]
     public async Task QuantityShiftBatchPreservesExactCutsAndCanonicalEvidence()
     {
         var machine = new MachineId(Guid.NewGuid());

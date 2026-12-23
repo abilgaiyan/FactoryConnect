@@ -63,6 +63,22 @@ internal static class HistoricalRatioEvidenceReader
         return results;
     }
 
+    internal static AggregateOeeMetricEvidence? MaterializeCombined(ShiftOperationalMetricReport report,
+        OperationalMetricDefinitionId id, OperationalMetricReportDetail detail)
+    {
+        var summary = EligibleSummary(report, id);
+        if (summary is null) return null;
+        var evidence = AggregateOeeMetricEvidence.FromDetail(detail);
+        return Matches(report, summary, Key(report, id), evidence) ? evidence : null;
+    }
+
+    internal static AggregateOeeMetricEvidence? MaterializeCandidate(ShiftOperationalMetricReport report,
+        OperationalMetricDefinitionId id, AggregateOeeMetricEvidence evidence)
+    {
+        var summary = EligibleSummary(report, id);
+        return summary is not null && Matches(report, summary, Key(report, id), evidence) ? evidence : null;
+    }
+
     private static OperationalMetricEvaluationKey Key(ShiftOperationalMetricReport report, OperationalMetricDefinitionId id) =>
         new(report.MachineId, new OperationalMetricPeriodId.Shift(report.ShiftOccurrenceId), id, report.ContextKey);
 
