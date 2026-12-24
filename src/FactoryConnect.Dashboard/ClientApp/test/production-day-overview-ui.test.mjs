@@ -151,7 +151,7 @@ test("calculated numeric strings and zero render as authoritative values", () =>
   assert.equal(state.kind, "success");
 
   const html = render(state.model);
-  assert.match(html, /80\.00000000000000001%/);
+  assert.match(html, /title="80\.00000000000000001%">80%/);
   assert.match(html, />0%</);
 });
 
@@ -244,4 +244,20 @@ test("coverage cards count reporting sources without treating missing OEE as zer
   assert.match(html, /Without calculated OEE<\/span><strong>1<\/strong>/);
   assert.equal((html.match(/<progress /g) ?? []).length, 1);
   assert.match(html, /No numeric daily projection/);
+});
+
+
+test("availability comparison preserves exact values and does not plot missing evidence", () => {
+  const machineId = "11111111-1111-1111-1111-111111111111";
+  const state = derive({ kind: "success", data: { items: [
+    calculatedItem(machineId, "availability", "0.20994405"),
+    calculatedItem(machineId, "performance", "3.74620593"),
+  ] } }, [source(machineId, "Machine 1"), source("22222222-2222-2222-2222-222222222222", "Machine 2")]);
+  assert.equal(state.kind, "success");
+  const html = render(state.model);
+  assert.match(html, /aria-label="Availability for Machine 1"/);
+  assert.doesNotMatch(html, /aria-label="Availability for Machine 2"/);
+  assert.match(html, /title="20\.994405%">20\.99%/);
+  assert.match(html, /title="374\.620593%">374\.62%/);
+  assert.match(html, /No plottable availability/);
 });

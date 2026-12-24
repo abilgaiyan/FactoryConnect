@@ -47,6 +47,19 @@ export function ProductionDayOverviewMatrix({ model }: ProductionDayOverviewMatr
             "; Performance: " + count("performance") +
             "; Quality: " + count("quality") + ".";
         })()),
+      createElement("section", { "aria-label": "Machine availability comparison" },
+        createElement("h3", null, "Machine availability comparison"),
+        ...group.machines.map(machine => {
+          const metric = machine.metrics.availability;
+          const ratio = metric.kind === "calculated" && metric.unit.toLowerCase() === "ratio"
+            ? Number(metric.value) : NaN;
+          const valid = Number.isFinite(ratio) && ratio >= 0 && ratio <= 1;
+          return createElement("div", { key: JSON.stringify([machine.processorId, machine.machineId]), className: "production-day-oee-comparison" },
+            createElement("span", null, machine.displayName),
+            valid ? createElement("progress", { max: 1, value: ratio, "aria-label": "Availability for " + machine.displayName, className: "production-day-oee-progress" })
+              : createElement("span", null, "No plottable availability"),
+            metric.kind === "calculated" ? createElement("span", { title: formatCalculatedMetric(metric) }, compactMetric(metric)) : "—");
+        })),
       createElement("section", { "aria-label": "Provisional machine OEE comparison" },
         createElement("h3", null, "Provisional machine OEE comparison"),
         ...group.machines.map(machine => {
@@ -63,7 +76,7 @@ export function ProductionDayOverviewMatrix({ model }: ProductionDayOverviewMatr
               ? createElement("progress", { max: 1, value: ratio, "aria-label": "Provisional OEE for " + machine.displayName, className: "production-day-oee-progress" })
               : createElement("span", null, "No numeric daily projection"),
             createElement("span", null, valid && metric.kind === "calculated"
-              ? formatCalculatedMetric(metric) + " (provisional)" : "—"));
+              ? createElement("span", { title: formatCalculatedMetric(metric) }, compactMetric(metric) + " (provisional)") : "—"));
         })),
       createElement(
         "table",
@@ -114,7 +127,7 @@ function metricCell(metric: ProductionDayMetricDisplay): ReactElement {
 function metricContent(metric: ProductionDayMetricDisplay): ReactElement | string {
   switch (metric.kind) {
     case "calculated":
-      return formatCalculatedMetric(metric) + (metric.metricKey === "oee" ? " (provisional)" : "");
+      return createElement("span", { title: formatCalculatedMetric(metric) }, compactMetric(metric) + (metric.metricKey === "oee" ? " (provisional)" : ""));
     case "unavailable":
       return stateWithReason("— Unavailable", metric.reasonCode, metric.reasonOperandName);
     case "insufficient-evidence":
@@ -139,6 +152,26 @@ function stateWithReason(
     "span",
     null,
     label,
-    reason === null ? null : createElement("small", { style: { display: "block" } }, reason),
+    reason === null ? null : createElement("small", { style: { display: "block" }, title: reason }, friendlyReason(reasonCode, reasonOperandName) ?? reason),
   );
+}
+
+function compactMetric(metric: Extract<ProductionDayMetricDisplay, { kind: "calculated" }>): string {
+  const exact = formatCalculatedMetric(metric);
+  const match = /^(-?)(\d+)\.(\d{3,})%$/.exec(exact);
+  if (!match) return exact;
+  const fraction = match[3]!;
+  const rounded = BigInt(match[2]! + fraction.slice(0, 2)) + (fraction[2]! >= "5" ? 1n : 0n);
+  // Do not present a nonzero result as zero merely because of display rounding.
+  if (rounded === 0n) return exact;
+  const digits = rounded.toString().padStart(3, "0");
+  const compact = `${digits.slice(0, -2)}.${digits.slice(-2)}`.replace(/\.?0+$/, "");
+  return `${match[1]}${compact}%`;
+}
+
+function friendlyReason(code: string | null, operand: string | null): string | null {
+  if (code === "MissingReferenceTime" && operand === "IdealProductionDuration") return "Ideal production time unavailable";
+  if (code === "MissingOperand" && operand === "GoodQuantity") return "Good quantity unavailable";
+  if (code === "DependencyInsufficientEvidence" && operand === "Performance") return "Performance evidence unavailable";
+  return null;
 }
