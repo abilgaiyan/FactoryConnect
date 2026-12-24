@@ -63,7 +63,7 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true, ref
         ))}
       </nav>}
       <div className="report-section-panel" data-report-section="production" hidden={showFilters && activeSection !== "production"}>
-      {showFilters && selected.length > 0 && <ManagementProductionReport key={JSON.stringify([overview.productionDay, lineFilter, machineFilter, shiftFilter, selected.map(x => [machineKey(x.machine), x.shift.shift])])} occurrences={selected} />}
+      {showFilters && selected.length > 0 && <ManagementProductionReport key={JSON.stringify([overview.productionDay, lineFilter, machineFilter, shiftFilter, selected.map(x => [machineKey(x.machine), x.shift.shift])])} occurrences={selected} active={activeSection === "production"} refreshing={refreshing} />}
       </div>
       <div className="report-section-panel" data-report-section="oee" hidden={showFilters && activeSection !== "oee"}>
       {showFilters && <ProductionLineOeePanel active={activeSection === "oee"} refreshing={refreshing}
