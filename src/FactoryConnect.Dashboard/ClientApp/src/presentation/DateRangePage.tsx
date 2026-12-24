@@ -1,3 +1,4 @@
+import { ReportPagination } from "./ReportPagination.tsx";
 import { rangeChartLabel, rangeChartAxis, rangeChartValue } from "./range-chart-formatting.ts";
 import { HistoricalDowntimePanel } from "./HistoricalDowntimePanel.tsx";
 import { HistoricalAvailabilityLossPanel } from "./HistoricalAvailabilityLossPanel.tsx";
@@ -47,6 +48,9 @@ export function DateRangePage({ runtime }: {
     const [section, setSection] = useState<(typeof sections)[number]>('Overview');
     type AutoTask = 'combined' | 'weighted' | 'production' | 'quality' | 'loss' | 'downtime';
     const [auto, setAuto] = useState<{running: AutoTask | null; done: AutoTask[]}>({running:null,done:[]});
+    const [evidenceSource, setEvidenceSource] = useState('');
+    const [evidenceMetric, setEvidenceMetric] = useState('');
+    const [evidencePage, setEvidencePage] = useState(0);
     const [trendFocus, setTrendFocus] = useState<'oee' | 'all'>('oee');
     const [state, setState] = useState<{
         kind: 'idle' | 'loading' | 'success' | 'failure';
@@ -65,7 +69,7 @@ export function DateRangePage({ runtime }: {
     const active = useRef<AbortController | undefined>(undefined);
     const generation = useRef(0);
     useEffect(() => () => { ++generation.current; active.current?.abort(); }, []);
-    function invalidate() { ++generation.current; active.current?.abort(); setState({ kind: 'idle' }); setAuto({running:null,done:[]}); setSection('Overview'); }
+    function invalidate() { ++generation.current; active.current?.abort(); setState({ kind: 'idle' }); setAuto({running:null,done:[]}); setSection('Overview'); setEvidenceSource(''); setEvidenceMetric(''); setEvidencePage(0); }
     function selectPeriod(period: "week" | "month") {
         const range = reportPeriod(defaultDate, period);
         invalidate(); setFrom(range.from); setThrough(range.through);
@@ -75,7 +79,7 @@ export function DateRangePage({ runtime }: {
         const controller = new AbortController();
         active.current = controller;
         const own = ++generation.current;
-        setSection('Overview');
+        setSection('Overview'); setEvidenceSource(''); setEvidenceMetric(''); setEvidencePage(0);
         setAuto({running:null,done:[]});
         setState({ kind: 'loading' });
         try {
@@ -114,6 +118,13 @@ export function DateRangePage({ runtime }: {
         values.push(row);
         series.set(key, values);
     }
+    const evidenceMetrics = [...new Set<string>([...rangeMetrics, ...rows.flatMap(row => row.items.map(item => item.metricKey))])];
+    const evidenceRows = [...series].filter(([key]) => !evidenceSource || key === evidenceSource).flatMap(([sourceKey, values]) => values.flatMap(row => {
+        const entries: {row: RangeRow; item: RangeRow['items'][number] | null; metric: string; key: string}[] = row.items.map(item => ({row, item, metric: item.metricKey, key: reportingIdentity(item)}));
+        if (!row.items.length) entries.push({row, item: null, metric: '', key: JSON.stringify([sourceKey, row.day, 'empty'])});
+        else for (const metric of rangeMetrics) if (!row.items.some(item => item.metricKey === metric && item.definitionVersion === '1.0')) entries.push({row, item: null, metric, key: JSON.stringify([sourceKey, row.day, metric])});
+        return entries;
+    })).filter(entry => !evidenceMetric || !entry.metric || entry.metric === evidenceMetric).sort((a,b) => a.row.day.localeCompare(b.row.day));
     return <section className="fleet-range date-range-dashboard"><h1>Date-range results and trends</h1><p>Ongoing day: Undetermined — calendar provenance unavailable. Weighted period totals are available separately for qualified shift evidence.</p>
     <p>Selection limit: {maximumRangeDays} inclusive days and {maximumSourceDays} reporting-source/day combinations. Each configured processor counts as a reporting source.</p>
     <div aria-label="Reporting period presets"><button type="button" onClick={() => selectPeriod("week")}>This calendar week</button> <button type="button" onClick={() => selectPeriod("month")}>This calendar month</button><p>Presets select civil dates only (Monday–Sunday for weeks). Edit dates for a custom period; existing source/day limits apply.</p></div>
@@ -146,7 +157,7 @@ export function DateRangePage({ runtime }: {
     </>}
     <div className="report-section-panel" hidden={section !== 'Overview'}>
     {series.size > 0 && <label>Trend charts <select aria-label="Trend chart focus" value={trendFocus} onChange={e => setTrendFocus(e.target.value as 'oee' | 'all')}><option value="oee">OEE only</option><option value="all">All metrics</option></select></label>}
-    {[...series].map(([key, values]) => <section key={key} className="range-trend-source"><h2>{values[0]!.source.displayName}</h2><details className="range-source-details"><summary>Reporting source identifiers</summary><p>Processor {values[0]!.source.processorId}; machine {values[0]!.source.machineId}; site {values[0]!.source.siteId}</p></details><p aria-label="Historical OEE reporting coverage">{(() => {
+    {[...series].map(([key, values]) => <section key={key} className="range-trend-source"><h2>{values[0]!.source.displayName}</h2><details className="range-source-details"><summary>Reporting source identifiers</summary><p>processor {values[0]!.source.processorId}; machine {values[0]!.source.machineId}; site {values[0]!.source.siteId}</p></details><p aria-label="Historical OEE reporting coverage">{(() => {
         const calculated = values.filter(row => row.items.some(item =>
             item.metricKey === 'oee' && item.definitionVersion === '1.0' &&
             item.status === 'calculated' && plottedValue(item) !== null)).length;
@@ -176,6 +187,9 @@ export function DateRangePage({ runtime }: {
             })}</div>
     </section>)}</div>
     {state.kind === 'success' && <section className="report-section-panel" aria-label="Range evidence" hidden={section !== 'Evidence'}><button type="button" onClick={downloadCsv}>Export exact reporting CSV</button>
-    {[...series].map(([key, values]) => <section key={key}><h2>{values[0]!.source.displayName} — processor {values[0]!.source.processorId}</h2><div className="report-table-scroll" role="region" aria-label="Daily reporting results" tabIndex={0}><table><caption>Exact daily reporting results</caption><thead><tr><th>Day</th><th>Metric / definition</th><th>Status / value / unit</th><th>Evidence reasons</th><th>Source revision</th></tr></thead><tbody>{values.flatMap(row => row.items.length ? row.items.map(item => <tr key={reportingIdentity(item)}><td>{formatReportDate(row.day)}</td><td>{item.metricKey} / {item.definitionVersion}</td><td>{item.status}: {item.status === 'calculated' && item.value !== null && item.unit === 'ratio' ? `${formatRatioAsPercentage(item.value)}%` : `${item.value ?? '—'} ${item.unit}`}<br/><small>API value: {item.value ?? '—'} {item.unit}</small></td><td>{item.reasonCode ?? '—'}; operand {item.reasonOperandName ?? '—'}</td><td>{item.sourceRevision.processorId} / {item.sourceRevision.machineId} / {item.sourceRevision.streamKey} / {String(item.sourceRevision.position)}</td></tr>).concat(rangeMetrics.filter(name => !row.items.some(item => item.metricKey === name && item.definitionVersion === '1.0')).map(name => <tr key={`${row.day}-${name}-missing`}><td>{formatReportDate(row.day)}</td><td>{name} / 1.0</td><td colSpan={3}>No reporting result</td></tr>)) : [<tr key={row.day}><td>{formatReportDate(row.day)}</td><td colSpan={4}>No reporting result</td></tr>])}</tbody></table></div>
-    </section>)}</section>}</section>;
+    <div className="report-pagination-actions"><label>Reporting source <select aria-label="Evidence reporting source" value={evidenceSource} onChange={e => { setEvidenceSource(e.target.value); setEvidencePage(0); }}><option value="">All sources</option>{[...series].map(([key, values]) => <option key={key} value={key}>{values[0]!.source.displayName} — {values[0]!.source.processorId}</option>)}</select></label>
+    <label>Metric <select aria-label="Evidence metric" value={evidenceMetric} onChange={e => { setEvidenceMetric(e.target.value); setEvidencePage(0); }}><option value="">All metrics</option>{evidenceMetrics.map(metric => <option key={metric} value={metric}>{metric}</option>)}</select></label></div>
+    <div className="report-table-scroll" role="region" aria-label="Daily reporting results" tabIndex={0}><table><caption>Exact daily reporting results</caption><thead><tr><th>Day</th><th>Machine</th><th>Metric / definition</th><th>Status / value / unit</th><th>Evidence reasons</th><th>Source revision</th></tr></thead><tbody>{evidenceRows.slice(evidencePage * 25, (evidencePage + 1) * 25).map(({row, item, metric, key}) => <tr key={key}><td>{formatReportDate(row.day)}</td><td>{row.source.displayName}<details><summary>Source identifiers</summary>{row.source.machineId} / {row.source.processorId} / {row.source.siteId}</details></td><td>{item ? `${item.metricKey} / ${item.definitionVersion}` : metric ? `${metric} / 1.0` : '—'}</td>{item ? <><td>{item.status}: {item.status === 'calculated' && item.value !== null && item.unit === 'ratio' ? `${formatRatioAsPercentage(item.value)}%` : `${item.value ?? '—'} ${item.unit}`}<br/><small>API value: {item.value ?? '—'} {item.unit}</small></td><td>{item.reasonCode ?? '—'}; operand {item.reasonOperandName ?? '—'}</td><td><details><summary>Revision details</summary>{item.sourceRevision.processorId} / {item.sourceRevision.machineId} / {item.sourceRevision.streamKey} / {String(item.sourceRevision.position)}</details></td></> : <td colSpan={3}>No reporting result</td>}</tr>)}</tbody></table></div>
+    <ReportPagination page={evidencePage} pageSize={25} total={evidenceRows.length} name="evidence" onPage={setEvidencePage}/>
+    </section>}</section>;
 }
