@@ -277,3 +277,17 @@ test("report navigation preserves mounted sections and shared filters", async t 
   assert.equal(panel("overview"), original);
   assert.ok(h.document.querySelector(".report-filters"));
 });
+
+
+test("management charts distinguish zero availability, missing values and conflicting evidence", () => {
+  const html = render(overview([{ groupName: "Line A", machines: [
+    machine("M1", "Zero machine", [shift({ availability: metric("availability", "calculated", { value: "0" }) })]),
+    machine("M2", "Missing machine", [shift()]),
+    machine("M3", "Conflict machine", [shift({ availability: metric("availability", "calculated", { value: "1.00000000000000001" }), oee: metric("oee", "calculated") })]),
+  ] }]));
+  assert.match(html, /aria-label="Machine availability comparison"/);
+  assert.match(html, /<progress[^>]*value="0"[^>]*aria-label="Availability for Zero machine/);
+  assert.doesNotMatch(html, /<progress[^>]*aria-label="Availability for (Missing|Conflict) machine/);
+  assert.match(html, /aria-label="OEE calculation coverage chart"/);
+  assert.match(html, /data-coverage="conflict" aria-hidden="true"><\/span>Evidence conflict<strong>1<\/strong>/);
+});

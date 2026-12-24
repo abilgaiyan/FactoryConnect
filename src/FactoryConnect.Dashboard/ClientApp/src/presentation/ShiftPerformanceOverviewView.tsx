@@ -138,6 +138,39 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true, ref
         <div><span>Shift occurrences</span><strong>{selected.length}</strong></div>
         <div><span>Calculated OEE</span><strong>{selected.filter(({ shift }) => shift.oee.state === "calculated").length} / {selected.length}</strong></div>
       </div>}
+      {showFilters && selected.length > 0 && <div className="shift-chart-grid">
+        <section className="shift-chart-card" aria-label="Machine availability comparison">
+          <h3>Machine availability comparison</h3>
+          <p className="report-scope-note">Each bar represents one exact shift occurrence. Missing or invalid ratios are not plotted.</p>
+          {selected.map(({ machine, shift }) => {
+            const metric = shift.availability;
+            const value = metric.state === "calculated" && metric.unit.toLowerCase() === "ratio" ? Number(metric.value) : NaN;
+            const valid = !performanceText(metric, shift).conflict && Number.isFinite(value) && value >= 0 && value <= 1;
+            return <div className="shift-chart-row" key={JSON.stringify([machineKey(machine), shift.shift])}>
+              <span>{machine.displayName} · {shift.shift.shiftId}<small>{formatReportTimestamp(shift.shift.startsAtUtc)}</small></span>
+              {valid ? <progress max={1} value={value} aria-label={`Availability for ${machine.displayName}, ${shift.shift.shiftId}, ${shift.shift.startsAtUtc}`} /> : <span>No qualified numeric ratio</span>}
+              <strong>{valid ? formatPresentedMetric(metric).primary : "—"}</strong>
+            </div>;
+          })}
+        </section>
+        <section className="shift-chart-card" aria-label="OEE calculation coverage chart">
+          <h3>OEE calculation coverage</h3>
+          <p className="report-scope-note">Counts of reported states, not an aggregate OEE percentage.</p>
+          {(() => {
+            const categories = [
+              { label: "Calculated", state: "calculated" },
+              { label: "Insufficient evidence", state: "insufficient-evidence" },
+              { label: "Unavailable", state: "unavailable" },
+              { label: "Not returned", state: "missing" },
+              { label: "Evidence conflict", state: "conflict" },
+            ].map(category => ({ ...category, count: selected.filter(({ shift }) => (performanceText(shift.oee, shift).conflict ? "conflict" : shift.oee.state) === category.state).length }));
+            return <>
+              <div className="shift-coverage-bar" aria-hidden="true">{categories.filter(category => category.count > 0).map(category => <span key={category.state} data-coverage={category.state} style={{ flexGrow: category.count }} />)}</div>
+              <ul className="shift-coverage-legend">{categories.filter(category => category.state !== "conflict" || category.count > 0).map(category => <li key={category.state}><span data-coverage={category.state} aria-hidden="true" />{category.label}<strong>{category.count}</strong></li>)}</ul>
+            </>;
+          })()}
+        </section>
+      </div>}
       {selected.length === 1 && <p className="report-scope-note">Selected: {selected[0]!.machine.displayName} · {selected[0]!.shift.shift.shiftId} · {formatReportTimestamp(selected[0]!.shift.shift.startsAtUtc)} – {formatReportTimestamp(selected[0]!.shift.shift.endsAtUtc)}</p>}
       {selected.length === 1 && <section className="performance-kpis" aria-label="Selected shift metrics">
         {[selected[0]!.shift.availability, selected[0]!.shift.utilization, selected[0]!.shift.performance, selected[0]!.shift.quality, selected[0]!.shift.oee].map(metric => {

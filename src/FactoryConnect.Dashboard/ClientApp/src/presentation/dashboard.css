@@ -181,3 +181,22 @@ body { margin: 0; background: #f4f7fb; color: #172b3a; font: 16px/1.6 system-ui,
   .shift-report-management .performance-table-scroll th { white-space: normal; }
   .shift-report-management .performance-table-scroll td:nth-child(2) { min-width: 0; }
 }
+
+/* Shift overview charts use existing exact-occurrence data only. */
+.shift-chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: .85rem; margin-block: 1rem; }
+.shift-chart-card { min-width: 0; border: 1px solid #d9e2ec; border-radius: .5rem; padding: .9rem; }
+.shift-chart-card h3 { margin-top: 0; }
+.shift-chart-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto; gap: .5rem; align-items: center; margin-block: .65rem; font-size: .85rem; }
+.shift-chart-row small { display: block; color: #526579; }
+.shift-chart-row progress { width: 100%; accent-color: #155b91; }
+.shift-coverage-bar { display: flex; height: 1rem; overflow: hidden; border-radius: .25rem; margin-block: 1rem; }
+.shift-coverage-bar span { flex-basis: 0; }
+.shift-coverage-legend { list-style: none; padding: 0; }
+.shift-coverage-legend li { display: flex; align-items: center; gap: .5rem; margin-block: .65rem; }
+.shift-coverage-legend li span { width: .75rem; height: .75rem; border-radius: .15rem; }
+.shift-coverage-legend strong { margin-left: auto; }
+.shift-chart-card [data-coverage="calculated"] { background: #16804a; }
+.shift-chart-card [data-coverage="insufficient-evidence"] { background: #b7791f; }
+.shift-chart-card [data-coverage="unavailable"] { background: #b91c1c; }
+.shift-chart-card [data-coverage="missing"] { background: #64748b; }
+.shift-chart-card [data-coverage="conflict"] { background: #7e22ce; }
