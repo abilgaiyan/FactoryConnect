@@ -200,3 +200,10 @@ body { margin: 0; background: #f4f7fb; color: #172b3a; font: 16px/1.6 system-ui,
 .shift-chart-card [data-coverage="unavailable"] { background: #b91c1c; }
 .shift-chart-card [data-coverage="missing"] { background: #64748b; }
 .shift-chart-card [data-coverage="conflict"] { background: #7e22ce; }
+
+.machine-evidence-card { border: 1px solid #dbe3ea; border-radius: .5rem; padding: .8rem; margin-block: .75rem; }
+.machine-evidence-card summary { font-weight: 650; }
+.machine-evidence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: .6rem; }
+.machine-evidence-grid > div { min-width: 0; background: #f2f6f8; padding: .6rem; border-radius: .3rem; }
+.machine-evidence-grid dd, .machine-evidence-card td { overflow-wrap: anywhere; }
+.machine-evidence-card table { width: 100%; min-width: 42rem; }

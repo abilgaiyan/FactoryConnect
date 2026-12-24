@@ -240,8 +240,12 @@ test("two-page production route publishes no partial overview and atomically ren
   assert.match(finalText, /37%/);
   assert.doesNotMatch(finalText, /36%/);
 
-  const shiftARow = [...harness.document.querySelectorAll("tbody tr")]
-    .find(row => row.querySelector("th")?.textContent === "Shift A");
+  const overviewRows = [...harness.document.querySelectorAll('[data-report-section="overview"] tbody tr')];
+  assert.equal(overviewRows.length, 2);
+  const evidenceRows = [...harness.document.querySelectorAll('[data-report-section="evidence"] .machine-evidence-card tbody tr')];
+  assert.equal(evidenceRows.length, 2);
+  assert.deepEqual(evidenceRows.map(row => row.querySelector("th")?.textContent), ["Shift A", "Shift B"]);
+  const shiftARow = overviewRows.find(row => row.querySelector("th")?.textContent === "Shift A");
   assert.ok(shiftARow);
   assert.equal(shiftARow.querySelectorAll('td[aria-label$=" missing"]').length, 5);
   assert.equal(calls.productionDayShift.length, 2);

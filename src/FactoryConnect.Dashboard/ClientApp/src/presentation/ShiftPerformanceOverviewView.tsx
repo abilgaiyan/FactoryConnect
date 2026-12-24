@@ -131,6 +131,7 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true, ref
           </section>;
         })}
       </details>}
+      {showFilters && visibleGroups.flatMap(group => group.machines).map(machine => <MachineEvidence key={machineKey(machine)} machine={machine} compact />)}
       </div>
       <div className="report-section-panel" data-report-section="overview" hidden={showFilters && activeSection !== "overview"}>
       {showFilters && selected.length > 0 && <div className="report-summary-cards" aria-label="Selected shift coverage">
@@ -253,16 +254,7 @@ function ShiftPerformanceMachineView({ machine, compactEvidence }: { readonly ma
     <section aria-label={machine.displayName}>
       <h4>{machine.displayName}</h4>
       
-      <details className="performance-evidence"><summary>{machine.displayName} evidence and scope</summary>
-        <dl><dt>Site</dt><dd>{machine.siteId}</dd><dt>Production line</dt><dd>{machine.productionLineId}</dd><dt>Machine</dt><dd>{machine.machineId}</dd><dt>Processor</dt><dd>{machine.processorId}</dd></dl>
-        {machine.shifts.map(shift => <div key={JSON.stringify(shift.shift)}>
-          <strong>{shift.shift.shiftId}</strong>
-          <dl><dt>Interval (UTC)</dt><dd>{shift.shift.startsAtUtc} – {shift.shift.endsAtUtc}</dd>
-          <dt>Source position</dt><dd>{shift.sourceRevision?.position ?? "Not returned"}</dd>
-          <dt>Source stream</dt><dd>{shift.sourceRevision?.streamKey ?? "Not returned"}</dd>
-          <dt>Shift assignment</dt><dd>{shift.shift.shiftScheduleAssignmentId}</dd></dl>
-        </div>)}
-      </details>
+      {!compactEvidence && <MachineEvidence machine={machine} compact={false} />}
       {machine.shifts.length === 0
         ? <p>No authoritative shift occurrences returned.</p>
         : (
@@ -290,6 +282,34 @@ function ShiftPerformanceMachineView({ machine, compactEvidence }: { readonly ma
         )}
     </section>
   );
+}
+
+function MachineEvidence({ machine, compact }: { readonly machine: ShiftPerformanceMachine; readonly compact: boolean }) {
+  return <details className={compact ? "performance-evidence machine-evidence-card" : "performance-evidence"}>
+    <summary>{machine.displayName} evidence and scope</summary>
+    <dl className={compact ? "machine-evidence-grid" : undefined}>
+      <div><dt>Site</dt><dd>{machine.siteId}</dd></div>
+      <div><dt>Production line</dt><dd>{machine.productionLineId}</dd></div>
+      <div><dt>Machine</dt><dd>{machine.machineId}</dd></div>
+      <div><dt>Processor</dt><dd>{machine.processorId}</dd></div>
+    </dl>
+    {compact ? <div className="performance-table-scroll" tabIndex={0} role="region" aria-label={`${machine.displayName} shift evidence`}>
+      <table><thead><tr>{["Shift", "Interval (UTC)", "Source position", "Source stream", "Shift assignment"].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+      <tbody>{machine.shifts.map(shift => <tr key={JSON.stringify(shift.shift)}>
+        <th scope="row">{shift.shift.shiftId}</th>
+        <td>{shift.shift.startsAtUtc} – {shift.shift.endsAtUtc}</td>
+        <td>{shift.sourceRevision?.position ?? "Not returned"}</td>
+        <td>{shift.sourceRevision?.streamKey ?? "Not returned"}</td>
+        <td>{shift.shift.shiftScheduleAssignmentId}</td>
+      </tr>)}</tbody></table>
+    </div> : machine.shifts.map(shift => <div key={JSON.stringify(shift.shift)}>
+      <strong>{shift.shift.shiftId}</strong>
+      <dl><dt>Interval (UTC)</dt><dd>{shift.shift.startsAtUtc} – {shift.shift.endsAtUtc}</dd>
+      <dt>Source position</dt><dd>{shift.sourceRevision?.position ?? "Not returned"}</dd>
+      <dt>Source stream</dt><dd>{shift.sourceRevision?.streamKey ?? "Not returned"}</dd>
+      <dt>Shift assignment</dt><dd>{shift.shift.shiftScheduleAssignmentId}</dd></dl>
+    </div>)}
+  </details>;
 }
 
 function ShiftOccurrenceView({ shift, compactEvidence }: { readonly shift: ShiftPerformanceShift; readonly compactEvidence: boolean }) {

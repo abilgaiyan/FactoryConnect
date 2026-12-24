@@ -211,12 +211,14 @@ test("filters select one exact occurrence, retain state distinctions and reset w
   await select(machineSelect, machineSelect.options[1].value);
   assert.equal(h.document.querySelectorAll(".performance-kpi").length, 5);
   assert.match(h.document.querySelector(".performance-kpis").textContent, /75%/);
-  assert.equal(h.document.querySelectorAll("tbody tr").length, 1);
+  assert.equal(h.document.querySelectorAll('[data-report-section="overview"] tbody tr').length, 1);
+  assert.equal(h.document.querySelectorAll('[data-report-section="evidence"] .machine-evidence-card tbody tr').length, 1);
   await select(shiftSelect, "SHIFT-OTHER");
   assert.match(h.document.querySelector("[role=status]").textContent, /No shift occurrences match/);
   assert.equal(h.document.querySelector(".performance-kpis"), null);
   await h.click(h.document.querySelector("button"));
-  assert.equal(h.document.querySelectorAll("tbody tr").length, 2);
+  assert.equal(h.document.querySelectorAll('[data-report-section="overview"] tbody tr').length, 2);
+  assert.equal(h.document.querySelectorAll('[data-report-section="evidence"] .machine-evidence-card tbody tr').length, 2);
   assert.equal(h.document.querySelector(".performance-kpis"), null);
 });
 
@@ -235,10 +237,11 @@ test("a recurring shift identifier retains every exact occurrence and suppresses
     control.value = "SHIFT-BETA";
     control.dispatchEvent(new h.window.Event("change", { bubbles: true }));
   });
-  assert.equal(h.document.querySelectorAll("tbody tr").length, 2);
+  assert.equal(h.document.querySelectorAll('[data-report-section="overview"] tbody tr').length, 2);
+  assert.equal(h.document.querySelectorAll('[data-report-section="evidence"] .machine-evidence-card tbody tr').length, 2);
   assert.equal(h.document.querySelector(".performance-kpis"), null);
-  assert.match(h.document.querySelector('section[aria-label="One"] details').textContent, /assignment-a/);
-  assert.match(h.document.querySelector('section[aria-label="One"] details').textContent, /assignment-b/);
+  assert.match(h.document.querySelector('[data-report-section="evidence"] .machine-evidence-card').textContent, /assignment-a/);
+  assert.match(h.document.querySelector('[data-report-section="evidence"] .machine-evidence-card').textContent, /assignment-b/);
 });
 
 test("selected shift cards explain canonical evidence gaps without substituting zero or a result", () => {
@@ -290,4 +293,20 @@ test("management charts distinguish zero availability, missing values and confli
   assert.doesNotMatch(html, /<progress[^>]*aria-label="Availability for (Missing|Conflict) machine/);
   assert.match(html, /aria-label="OEE calculation coverage chart"/);
   assert.match(html, /data-coverage="conflict" aria-hidden="true"><\/span>Evidence conflict<strong>1<\/strong>/);
+});
+
+test("management machine evidence is compact and belongs to the Evidence tab", async t => {
+  const { mountInDom } = await import("./dom-test-harness.mjs");
+  const h = await mountInDom(createElement(ShiftPerformanceOverviewView, {
+    overview: overview([{ groupName: "Line A", machines: [machine("M1", "One", [shift()])] }]),
+  }));
+  t.after(() => h.dispose());
+  const evidence = h.document.querySelector('[data-report-section="evidence"]');
+  const card = evidence.querySelector(".machine-evidence-card");
+  assert.ok(card);
+  assert.equal(card.hasAttribute("open"), false);
+  assert.equal(card.querySelectorAll("tbody tr").length, 1);
+  assert.match(card.textContent, /assignment-a/);
+  assert.match(card.textContent, /2026-09-02T08:00:00/);
+  assert.equal(h.document.querySelector('[data-report-section="overview"] .machine-evidence-card'), null);
 });
