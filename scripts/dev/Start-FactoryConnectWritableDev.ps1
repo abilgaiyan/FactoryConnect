@@ -318,15 +318,21 @@ if ($SqlOeeProcessing) {
     Write-Host "Current-state inventory: GG-003 ($Gg003DeviceKey), MOXA-001 ($MoxaDeviceKey); no polling enabled."
 }
 Write-Host 'Building writable local development API (no Edge acquisition host)...'
-# OpenAPI generation executes API startup during build; keep SQL inventory activation runtime-only.
-$inventoryFlag = 'Api__SqlAcquisitionInventoryEnabled'
-$previousInventoryFlag = [Environment]::GetEnvironmentVariable($inventoryFlag, 'Process')
+# OpenAPI generation executes API startup during build; keep SQL inventory and
+# historical verification activation runtime-only.
+$buildOnlyFlags = @('Api__SqlAcquisitionInventoryEnabled', 'HistoricalVerification__Enabled')
+$previousBuildFlags = @{}
 try {
-    [Environment]::SetEnvironmentVariable($inventoryFlag, 'false', 'Process')
+    foreach ($flag in $buildOnlyFlags) {
+        $previousBuildFlags[$flag] = [Environment]::GetEnvironmentVariable($flag, 'Process')
+        [Environment]::SetEnvironmentVariable($flag, 'false', 'Process')
+    }
     & dotnet build $apiProject --nologo
     if ($LASTEXITCODE -ne 0) { throw 'API build failed.' }
 } finally {
-    [Environment]::SetEnvironmentVariable($inventoryFlag, $previousInventoryFlag, 'Process')
+    foreach ($flag in $previousBuildFlags.Keys) {
+        [Environment]::SetEnvironmentVariable($flag, $previousBuildFlags[$flag], 'Process')
+    }
 }
 if ($startDashboard) {
     Write-Host 'Building Dashboard and React UI (npm ci + npm run build)...'
