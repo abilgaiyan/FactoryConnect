@@ -121,7 +121,15 @@ test('range formatting shows percentages with exact API values and keeps missing
     const dates = [...h.document.querySelectorAll('tbody tr')].map(row => row.cells[0].textContent);
     assert.deepEqual(dates, [...dates].sort());
     assert.equal(h.document.querySelector('[aria-label="Daily reporting results"]').tabIndex, 0);
-    assert.equal(h.document.querySelector('svg').getAttribute('viewBox'), '0 0 600 210');
+    assert.ok(h.document.querySelector('.range-trend-empty'));
+    assert.equal(h.document.querySelector('.range-trend-source svg'), null);
+    const focus = h.document.querySelector('select[aria-label="Trend chart focus"]');
+    await act(async () => { focus.value = 'all'; focus.dispatchEvent(new h.window.Event('change', { bubbles: true })); });
+    const chart = h.document.querySelector('svg[aria-label="availability trend with gaps; exact values in table"]');
+    assert.ok(chart);
+    assert.equal(chart.getAttribute('viewBox'), '0 0 600 210');
+    assert.equal(chart.querySelectorAll('circle').length, 1);
+    assert.match(chart.querySelector('circle title').textContent, /09\/10\/2026: 0.50 ratio/);
 });
 
 test('organization filters cascade and preserve operational reporting keys', async t => {
@@ -608,4 +616,20 @@ test('weighted OEE CSV preserves all rows, exact ratios, coverage and grouping i
     }
     const line=exportOeeCsv([{...base,productionLineId:'line-id'}],'lines',()=> 'Line').trimEnd().split('\r\n')[1];
     assert.ok(line.startsWith('"lines","line-id","site","Line"'));
+});
+
+test('single-day trends show qualified ratios compactly without plotting missing or out-of-range values', async t => {
+    const r = runtime();
+    r.reportingClient.queryProductionDayMetrics = async () => ({items: [{...item, metricKey: 'oee'}, {...item, metricKey: 'performance', value: '3.75'}], continuationToken: null});
+    const h = await mountInDom(React.createElement(App, {runtime: r}), 'http://factory-dashboard/reports/range');
+    t.after(() => h.dispose());
+    const inputs = h.document.querySelectorAll('input[type=date]');
+    await h.changeInput(inputs[0], '2026-10-09'); await h.changeInput(inputs[1], '2026-10-09'); await h.submit(inputs[0].form);
+    const focus = h.document.querySelector('select[aria-label="Trend chart focus"]');
+    await act(async () => { focus.value = 'all'; focus.dispatchEvent(new h.window.Event('change', {bubbles: true})); });
+    assert.equal(h.document.querySelectorAll('.range-single-day').length, 2);
+    assert.equal(h.document.querySelectorAll('.range-single-day progress').length, 1);
+    assert.match(h.document.querySelector('[aria-label="Range overview"]').parentElement.textContent, /375%/);
+    assert.ok(h.document.querySelector('.range-trend-empty'));
+    assert.equal(h.document.querySelectorAll('.range-trend-source svg').length, 0);
 });

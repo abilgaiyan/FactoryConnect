@@ -106,7 +106,7 @@ export function DateRangePage({ runtime }: {
     <div aria-label="Reporting period presets"><button type="button" onClick={() => selectPeriod("week")}>This calendar week</button> <button type="button" onClick={() => selectPeriod("month")}>This calendar month</button><p>Presets select civil dates only (Monday–Sunday for weeks). Edit dates for a custom period; existing source/day limits apply.</p></div>
     <form onSubmit={e => { e.preventDefault(); void submit(); }}><label>From <input type="date" required value={from} onChange={e => { invalidate(); setFrom(e.target.value); }}/></label>
     <label>Through (inclusive) <input type="date" required value={through} onChange={e => { invalidate(); setThrough(e.target.value); }}/></label>
-    {runtime.configuration.sources.some(source => source.organization) && <fieldset><legend>Organization</legend>{levels.map(([label, idKey, nameKey], index) => {
+    {runtime.configuration.sources.some(source => source.organization) && <fieldset className="range-organization-filters"><legend>Organization</legend>{levels.map(([label, idKey, nameKey], index) => {
         const options = new Map<string, string>();
         for (const source of scopedSources(scope.slice(0, index))) {
             const organization: DashboardRuntimeOrganization | null | undefined = source.organization;
@@ -133,7 +133,7 @@ export function DateRangePage({ runtime }: {
     </>}
     <div className="report-section-panel" hidden={section !== 'Overview'}>
     {series.size > 0 && <label>Trend charts <select aria-label="Trend chart focus" value={trendFocus} onChange={e => setTrendFocus(e.target.value as 'oee' | 'all')}><option value="oee">OEE only</option><option value="all">All metrics</option></select></label>}
-    {[...series].map(([key, values]) => <section key={key}><h2>{values[0]!.source.displayName} — processor {values[0]!.source.processorId}</h2><p>Machine {values[0]!.source.machineId}; site {values[0]!.source.siteId}</p><p aria-label="Historical OEE reporting coverage">{(() => {
+    {[...series].map(([key, values]) => <section key={key} className="range-trend-source"><h2>{values[0]!.source.displayName}</h2><details className="range-source-details"><summary>Reporting source identifiers</summary><p>Processor {values[0]!.source.processorId}; machine {values[0]!.source.machineId}; site {values[0]!.source.siteId}</p></details><p aria-label="Historical OEE reporting coverage">{(() => {
         const calculated = values.filter(row => row.items.some(item =>
             item.metricKey === 'oee' && item.definitionVersion === '1.0' &&
             item.status === 'calculated' && plottedValue(item) !== null)).length;
@@ -143,6 +143,14 @@ export function DateRangePage({ runtime }: {
                 const [name, version, unit] = JSON.parse(metric) as string[];
                 const points = values.map(row => { const item = row.items.find(i => i.metricKey === name && i.definitionVersion === version && i.unit === unit); return plottedValue(item); });
                 const real = points.filter((p): p is number => p !== null);
+                const label = `${name} ${version} (${unit})`;
+                if (real.length === 0) return <figure key={metric} className="range-trend-empty"><figcaption>{label}</figcaption><p>No calculated values available for this selection.</p></figure>;
+                if (values.length === 1) {
+                    const item = values[0]!.items.find(i => i.metricKey === name && i.definitionVersion === version && i.unit === unit)!;
+                    const value = real[0]!;
+                    const display = unit === 'ratio' ? `${formatRatioAsPercentage(item.value!)}%` : `${item.value} ${unit}`;
+                    return <figure key={metric} className="range-single-day"><figcaption>{label} · {formatReportDate(values[0]!.day)}</figcaption><strong>{display}</strong>{unit === 'ratio' && value >= 0 && value <= 1 && <progress aria-label={`${name} daily ratio`} value={value} max={1}/>}</figure>;
+                }
                 const min = real.reduce((a, b) => Math.min(a, b), Infinity);
                 const max = real.reduce((a, b) => Math.max(a, b), -Infinity);
                 const scale = max - min || 1;
