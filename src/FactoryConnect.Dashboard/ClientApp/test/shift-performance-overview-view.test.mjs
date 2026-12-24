@@ -218,6 +218,8 @@ test("filters select one exact occurrence, retain state distinctions and reset w
   assert.equal(h.document.querySelector(".performance-kpis"), null);
   await h.click(h.document.querySelector("button"));
   assert.equal(h.document.querySelectorAll('[data-report-section="overview"] tbody tr').length, 2);
+  assert.equal(h.document.querySelectorAll('[data-report-section="overview"] table').length, 1);
+  assert.deepEqual([...h.document.querySelectorAll('.unified-shift-results tbody tr td:first-child strong')].map(cell => cell.textContent), ["One", "Two"]);
   assert.equal(h.document.querySelectorAll('[data-report-section="evidence"] .machine-evidence-card tbody tr').length, 2);
   assert.equal(h.document.querySelector(".performance-kpis"), null);
 });
@@ -309,4 +311,13 @@ test("management machine evidence is compact and belongs to the Evidence tab", a
   assert.match(card.textContent, /assignment-a/);
   assert.match(card.textContent, /2026-09-02T08:00:00/);
   assert.equal(h.document.querySelector('[data-report-section="overview"] .machine-evidence-card'), null);
+});
+
+test("unified comparison preserves exact overnight boundaries and compact same-day intervals", () => {
+  const first = shift();
+  const overnight = shift({ shift: { ...first.shift, startsAtUtc: "2026-09-02T16:00:00Z", endsAtUtc: "2026-09-02T20:00:00Z" } });
+  const html = render(overview([{ groupName: "Line A", machines: [machine("M1", "One", [first, overnight])] }]));
+  assert.match(html, /02\/09\/2026 13:30:00<\/time> – <time[^>]*>21:30:00<\/time>/);
+  assert.match(html, /02\/09\/2026 21:30:00<\/time> – <time[^>]*>03\/09\/2026 01:30:00<\/time>/);
+  assert.match(html, /dateTime="2026-09-02T20:00:00Z"/);
 });

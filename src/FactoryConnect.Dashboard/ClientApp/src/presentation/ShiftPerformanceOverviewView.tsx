@@ -227,12 +227,36 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true, ref
       {machines.length > 0 && selected.length === 0 && (lineFilter || machineFilter || shiftFilter) && <p role="status">No shift occurrences match these filters.</p>}
       {overview.groups.length === 0
         ? <p>No configured machines.</p>
-        : visibleGroups.map((group, index) => (
+        : showFilters && selected.length > 0 ? <UnifiedShiftResults groups={visibleGroups} /> : visibleGroups.map((group, index) => (
           <ShiftPerformanceGroupView key={`${group.groupName ?? "ungrouped"}-${index}`} group={group} compactEvidence={showFilters} showHeading={overview.groups.length > 1} />
         ))}
       </div>
     </section>
   );
+}
+
+function UnifiedShiftResults({ groups }: { readonly groups: readonly ShiftPerformanceGroup[] }) {
+  return <section aria-label="Machine shift comparison">
+    <h3>Machine shift comparison</h3>
+    <div className="performance-table-scroll unified-shift-results" tabIndex={0} role="region" aria-label="Machine shift results">
+      <table><thead><tr>{["Machine", "Shift", "Interval (IST)", "Availability", "Utilization", "Performance", "Quality", "OEE"].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+        <tbody>{groups.flatMap(group => group.machines.flatMap(machine => machine.shifts.map(shift =>
+          <ShiftOccurrenceView key={JSON.stringify([machineKey(machine), shift.shift])} shift={shift} compactEvidence machineName={machine.displayName} groupName={group.groupName} />
+        )))}</tbody>
+      </table>
+    </div>
+    {groups.flatMap(group => group.machines.filter(machine => machine.shifts.length === 0).map(machine =>
+      <p key={machineKey(machine)}>{machine.displayName}: No authoritative shift occurrences returned.</p>
+    ))}
+  </section>;
+}
+
+function CompactShiftInterval({ shift }: { readonly shift: ShiftPerformanceShift }) {
+  const start = formatReportTimestamp(shift.shift.startsAtUtc);
+  const end = formatReportTimestamp(shift.shift.endsAtUtc);
+  const pattern = /^(\d{2}\/\d{2}\/\d{4}) (\d{2}:\d{2}:\d{2}) IST$/;
+  const a = pattern.exec(start), b = pattern.exec(end);
+  return <span title={`${start} – ${end}`}><time dateTime={shift.shift.startsAtUtc}>{a ? `${a[1]} ${a[2]}` : start}</time> – <time dateTime={shift.shift.endsAtUtc}>{a && b && a[1] === b[1] ? b[2] : b ? `${b[1]} ${b[2]}` : end}</time></span>;
 }
 
 function ShiftPerformanceGroupView({ group, showHeading, compactEvidence }: { readonly group: ShiftPerformanceGroup; readonly showHeading: boolean; readonly compactEvidence: boolean }) {
@@ -312,11 +336,12 @@ function MachineEvidence({ machine, compact }: { readonly machine: ShiftPerforma
   </details>;
 }
 
-function ShiftOccurrenceView({ shift, compactEvidence }: { readonly shift: ShiftPerformanceShift; readonly compactEvidence: boolean }) {
+function ShiftOccurrenceView({ shift, compactEvidence, machineName, groupName }: { readonly shift: ShiftPerformanceShift; readonly compactEvidence: boolean; readonly machineName?: string; readonly groupName?: string | null }) {
   return (
     <tr>
+      {machineName !== undefined && <td><strong>{machineName}</strong>{groupName && <small className="shift-machine-group">{groupName}</small>}</td>}
       <th scope="row">{shift.shift.shiftId}</th>
-      <td><time dateTime={shift.shift.startsAtUtc}>{formatReportTimestamp(shift.shift.startsAtUtc)}</time> – <time dateTime={shift.shift.endsAtUtc}>{formatReportTimestamp(shift.shift.endsAtUtc)}</time></td>
+      <td>{machineName !== undefined ? <CompactShiftInterval shift={shift} /> : <><time dateTime={shift.shift.startsAtUtc}>{formatReportTimestamp(shift.shift.startsAtUtc)}</time> – <time dateTime={shift.shift.endsAtUtc}>{formatReportTimestamp(shift.shift.endsAtUtc)}</time></>}</td>
       <PresentedMetricValue compactEvidence={compactEvidence} shift={shift} metric={shift.availability} />
       <PresentedMetricValue compactEvidence={compactEvidence} shift={shift} metric={shift.utilization} />
       <PresentedMetricValue compactEvidence={compactEvidence} shift={shift} metric={shift.performance} />

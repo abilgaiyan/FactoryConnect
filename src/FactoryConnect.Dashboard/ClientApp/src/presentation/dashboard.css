@@ -207,3 +207,8 @@ body { margin: 0; background: #f4f7fb; color: #172b3a; font: 16px/1.6 system-ui,
 .machine-evidence-grid > div { min-width: 0; background: #f2f6f8; padding: .6rem; border-radius: .3rem; }
 .machine-evidence-grid dd, .machine-evidence-card td { overflow-wrap: anywhere; }
 .machine-evidence-card table { width: 100%; min-width: 42rem; }
+
+.shift-report-management .unified-shift-results td:nth-child(2) { min-width: 0; }
+.shift-report-management .unified-shift-results td:nth-child(3) { min-width: 11rem; }
+.shift-machine-group { display: block; font-weight: normal; overflow-wrap: anywhere; }
+@media print { .shift-report-management .unified-shift-results td:nth-child(3) { min-width: 0; } }

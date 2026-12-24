@@ -357,11 +357,10 @@ test("production line filter isolates site-qualified lines and resets dependent 
   assert.equal(machineSelect.value, "");
   assert.equal(shift.value, "");
   assert.equal(machineSelect.options.length, 2);
-  assert.ok(harness.document.querySelector('section[aria-label="Machine Alpha"]'));
-  assert.equal(harness.document.querySelector('section[aria-label="Machine Beta"]'), null);
-  assert.equal(harness.document.querySelector('section[aria-label="Machine Gamma"]'), null);
+  const visibleMachineNames = () => [...harness.document.querySelectorAll('[data-report-section="overview"] .unified-shift-results tbody tr td:first-child strong')].map(cell => cell.textContent);
+  assert.deepEqual(visibleMachineNames(), ["Machine Alpha"]);
   await harness.click([...harness.document.querySelectorAll("button")].find(button => button.textContent === "Reset filters"));
   assert.equal(line.value, "");
   assert.equal(machineSelect.options.length, 4);
-  assert.ok(harness.document.querySelector('section[aria-label="Machine Beta"]'));
+  assert.deepEqual(visibleMachineNames().sort(), ["Machine Alpha", "Machine Beta", "Machine Gamma"]);
 });
