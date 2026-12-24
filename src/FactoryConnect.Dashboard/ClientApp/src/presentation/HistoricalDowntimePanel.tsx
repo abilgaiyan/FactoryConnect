@@ -85,6 +85,9 @@ export function HistoricalDowntimePanel({rows,from,through,autoStart,onAutoSettl
     }}>Export all downtime rows (CSV)</button>}
     {!!attempt&&eligible&&!current&&<p role="status">Loading downtime…</p>}
     {current?.error&&<p role="alert">Downtime unavailable: {current.error}</p>}
+    {reports.length>0&&<div className="range-chart-grid" aria-label="Downtime reporting coverage">
+      {([["Group/period results",reports.length],["Results with downtime",reports.filter(r=>r.totalSeconds!==null).length],["Unavailable results",reports.filter(r=>r.totalSeconds===null).length]] as const).map(([label,value])=><figure key={label} className="range-single-day"><figcaption>{label}</figcaption><strong>{value}</strong></figure>)}
+    </div>}
     {daily&&reports.length>0&&<div className="report-table-scroll"><table>
       <caption>Daily downtime trend (machine-hours; missing evidence is not zero)</caption>
       <thead><tr><th>Day</th><th>Group</th><th>Coverage</th><th>Total</th><th>Classified</th><th>Unclassified</th></tr></thead>
@@ -97,7 +100,7 @@ export function HistoricalDowntimePanel({rows,from,through,autoStart,onAutoSettl
     {!daily&&reports.length>0&&<section aria-label="Downtime loss comparison">
       <h3>Total downtime comparison</h3>
       <p>Shared scale: 0 to {hours(lossScale)} machine-hours. Missing evidence is not zero.</p>
-      <ul>{reports.slice(page*10,(page+1)*10).map(r=><li key={identity(r)}>
+      <ul className="range-chart-grid">{reports.slice(page*10,(page+1)*10).map(r=><li className="range-single-day" key={identity(r)}>
         <span>{level==="machines"?machines.get(identity(r)):level==="lines"?r.productionLineId:"Selected factory machines"} · {r.siteId}: {hours(r.totalSeconds)}{r.totalSeconds!==null?" h":""}</span>
         {r.totalSeconds!==null&&<div><meter min={0} max={lossScale} value={r.totalSeconds} aria-label="Total downtime on shared scale"/></div>}
         <small> Qualified shifts: {r.qualifiedOccurrences}/{r.expectedOccurrences}</small>

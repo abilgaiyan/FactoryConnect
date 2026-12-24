@@ -69,6 +69,20 @@ export function HistoricalAvailabilityLossPanel({rows,from,through,autoStart,onA
     {!!attempt&&!current&&<p role="status">Loading availability loss…</p>}
     {current?.error&&<p role="alert">Availability loss unavailable: {current.error}</p>}
     {reports.length>0&&<>
+      <div className="range-chart-grid" aria-label="Availability loss reporting coverage">
+        {([["Group results",reports.length],["Fully qualified results",reports.filter(r=>r.qualifiedOccurrences===r.expectedOccurrences).length],["Results with loss ratio",reports.filter(r=>r.lossRatio!==null).length]] as const).map(([label,value])=><figure key={label} className="range-single-day"><figcaption>{label}</figcaption><strong>{value}</strong></figure>)}
+      </div>
+      <section aria-label="Machine time distribution">
+        <h3>Planned machine-time distribution</h3>
+        <p>Running and non-running planned time; not classified downtime.</p>
+        <div className="range-chart-grid">{reports.slice(page*10,(page+1)*10).map(r=><figure className="range-single-day" key={identity(r)}>
+          <figcaption>{level==="machines"?machines.get(identity(r)):level==="lines"?r.productionLineId:"Selected factory machines"} · {r.siteId}</figcaption>
+          <strong>{ratio(r.lossRatio)}</strong>
+          <small>Planned: {hours(r.plannedSeconds)} h · Running: {hours(r.runningSeconds)} h · Non-running: {hours(r.nonRunningPlannedSeconds)} h</small>
+          {r.lossRatio!==null&&<meter min={0} max={1} value={r.lossRatio} aria-label="Non-running share of planned time"/>}
+          <small>Qualified shifts: {r.qualifiedOccurrences}/{r.expectedOccurrences}</small>
+        </figure>)}</div>
+      </section>
       <div className="report-table-scroll"><table><caption>Availability loss comparison (machine-hours)</caption>
       <thead><tr><th>Group</th><th>Period</th><th>Coverage</th><th>Planned</th><th>Running</th><th>Non-running planned</th><th>Loss %</th></tr></thead>
       <tbody>{reports.slice(page*10,(page+1)*10).map(r=><tr key={identity(r)}>
