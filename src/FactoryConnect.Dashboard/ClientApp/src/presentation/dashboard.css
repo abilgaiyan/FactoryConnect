@@ -1,4 +1,12 @@
 /* Dashboard shell shared by every route. */
+
+/* Production-day coverage and provisional comparison. */
+.production-day-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; margin-block: 1rem; }
+.production-day-summary-card { display: grid; gap: .5rem; padding: .85rem; background: #f2f6f9; border: 1px solid #dce5eb; border-radius: .4rem; }
+.production-day-summary-card strong { font-size: 1.4rem; }
+.production-day-oee-comparison { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(8rem, 3fr) auto; gap: .75rem; align-items: center; padding: .65rem; margin-bottom: .5rem; background: #f2f6f9; border-radius: .4rem; }
+.production-day-oee-progress { width: 100%; accent-color: #17649a; }
+@media (max-width: 600px) { .production-day-oee-comparison { grid-template-columns: 1fr; gap: .35rem; } }
 html { color-scheme: light; }
 body { margin: 0; background: #f4f7fb; color: #172b3a; font: 16px/1.6 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 *, *::before, *::after { box-sizing: border-box; }

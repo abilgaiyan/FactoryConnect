@@ -230,3 +230,18 @@ test("daily OEE details preserve canonical reasons and offer evidence-based next
   assert.match(html, /Next action: Review production quantity evidence/);
   assert.match(html, /Next action: Review the reported component/);
 });
+
+test("coverage cards count reporting sources without treating missing OEE as zero", () => {
+  const machineId = "11111111-1111-1111-1111-111111111111";
+  const state = derive({ kind: "success", data: { items: [calculatedItem(machineId, "oee", "0")] } }, [
+    source(machineId, "Machine 1"),
+    source("22222222-2222-2222-2222-222222222222", "Machine 2"),
+  ]);
+  assert.equal(state.kind, "success");
+  const html = render(state.model);
+  assert.match(html, /Reporting sources<\/span><strong>2<\/strong>/);
+  assert.match(html, /Provisional OEE results<\/span><strong>1<\/strong>/);
+  assert.match(html, /Without calculated OEE<\/span><strong>1<\/strong>/);
+  assert.equal((html.match(/<progress /g) ?? []).length, 1);
+  assert.match(html, /No numeric daily projection/);
+});

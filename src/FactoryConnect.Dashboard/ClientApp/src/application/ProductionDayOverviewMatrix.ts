@@ -12,9 +12,21 @@ export interface ProductionDayOverviewMatrixProps {
 }
 
 export function ProductionDayOverviewMatrix({ model }: ProductionDayOverviewMatrixProps): ReactElement {
+  const machines = model.groups.flatMap(group => group.machines);
+  const calculated = machines.filter(machine => machine.metrics.oee.kind === "calculated").length;
+  const summary = [
+    ["Reporting sources", machines.length],
+    ["Provisional OEE results", calculated],
+    ["Without calculated OEE", machines.length - calculated],
+    ["Production groups", model.groups.length],
+  ] as const;
   return createElement(
     "div",
     { style: { overflowX: "auto" } },
+    createElement("section", { "aria-label": "Production-day reporting summary", className: "production-day-summary" },
+      ...summary.map(([label, value]) => createElement("div", { key: label, className: "production-day-summary-card" },
+        createElement("span", null, label), createElement("strong", null, String(value))))),
+    createElement("p", null, "Coverage counts are not aggregate OEE. Daily OEE remains provisional until required shift evidence is qualified."),
     ...model.groups.map((group) => createElement(
       "section",
       { key: JSON.stringify([group.groupName]) },
@@ -44,11 +56,11 @@ export function ProductionDayOverviewMatrix({ model }: ProductionDayOverviewMatr
           const valid = Number.isFinite(ratio) && ratio >= 0 && ratio <= 1;
           return createElement("div", {
             key: JSON.stringify([machine.processorId, machine.machineId]),
-            style: { display: "grid", gridTemplateColumns: "minmax(8rem, 1fr) minmax(8rem, 3fr) auto", gap: "0.75rem", alignItems: "center", marginBottom: "0.5rem" },
+            className: "production-day-oee-comparison",
           },
             createElement("span", null, machine.displayName),
             valid
-              ? createElement("progress", { max: 1, value: ratio, "aria-label": "Provisional OEE for " + machine.displayName, style: { width: "100%" } })
+              ? createElement("progress", { max: 1, value: ratio, "aria-label": "Provisional OEE for " + machine.displayName, className: "production-day-oee-progress" })
               : createElement("span", null, "No numeric daily projection"),
             createElement("span", null, valid && metric.kind === "calculated"
               ? formatCalculatedMetric(metric) + " (provisional)" : "—"));
