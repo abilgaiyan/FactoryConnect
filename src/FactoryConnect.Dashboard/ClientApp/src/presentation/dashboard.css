@@ -234,3 +234,14 @@ body { margin: 0; background: #f4f7fb; color: #172b3a; font: 16px/1.6 system-ui,
 .evidence-reason-card h4 { margin: 0; }
 .evidence-reason-card ul { margin-bottom: 0; }
 @media screen { .shift-report-management .unified-shift-results td:first-child { min-width: 7rem; } }
+
+.management-production-report progress { display: block; width: 100%; accent-color: #167b59; }
+.production-comparison-card { border: 1px solid #dbe3e9; border-radius: .5rem; padding: .75rem; margin-block: .5rem; }
+.production-total-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
+.production-total-grid dd { margin: 0; font-weight: 600; }
+.production-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; padding-block: .75rem; }
+.production-page-buttons { display: flex; flex-wrap: wrap; gap: .35rem; }
+.production-page-buttons button { min-width: 2.5rem; min-height: 2.5rem; padding: .35rem .65rem; border: 1px solid #cbd5e1; border-radius: .4rem; background: #fff; color: #155b8d; }
+.production-page-buttons button[aria-current="page"] { background: #155b8d; color: #fff; }
+.production-page-buttons button:disabled { opacity: .45; }
+.production-page-buttons button:focus-visible { outline: 2px solid #155b8d; outline-offset: 2px; }

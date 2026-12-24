@@ -1,3 +1,4 @@
+import { productionReason } from "./production-report-formatting.ts";
 import { useState } from "react";
 import { aggregateDailyProduction, type DailyProductionOccurrence } from "../application/daily-production-aggregation.ts";
 
@@ -26,9 +27,9 @@ export function ProductionComparisonGraphs({ rows }: { readonly rows: readonly C
     </select></label>
     <p>Selected occurrences only. Bars compare planned and accepted quantities on a common scale when units match.</p>
     {units.size > 1 && <p role="status">Mixed quantity units: common-scale bars unavailable.</p>}
-    {results.map(({key, label, result}) => <article key={key}>
+    {results.map(({key, label, result}) => <article className="production-comparison-card" key={key}>
       <h5>{label}</h5>
-      {result.state === "unavailable" ? <p>Unavailable: {result.reason}</p> : <dl>
+      {result.state === "unavailable" ? <p title={result.reason}>Unavailable: {productionReason(result.reason)}</p> : <dl>
         <dt>Planned</dt><dd>{result.planned} {result.quantityUnit}
           {units.size === 1 && <meter min={0} max={max} value={result.planned} aria-label={label + " planned production"} />}</dd>
         <dt>Accepted</dt><dd>{result.accepted} {result.quantityUnit}
