@@ -20,20 +20,14 @@ interface Line {
 }
 const metrics = ["availability", "performance", "quality", "oee"] as const;
 
-export function ProductionLineOeePanel({ sources, level = "line" }: { readonly sources: readonly Source[]; readonly level?: "line" | "factory" }) {
-  const heading = level === "factory" ? "Factory aggregate OEE" : "Production line aggregate OEE";
-  const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ attempt: number; key: string; level: "line" | "factory"; rows?: Line[]; error?: string }>();
-  const key = JSON.stringify(sources);
-  const eligible = sources.length > 0 && sources.length <= 100;
-  useEffect(() => {
-    if (!attempt || !eligible) return;
-    const controller = new AbortController();
-    void (async () => {
-      try {
+type Level = "factory" | "line";
+type Result = { rows?: Line[]; error?: string };
+
+async function loadAggregate(sources: readonly Source[], level: Level, controller: AbortController): Promise<Result> {
+  try {
         const response = await fetch("/api/reporting/v1/operational-metrics/" + (level === "factory" ? "factories" : "production-lines") + "/query", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sources: JSON.parse(key) }), signal: controller.signal,
+          body: JSON.stringify({ sources: sources }), signal: controller.signal,
         });
         if (!response.ok) throw new Error("Aggregate OEE request failed (" + response.status + ").");
         const rows: unknown = await response.json();
@@ -48,21 +42,50 @@ export function ProductionLineOeePanel({ sources, level = "line" }: { readonly s
           ((row.expectedOccurrences > 0 && row.qualifiedOccurrences === row.expectedOccurrences) || metrics.every(metric => row[metric] === null))))
           throw new Error("Invalid aggregate OEE response.");
         if (new Set(rows.map(row => JSON.stringify([row.siteId, row.businessDate, level === "line" ? row.productionLineId : null]))).size !== rows.length) throw new Error("Duplicate aggregate results.");
-        if (!controller.signal.aborted) setResult({ attempt, key, level, rows });
-      } catch (error) {
-        if (!controller.signal.aborted) setResult({ attempt, key, level, error: error instanceof Error ? error.message : "Aggregate OEE request failed." });
-      }
+    return { rows };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Aggregate OEE request failed." };
+  }
+}
+
+export function ProductionLineOeePanel({ factorySources, lineSources, active, refreshing = false }: {
+  readonly factorySources: readonly Source[];
+  readonly lineSources: readonly Source[];
+  readonly active: boolean;
+  readonly refreshing?: boolean;
+}) {
+  const key = JSON.stringify([factorySources, lineSources]);
+  const [result, setResult] = useState<{ key: string; factory?: Result; line?: Result }>();
+  const current = !refreshing && result?.key === key ? result : undefined;
+  const complete = !!current?.factory && !!current?.line;
+  useEffect(() => {
+    if (refreshing) { setResult(undefined); return; }
+    if (!active || complete) return;
+    const controller = new AbortController();
+    const [factory, line] = JSON.parse(key) as [Source[], Source[]];
+    const eligible = (sources: Source[]) => sources.length > 0 && sources.length <= 100;
+    void (async () => {
+      const factoryResult = eligible(factory) ? await loadAggregate(factory, "factory", controller) : {};
+      if (controller.signal.aborted) return;
+      setResult({ key, factory: factoryResult });
+      const lineResult = eligible(line) ? await loadAggregate(line, "line", controller) : {};
+      if (!controller.signal.aborted) setResult({ key, factory: factoryResult, line: lineResult });
     })();
     return () => controller.abort();
-  }, [attempt, key, level, eligible]);
-  const current = eligible && result?.attempt === attempt && result.key === key && result.level === level ? result : undefined;
+  }, [key, active, refreshing, complete]);
+  return <>
+    {factorySources.length > 0 && <AggregateResult level="factory" sources={factorySources} current={current?.factory} loading={active && !refreshing} />}
+    {lineSources.length > 0 && <AggregateResult level="line" sources={lineSources} current={current?.line} loading={active && !refreshing} />}
+  </>;
+}
+
+function AggregateResult({ level, sources, current, loading }: { level: Level; sources: readonly Source[]; current?: Result | undefined; loading: boolean }) {
+  const heading = level === "factory" ? "Factory aggregate OEE" : "Production line aggregate OEE";
   return <section aria-label={heading}>
     <h3>{heading}</h3>
     <p className="report-scope-note">Selected machines, all shifts for the production day. Not a verified complete {level === "factory" ? "factory" : "line"} inventory.</p>
-    <button type="button" disabled={!eligible || (!!attempt && !current)}
-      onClick={() => setAttempt(value => value + 1)}>{(attempt ? "Refresh " : "Load ") + level + " OEE"}</button>
     {sources.length > 100 && <p>Select at most 100 machines.</p>}
-    {eligible && !!attempt && !current && <p role="status">Loading {level} OEE…</p>}
+    {sources.length <= 100 && loading && !current && <p role="status">Loading {level} OEE…</p>}
     {current?.error && <p role="alert">{current.error}</p>}
     {current?.rows?.length === 0 && <p>No aggregate results available.</p>}
     {current?.rows?.map(row => <article className="aggregate-oee-card" key={JSON.stringify([row.siteId, row.businessDate, row.productionLineId])}>

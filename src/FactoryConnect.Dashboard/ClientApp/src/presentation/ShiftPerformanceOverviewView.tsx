@@ -11,14 +11,15 @@ import type {
   ShiftPerformanceShift,
 } from "./shift-performance-model.ts";
 import { metricEvidenceNextAction } from "../application/metric-evidence-next-action.ts";
-import { formatPresentedMetric } from "./shift-performance-view-formatting.ts";
+import { formatPresentedMetric, operationalEvidenceMessage } from "./shift-performance-view-formatting.ts";
 
 export interface ShiftPerformanceOverviewViewProps {
   readonly overview: ShiftPerformanceOverview;
   readonly showFilters?: boolean;
+  readonly refreshing?: boolean;
 }
 
-export function ShiftPerformanceOverviewView({ overview, showFilters = true }: ShiftPerformanceOverviewViewProps) {
+export function ShiftPerformanceOverviewView({ overview, showFilters = true, refreshing = false }: ShiftPerformanceOverviewViewProps) {
   const [activeSection, setActiveSection] = useState<"overview" | "production" | "oee" | "evidence">("overview");
   const [lineFilter, setLineFilter] = useState("");
   const [machineFilter, setMachineFilter] = useState("");
@@ -54,7 +55,7 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
         </select></label>
         <button type="button" onClick={() => { setLineFilter(""); setMachineFilter(""); setShiftFilter(""); }}>Reset filters</button>
       </div>}
-      {showFilters && <p id="shift-filter-scope" className="report-scope-note">Select one machine and shift occurrence for detailed KPI cards.</p>}
+      {showFilters && <p id="shift-filter-scope" className="report-scope-note">The shift filter includes every occurrence of the selected shift. Select one machine and shift occurrence for detailed KPI cards.</p>}
       <p className="report-scope-note">Each result represents one machine and shift interval. Aggregate OEE uses separately qualified evidence.</p>
       {showFilters && <nav className="report-section-nav" aria-label="Shift report sections">
         {([ ["overview", "Overview"], ["production", "Production"], ["oee", "OEE"], ["evidence", "Evidence"] ] as const).map(([id, label]) => (
@@ -65,12 +66,10 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
       {showFilters && selected.length > 0 && <ManagementProductionReport key={JSON.stringify([overview.productionDay, lineFilter, machineFilter, shiftFilter, selected.map(x => [machineKey(x.machine), x.shift.shift])])} occurrences={selected} />}
       </div>
       <div className="report-section-panel" data-report-section="oee" hidden={showFilters && activeSection !== "oee"}>
-      {showFilters && machines.some(machine => machine.shifts.length > 0) && <ProductionLineOeePanel level="factory"
-        key={JSON.stringify(["factory", overview.productionDay, machines.map(machine => [machineKey(machine), machine.siteId])])}
-        sources={machines.map(machine => ({ machineId: machine.machineId, processorId: machine.processorId, siteId: machine.siteId, businessDate: overview.productionDay }))} />}
-      {showFilters && lineMachines.some(machine => (!machineFilter || machineKey(machine) === machineFilter) && machine.shifts.length > 0) && <ProductionLineOeePanel key={JSON.stringify([overview.productionDay, lineFilter, machineFilter, machines.map(machineKey)])}
-        sources={lineMachines.filter(machine => !machineFilter || machineKey(machine) === machineFilter)
-          .map(machine => ({ machineId: machine.machineId, processorId: machine.processorId, siteId: machine.siteId, businessDate: overview.productionDay }))} />}
+      {showFilters && <ProductionLineOeePanel active={activeSection === "oee"} refreshing={refreshing}
+        factorySources={machines.some(machine => machine.shifts.length > 0) ? machines.map(machine => ({ machineId: machine.machineId, processorId: machine.processorId, siteId: machine.siteId, businessDate: overview.productionDay })) : []}
+        lineSources={lineMachines.some(machine => (!machineFilter || machineKey(machine) === machineFilter) && machine.shifts.length > 0) ? lineMachines.filter(machine => !machineFilter || machineKey(machine) === machineFilter)
+          .map(machine => ({ machineId: machine.machineId, processorId: machine.processorId, siteId: machine.siteId, businessDate: overview.productionDay })) : []} />}
       {showFilters && selected.length === 1 && <SupervisorDemoOee key={JSON.stringify([selected[0]!.machine.machineId, selected[0]!.shift.shift, selected[0]!.shift.sourceRevision])} machine={selected[0]!.machine} occurrence={selected[0]!.shift} />}
       {showFilters && selected.length !== 1 && <p className="report-scope-note">Select one machine and shift to view detailed OEE metrics.</p>}
       </div>
@@ -120,6 +119,17 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
                 <li key={reason}>{reason}: {count} shift occurrence(s)</li>)}</ul>
             : <p>No unresolved OEE evidence gaps reported for these shift occurrences.</p>;
         })()}
+      </details>}
+      {showFilters && selected.length > 0 && <details className="performance-evidence">
+        <summary>Detailed metric reason codes</summary>
+        {selected.map(({ machine, shift }) => {
+          const reasons = [shift.availability, shift.utilization, shift.performance, shift.quality, shift.oee]
+            .map(metric => ({ metric, text: performanceText(metric, shift) })).filter(({ text }) => text.evidence !== null);
+          return reasons.length > 0 && <section key={JSON.stringify([machineKey(machine), shift.shift])}>
+            <h4>{machine.displayName} · {shift.shift.shiftId} · {formatReportTimestamp(shift.shift.startsAtUtc)}</h4>
+            <ul>{reasons.map(({ metric, text }) => <li key={metric.metricKey}>{metricLabel(metric.metricKey)}: {text.primary} — {text.evidence}</li>)}</ul>
+          </section>;
+        })}
       </details>}
       </div>
       <div className="report-section-panel" data-report-section="overview" hidden={showFilters && activeSection !== "overview"}>
@@ -184,28 +194,28 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true }: S
       {overview.groups.length === 0
         ? <p>No configured machines.</p>
         : visibleGroups.map((group, index) => (
-          <ShiftPerformanceGroupView key={`${group.groupName ?? "ungrouped"}-${index}`} group={group} showHeading={overview.groups.length > 1} />
+          <ShiftPerformanceGroupView key={`${group.groupName ?? "ungrouped"}-${index}`} group={group} compactEvidence={showFilters} showHeading={overview.groups.length > 1} />
         ))}
       </div>
     </section>
   );
 }
 
-function ShiftPerformanceGroupView({ group, showHeading }: { readonly group: ShiftPerformanceGroup; readonly showHeading: boolean }) {
+function ShiftPerformanceGroupView({ group, showHeading, compactEvidence }: { readonly group: ShiftPerformanceGroup; readonly showHeading: boolean; readonly compactEvidence: boolean }) {
   return (
     <section aria-label={group.groupName ?? "Ungrouped machines"}>
       {showHeading && <h3>{group.groupName ?? "Ungrouped"}</h3>}
       {group.machines.map(machine => (
         <ShiftPerformanceMachineView
           key={machineKey(machine)}
-          machine={machine}
+          machine={machine} compactEvidence={compactEvidence}
         />
       ))}
     </section>
   );
 }
 
-function ShiftPerformanceMachineView({ machine }: { readonly machine: ShiftPerformanceMachine }) {
+function ShiftPerformanceMachineView({ machine, compactEvidence }: { readonly machine: ShiftPerformanceMachine; readonly compactEvidence: boolean }) {
   return (
     <section aria-label={machine.displayName}>
       <h4>{machine.displayName}</h4>
@@ -239,7 +249,7 @@ function ShiftPerformanceMachineView({ machine }: { readonly machine: ShiftPerfo
               {machine.shifts.map(shift => (
                 <ShiftOccurrenceView
                   key={`${shift.shift.shiftScheduleAssignmentId}\u0000${shift.shift.shiftId}\u0000${shift.shift.startsAtUtc}\u0000${shift.shift.endsAtUtc}`}
-                  shift={shift}
+                  shift={shift} compactEvidence={compactEvidence}
                 />
               ))}
             </tbody>
@@ -249,22 +259,24 @@ function ShiftPerformanceMachineView({ machine }: { readonly machine: ShiftPerfo
   );
 }
 
-function ShiftOccurrenceView({ shift }: { readonly shift: ShiftPerformanceShift }) {
+function ShiftOccurrenceView({ shift, compactEvidence }: { readonly shift: ShiftPerformanceShift; readonly compactEvidence: boolean }) {
   return (
     <tr>
       <th scope="row">{shift.shift.shiftId}</th>
       <td><time dateTime={shift.shift.startsAtUtc}>{formatReportTimestamp(shift.shift.startsAtUtc)}</time> – <time dateTime={shift.shift.endsAtUtc}>{formatReportTimestamp(shift.shift.endsAtUtc)}</time></td>
-      <PresentedMetricValue shift={shift} metric={shift.availability} />
-      <PresentedMetricValue shift={shift} metric={shift.utilization} />
-      <PresentedMetricValue shift={shift} metric={shift.performance} />
-      <PresentedMetricValue shift={shift} metric={shift.quality} />
-      <PresentedMetricValue shift={shift} metric={shift.oee} />
+      <PresentedMetricValue compactEvidence={compactEvidence} shift={shift} metric={shift.availability} />
+      <PresentedMetricValue compactEvidence={compactEvidence} shift={shift} metric={shift.utilization} />
+      <PresentedMetricValue compactEvidence={compactEvidence} shift={shift} metric={shift.performance} />
+      <PresentedMetricValue compactEvidence={compactEvidence} shift={shift} metric={shift.quality} />
+      <PresentedMetricValue compactEvidence={compactEvidence} shift={shift} metric={shift.oee} />
     </tr>
   );
 }
 
-function PresentedMetricValue({ metric, shift }: { readonly metric: PresentedMetric; readonly shift: ShiftPerformanceShift }) {
+function PresentedMetricValue({ metric, shift, compactEvidence }: { readonly metric: PresentedMetric; readonly shift: ShiftPerformanceShift; readonly compactEvidence: boolean }) {
   const text = performanceText(metric, shift);
+  const friendly = compactEvidence && !text.conflict && (metric.state === "unavailable" || metric.state === "insufficient-evidence")
+    ? operationalEvidenceMessage(metric.reasonCode, metric.reasonOperandName) : null;
   const missingLabel = metric.state === "missing" ? `${metricLabel(metric.metricKey)} missing` : undefined;
 
   return (
@@ -272,7 +284,7 @@ function PresentedMetricValue({ metric, shift }: { readonly metric: PresentedMet
       {metric.state === "unavailable" || metric.state === "insufficient-evidence"
         ? <strong>{text.primary}</strong>
         : text.primary}
-      {text.evidence === null ? null : <span> — {text.evidence}</span>}
+      {text.evidence === null ? null : friendly ? <span title={text.evidence}> — {friendly}</span> : <span> — {text.evidence}</span>}
     </td>
   );
 }

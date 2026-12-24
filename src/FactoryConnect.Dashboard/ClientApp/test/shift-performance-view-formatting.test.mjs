@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatPresentedMetric } from "../src/presentation/shift-performance-view-formatting.ts";
+import { formatPresentedMetric, operationalEvidenceMessage } from "../src/presentation/shift-performance-view-formatting.ts";
 
 function identity(metricKey) {
   return { metricKey, version: "1.0" };
@@ -78,4 +78,13 @@ test("compact ratio display rounds decimal text without clamping or mutating evi
     assert.equal(formatPresentedMetric(metric).primary, expected);
     assert.equal(metric.value, value);
   }
+});
+
+test("operational evidence messages translate exact known combinations only", () => {
+  assert.equal(operationalEvidenceMessage("MissingReferenceTime", "IdealProductionDuration"), "Ideal production time unavailable");
+  assert.equal(operationalEvidenceMessage("MissingOperand", "GoodQuantity"), "Good quantity unavailable");
+  assert.equal(operationalEvidenceMessage("DependencyInsufficientEvidence", "Performance"), "Performance unavailable");
+  assert.equal(operationalEvidenceMessage("ResultOutsideDomain", null), "Result outside valid range");
+  assert.equal(operationalEvidenceMessage("MissingOperand", "Unknown"), null);
+  assert.equal(operationalEvidenceMessage("Unknown", "GoodQuantity"), null);
 });
