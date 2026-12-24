@@ -1,3 +1,4 @@
+import "./presentation/production-day-sections.css";
 import { lazy, Suspense } from "react";
 import { CommissioningPage } from "./presentation/CommissioningPage.tsx";
 import { overviewReturn } from "./routing/overview-return.ts";
@@ -361,8 +362,8 @@ function ProductionDayOverviewVertical({
         productionDay={productionDay}
         overview={overview}
         onProductionDayChange={onProductionDayChange}
+        qualification={<ProductionDayShiftQualification productionDay={productionDay} sources={runtime.configuration.sources} />}
       />
-      <ProductionDayShiftQualification productionDay={productionDay} sources={runtime.configuration.sources} />
     </>
   );
 }

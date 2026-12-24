@@ -1,0 +1,8 @@
+#main-content .production-day-sections .report-section-nav { display: flex; flex-wrap: wrap; gap: .5rem; padding: .75rem 0; border-bottom: 1px solid #dce4eb; margin-bottom: 1rem; }
+#main-content .production-day-sections .report-section-nav button[aria-pressed="false"] { background: #eef3f8; color: #183b56; border-color: #c5d3e0; }
+#main-content .production-day-sections .report-section-nav button[aria-pressed="true"] { background: #155b91; color: white; }
+.production-day-sections .report-section-panel[hidden] { display: none !important; }
+@media print {
+  .production-day-sections .report-section-nav { display: none !important; }
+  .production-day-sections .report-section-panel[hidden] { display: block !important; }
+}

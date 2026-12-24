@@ -9,9 +9,10 @@ import type {
 
 export interface ProductionDayOverviewMatrixProps {
   readonly model: ProductionDayOverviewModel;
+  readonly includeDetails?: boolean;
 }
 
-export function ProductionDayOverviewMatrix({ model }: ProductionDayOverviewMatrixProps): ReactElement {
+export function ProductionDayOverviewMatrix({ model, includeDetails = true }: ProductionDayOverviewMatrixProps): ReactElement {
   const machines = model.groups.flatMap(group => group.machines);
   const calculated = machines.filter(machine => machine.metrics.oee.kind === "calculated").length;
   const summary = [
@@ -109,9 +110,9 @@ export function ProductionDayOverviewMatrix({ model }: ProductionDayOverviewMatr
                 metricCell(machine.metrics.quality),
                 metricCell(machine.metrics.oee),
               ),
-              createElement("tr", { key: `${key}:details`, className: "oee-explanation-row" },
+              ...(includeDetails ? [createElement("tr", { key: `${key}:details`, className: "oee-explanation-row" },
                 createElement("td", { colSpan: 6, style: { padding: "0.75rem 1rem" } },
-                  createElement(OeeExplanation, { machine, productionDay: model.productionDay }))),
+                  createElement(OeeExplanation, { machine, productionDay: model.productionDay })))] : []),
             ];
           }),
         ),
@@ -174,4 +175,13 @@ function friendlyReason(code: string | null, operand: string | null): string | n
   if (code === "MissingOperand" && operand === "GoodQuantity") return "Good quantity unavailable";
   if (code === "DependencyInsufficientEvidence" && operand === "Performance") return "Performance evidence unavailable";
   return null;
+}
+
+export function ProductionDayEvidence({ model }: { readonly model: ProductionDayOverviewModel }): ReactElement {
+  return createElement("div", null,
+    createElement("h2", null, "Calculation details and evidence"),
+    ...model.groups.flatMap(group => group.machines.map(machine =>
+      createElement("section", { key: JSON.stringify([machine.processorId, machine.machineId]) },
+        createElement("h3", null, machine.displayName),
+        createElement(OeeExplanation, { machine, productionDay: model.productionDay })))));
 }

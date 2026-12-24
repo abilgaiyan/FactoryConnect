@@ -151,3 +151,34 @@ test("multiple report groups retain distinct labels", () => {
   assert.match(html, /<h2>Line 1<\/h2>/);
   assert.match(html, /<h2>Line 2<\/h2>/);
 });
+
+
+test("production day sections retain qualification state and separate evidence from overview", async () => {
+  const { mountInDom } = await import("./dom-test-harness.mjs");
+  let refreshes = 0;
+  function Qualification() {
+    const [count, setCount] = React.useState(0);
+    return React.createElement("button", { onClick: () => setCount(count + 1) }, `Qualification result ${count}`);
+  }
+  const h = await mountInDom(React.createElement(ProductionDayOverviewSurface, {
+    productionDay, overview: binding({ kind: "success", model: successModel() }, { refresh: async () => { refreshes++; } }),
+    onProductionDayChange() {}, qualification: React.createElement(Qualification),
+  }));
+  try {
+    const panel = name => h.container.querySelector(`[aria-label="Production day ${name}"]`);
+    const button = name => [...h.container.querySelectorAll("button")].find(b => b.textContent === name);
+    assert.equal(panel("overview").hidden, false);
+    assert.equal(panel("qualification").hidden, true);
+    assert.equal(panel("evidence").hidden, true);
+    assert.doesNotMatch(panel("overview").textContent, /OEE Calculation Details/);
+    assert.match(panel("evidence").textContent, /OEE Calculation Details/);
+    await h.click(button("Qualification"));
+    await h.click(button("Qualification result 0"));
+    await h.click(button("Evidence"));
+    assert.equal(panel("evidence").hidden, false);
+    await h.click(button("Qualification"));
+    assert.equal(panel("qualification").hidden, false);
+    assert.ok(button("Qualification result 1"));
+    assert.equal(refreshes, 0);
+  } finally { await h.dispose(); }
+});
