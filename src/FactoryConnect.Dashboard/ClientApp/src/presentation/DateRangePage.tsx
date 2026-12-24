@@ -44,16 +44,27 @@ export function DateRangePage({ runtime }: {
     }
     const sections = ['Overview', 'OEE', 'Production', 'Quality', 'Downtime', 'Evidence'] as const;
     const [section, setSection] = useState<(typeof sections)[number]>('Overview');
+    type AutoTask = 'combined' | 'weighted' | 'production' | 'quality' | 'loss' | 'downtime';
+    const [auto, setAuto] = useState<{running: AutoTask | null; done: AutoTask[]}>({running:null,done:[]});
     const [trendFocus, setTrendFocus] = useState<'oee' | 'all'>('oee');
     const [state, setState] = useState<{
         kind: 'idle' | 'loading' | 'success' | 'failure';
         rows?: RangeRow[];
         error?: string;
     }>({ kind: 'idle' });
+    useEffect(() => {
+        if (state.kind !== 'success' || auto.running) return;
+        const tasks: AutoTask[] = section === 'OEE' ? ['combined','weighted'] : section === 'Production' ? ['production'] : section === 'Quality' ? ['quality'] : section === 'Downtime' ? ['loss','downtime'] : [];
+        const next = tasks.find(task => !auto.done.includes(task));
+        if (next) setAuto(old => old.running ? old : {...old,running:next});
+    }, [state.kind, section, auto]);
+    function autoProps(task: AutoTask) {
+        return {autoStart:auto.running === task,onAutoSettled:() => setAuto(old => old.running === task ? {running:null,done:[...old.done,task]} : old)};
+    }
     const active = useRef<AbortController | undefined>(undefined);
     const generation = useRef(0);
     useEffect(() => () => { ++generation.current; active.current?.abort(); }, []);
-    function invalidate() { ++generation.current; active.current?.abort(); setState({ kind: 'idle' }); setSection('Overview'); }
+    function invalidate() { ++generation.current; active.current?.abort(); setState({ kind: 'idle' }); setAuto({running:null,done:[]}); setSection('Overview'); }
     function selectPeriod(period: "week" | "month") {
         const range = reportPeriod(defaultDate, period);
         invalidate(); setFrom(range.from); setThrough(range.through);
@@ -64,6 +75,7 @@ export function DateRangePage({ runtime }: {
         active.current = controller;
         const own = ++generation.current;
         setSection('Overview');
+        setAuto({running:null,done:[]});
         setState({ kind: 'loading' });
         try {
             const sources = visibleSources.filter(s => machines.includes(s.machineId.toLowerCase()));
@@ -126,10 +138,10 @@ export function DateRangePage({ runtime }: {
         <p className="report-scope-note">Coverage counts are not aggregate OEE or production totals.</p>
         <HistoricalOeeComparison rows={rows} from={from} through={through}/>
       </section>
-      <section className="report-section-panel" aria-label="Range OEE" hidden={section !== 'OEE'}><HistoricalOeePanel rows={rows} from={from} through={through}/></section>
-      <section className="report-section-panel" aria-label="Range production" hidden={section !== 'Production'}><HistoricalProductionPanel rows={rows} from={from} through={through} client={runtime.reportingClient}/></section>
-      <section className="report-section-panel" aria-label="Range quality" hidden={section !== 'Quality'}><HistoricalQualityPanel rows={rows} from={from} through={through}/></section>
-      <section className="report-section-panel" aria-label="Range downtime" hidden={section !== 'Downtime'}><HistoricalAvailabilityLossPanel rows={rows} from={from} through={through}/><HistoricalDowntimePanel rows={rows} from={from} through={through}/></section>
+      <section className="report-section-panel" aria-label="Range OEE" hidden={section !== 'OEE'}><HistoricalOeePanel combinedAuto={autoProps('combined')} weightedAuto={autoProps('weighted')} rows={rows} from={from} through={through}/></section>
+      <section className="report-section-panel" aria-label="Range production" hidden={section !== 'Production'}><HistoricalProductionPanel {...autoProps('production')} rows={rows} from={from} through={through} client={runtime.reportingClient}/></section>
+      <section className="report-section-panel" aria-label="Range quality" hidden={section !== 'Quality'}><HistoricalQualityPanel {...autoProps('quality')} rows={rows} from={from} through={through}/></section>
+      <section className="report-section-panel" aria-label="Range downtime" hidden={section !== 'Downtime'}><HistoricalAvailabilityLossPanel {...autoProps('loss')} rows={rows} from={from} through={through}/><HistoricalDowntimePanel {...autoProps('downtime')} rows={rows} from={from} through={through}/></section>
     </>}
     <div className="report-section-panel" hidden={section !== 'Overview'}>
     {series.size > 0 && <label>Trend charts <select aria-label="Trend chart focus" value={trendFocus} onChange={e => setTrendFocus(e.target.value as 'oee' | 'all')}><option value="oee">OEE only</option><option value="all">All metrics</option></select></label>}

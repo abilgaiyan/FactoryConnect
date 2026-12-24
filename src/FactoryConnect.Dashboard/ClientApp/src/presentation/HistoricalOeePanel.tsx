@@ -1,3 +1,4 @@
+import { useReportAutoLoad, type ReportAutoLoad } from "./use-report-auto-load.ts";
 import { useEffect, useState } from "react";
 import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
 
@@ -24,11 +25,11 @@ function validBlockers(value: unknown, count: number, matches: (b: CompletionBlo
 type Report = { siteId: string; from: string; through: string; expectedOccurrences: number;
   qualifiedOccurrences: number; availability: number | null; performance: number | null;
   quality: number | null; oee: number | null; scope: string; blockers?: CompletionBlocker[] | null };
-export function HistoricalOeePanel({ rows, from, through }: { rows: readonly RangeRow[]; from: string; through: string }) {
-  return <><SelectedWeightedOee rows={rows} from={from} through={through}/><HistoricalSiteOee rows={rows} from={from} through={through}/></>;
+export function HistoricalOeePanel({ rows, from, through, combinedAuto, weightedAuto }: { rows: readonly RangeRow[]; from: string; through: string; combinedAuto?: ReportAutoLoad; weightedAuto?: ReportAutoLoad }) {
+  return <><SelectedWeightedOee {...combinedAuto} rows={rows} from={from} through={through}/><HistoricalSiteOee {...weightedAuto} rows={rows} from={from} through={through}/></>;
 }
 
-function HistoricalSiteOee({ rows, from, through }: { rows: readonly RangeRow[]; from: string; through: string }) {
+function HistoricalSiteOee({ rows, from, through, autoStart, onAutoSettled }: { rows: readonly RangeRow[]; from: string; through: string } & ReportAutoLoad) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{ attempt: number; key: string; reports?: Report[]; error?: string }>();
   const key = JSON.stringify([from, through, rows.map(r => ({machineId:r.source.machineId,
@@ -66,6 +67,7 @@ function HistoricalSiteOee({ rows, from, through }: { rows: readonly RangeRow[];
     return () => controller.abort();
   }, [attempt, eligible, key]);
   const current = eligible && state?.attempt === attempt && state.key === key ? state : undefined;
+  useReportAutoLoad(autoStart, eligible, attempt, !!current, () => setAttempt(n => n + 1), onAutoSettled);
   return <section aria-label="Historical weighted OEE">
     <h2>Weighted period OEE — selected machines</h2>
     <p>Calculated from qualified shift operands, not averages of daily percentages. Daily trends and period totals are separate reads.</p>
@@ -83,7 +85,7 @@ function HistoricalSiteOee({ rows, from, through }: { rows: readonly RangeRow[];
   </section>;
 }
 
-function SelectedWeightedOee({ rows, from, through }: { rows: readonly RangeRow[]; from: string; through: string }) {
+function SelectedWeightedOee({ rows, from, through, autoStart, onAutoSettled }: { rows: readonly RangeRow[]; from: string; through: string } & ReportAutoLoad) {
   const [attempt, setAttempt] = useState(0);
   const [completion, setCompletion] = useState(false);
   const [state, setState] = useState<{ attempt: number; key: string; report?: Omit<Report,"siteId">; error?: string }>();
@@ -124,6 +126,7 @@ function SelectedWeightedOee({ rows, from, through }: { rows: readonly RangeRow[
     return () => controller.abort();
   }, [attempt,activeEligible,key,completion]);
   const current = activeEligible && state?.attempt === attempt && state.key === key ? state : undefined;
+  useReportAutoLoad(autoStart, eligible, attempt, !!current, () => setAttempt(n => n + 1), onAutoSettled);
   const r = current?.report;
   return <section aria-label="Combined weighted OEE">
     <h2>Combined weighted OEE — selected machines</h2>

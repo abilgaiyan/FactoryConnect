@@ -1,10 +1,11 @@
+import { useReportAutoLoad, type ReportAutoLoad } from "./use-report-auto-load.ts";
 import { useEffect, useState } from "react";
 import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
 
 type Level = "machines" | "lines" | "factories";
 import { exportDowntimeCsv, type DowntimeReport as Report } from "../application/downtime-csv-export.ts";
 const key = (site:string,id:string|null) => JSON.stringify([site,id]);
-export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly RangeRow[];from:string;through:string}) {
+export function HistoricalDowntimePanel({rows,from,through,autoStart,onAutoSettled}: {rows:readonly RangeRow[];from:string;through:string} & ReportAutoLoad) {
   const [level,setLevel] = useState<Level>("machines");
   const [daily,setDaily] = useState(false);
   const [attempt,setAttempt] = useState(0);
@@ -61,16 +62,17 @@ export function HistoricalDowntimePanel({rows,from,through}: {rows:readonly Rang
     return ()=>controller.abort();
   },[attempt,level,eligible,rows,from,through,daily]);
   const current=eligible&&state?.attempt===attempt&&state.level===level&&state.rows===rows&&state.from===from&&state.through===through&&state.daily===daily?state:undefined;
+  useReportAutoLoad(autoStart, eligible, attempt, !!current, () => setAttempt(n => n + 1), onAutoSettled);
   const reports=current?.reports??[];
   const lossScale=Math.max(1,...reports.map(r=>r.totalSeconds??0));
   const hours=(v:number|null)=>v===null?"Unavailable":(v/3600).toFixed(2);
   return <section aria-label="Historical downtime Pareto">
     <h2>Downtime Pareto — selected machine-hours</h2>
     <p>Approved reasons are current; historical loss durations follow published evidence. Unclassified loss is shown separately. Factory totals cover selected machines only.</p>
-    <label>Downtime reporting level <select value={level} onChange={e=>{setLevel(e.target.value as Level);setAttempt(0);setState(undefined);setPage(0);}}>
+    <label>Downtime reporting level <select disabled={!!autoStart && !!attempt && !current} value={level} onChange={e=>{setLevel(e.target.value as Level);setAttempt(0);setState(undefined);setPage(0);}}>
       <option value="machines">Machine</option><option value="lines">Production line</option><option value="factories">Factory</option>
     </select></label>
-    <label>Period detail <select value={daily?"daily":"total"} onChange={e=>{setDaily(e.target.value==="daily");setAttempt(0);setState(undefined);setPage(0);}}><option value="total">Selected period</option><option value="daily">Daily trend</option></select></label>
+    <label>Period detail <select disabled={!!autoStart && !!attempt && !current} value={daily?"daily":"total"} onChange={e=>{setDaily(e.target.value==="daily");setAttempt(0);setState(undefined);setPage(0);}}><option value="total">Selected period</option><option value="daily">Daily trend</option></select></label>
     {!eligible&&<p>Select at most 31 days and 100 machines.</p>}
     <button type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh downtime":"Load downtime"}</button>
     {reports.length>0&&<button type="button" onClick={()=>{

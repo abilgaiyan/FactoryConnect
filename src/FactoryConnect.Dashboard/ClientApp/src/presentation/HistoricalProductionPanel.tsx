@@ -1,3 +1,4 @@
+import { useReportAutoLoad, type ReportAutoLoad } from "./use-report-auto-load.ts";
 import { useEffect, useState } from "react";
 import { readHistoricalProduction } from "../application/historical-production-reader.ts";
 import type { HistoricalProductionDisplayResult } from "../application/historical-production-presentation.ts";
@@ -34,9 +35,9 @@ function downloadProductionCsv(csv:string,name:string) {
   document.body.appendChild(link);
   try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),0);}
 }
-export function HistoricalProductionPanel({rows,from,through,client}: {
+export function HistoricalProductionPanel({rows,from,through,client,autoStart,onAutoSettled}: {
   rows:readonly RangeRow[]; from:string; through:string; client:ReportingClient;
-}) {
+} & ReportAutoLoad) {
   const sources = [...new Map(rows.map(r=>[JSON.stringify([r.source.machineId,r.source.processorId,r.source.siteId]),r.source])).values()];
   const eligible = sources.length > 0 && sources.length <= 100 && selectedDays(from,through).length <= 31 && sources.length * selectedDays(from,through).length <= 300 &&
     new Set(sources.map(s=>s.machineId.toLowerCase())).size === sources.length;
@@ -52,6 +53,7 @@ export function HistoricalProductionPanel({rows,from,through,client}: {
     return ()=>controller.abort();
   },[attempt,key,client,eligible]);
   const current = eligible && state?.attempt===attempt && state.key===key?state:undefined;
+  useReportAutoLoad(autoStart, eligible, attempt, !!current, () => setAttempt(n => n + 1), onAutoSettled);
   const report = current?.report;
   const calculated = report?.daily.flatMap(d=>d.result.state==="calculated"?[d.result]:[])??[];
   const comparable = calculated.length>0 && new Set(calculated.map(d=>d.quantityUnit)).size===1;

@@ -1,3 +1,4 @@
+import { useReportAutoLoad, type ReportAutoLoad } from "./use-report-auto-load.ts";
 import { useEffect, useState } from "react";
 import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
 
@@ -17,7 +18,7 @@ export function exportQualityCsv(reports:readonly Report[]):string {
 }
 const identity = (site:string,machine:string) => JSON.stringify([site,machine.toLowerCase()]);
 const fields = ["totalQuantity","goodQuantity","rejectedQuantity","quality","rejectionRate"] as const;
-export function HistoricalQualityPanel({rows,from,through}: {rows:readonly RangeRow[];from:string;through:string}) {
+export function HistoricalQualityPanel({rows,from,through,autoStart,onAutoSettled}: {rows:readonly RangeRow[];from:string;through:string} & ReportAutoLoad) {
   const [attempt,setAttempt] = useState(0);
   const [page,setPage] = useState(0);
   const [metric,setMetric] = useState<"quality"|"rejectionRate"|"rejectedQuantity">("rejectionRate");
@@ -58,6 +59,7 @@ export function HistoricalQualityPanel({rows,from,through}: {rows:readonly Range
     return ()=>controller.abort();
   },[attempt,eligible,rows,from,through]);
   const current=eligible&&state?.attempt===attempt&&state.rows===rows&&state.from===from&&state.through===through?state:undefined;
+  useReportAutoLoad(autoStart, eligible, attempt, !!current, () => setAttempt(n => n + 1), onAutoSettled);
   const reports=current?.reports??[];
   const currentPage=Math.min(page,Math.max(0,Math.ceil(reports.length/10)-1));
   const count=(v:number|null)=>v===null?"Unavailable":v.toLocaleString(undefined,{maximumFractionDigits:8});

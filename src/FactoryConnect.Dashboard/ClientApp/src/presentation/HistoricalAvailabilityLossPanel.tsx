@@ -1,3 +1,4 @@
+import { useReportAutoLoad, type ReportAutoLoad } from "./use-report-auto-load.ts";
 import { useEffect, useState } from "react";
 import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
 
@@ -8,7 +9,7 @@ type Report = {siteId:string; machineId:string|null; productionLineId:string|nul
   durationUnit:string; scope:string};
 const key = (site:string,id:string|null) => JSON.stringify([site,id]);
 const fields = ["plannedSeconds","runningSeconds","nonRunningPlannedSeconds","lossRatio"] as const;
-export function HistoricalAvailabilityLossPanel({rows,from,through}: {rows:readonly RangeRow[];from:string;through:string}) {
+export function HistoricalAvailabilityLossPanel({rows,from,through,autoStart,onAutoSettled}: {rows:readonly RangeRow[];from:string;through:string} & ReportAutoLoad) {
   const [level,setLevel] = useState<Level>("machines");
   const [attempt,setAttempt] = useState(0);
   const [page,setPage] = useState(0);
@@ -52,13 +53,14 @@ export function HistoricalAvailabilityLossPanel({rows,from,through}: {rows:reado
     return ()=>controller.abort();
   },[attempt,level,eligible,rows,from,through]);
   const current=state?.attempt===attempt&&state.level===level?state:undefined;
+  useReportAutoLoad(autoStart, eligible, attempt, !!current, () => setAttempt(n => n + 1), onAutoSettled);
   const reports=current?.reports??[];
   const hours=(v:number|null)=>v===null?"Unavailable":(v/3600).toFixed(2);
   const ratio=(v:number|null)=>v===null?"Unavailable":(v*100).toFixed(2)+"%";
   return <section aria-label="Historical availability loss">
     <h2>Availability loss — selected machine-hours</h2>
     <p>Non-running planned time is not classified downtime. Factory totals cover selected machines only. Line dates reflect roster membership.</p>
-    <label>Loss reporting level <select value={level} onChange={e=>{setLevel(e.target.value as Level);setAttempt(0);setState(undefined);setPage(0);}}>
+    <label>Loss reporting level <select disabled={!!autoStart && !!attempt && !current} value={level} onChange={e=>{setLevel(e.target.value as Level);setAttempt(0);setState(undefined);setPage(0);}}>
       <option value="machines">Machine</option><option value="lines">Production line</option><option value="factories">Factory</option>
     </select></label>
     {!eligible&&<p>Select at most 31 days and 100 machines.</p>}

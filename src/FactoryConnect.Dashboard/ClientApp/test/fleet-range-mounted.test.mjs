@@ -68,7 +68,10 @@ test('range route renders separate sources, exact decimal/revision, missing days
     assert.equal(evidencePanel.hidden, false);
     assert.match(evidencePanel.textContent, /18446744073709551615/);
     assert.equal(weighted.closest('.report-section-panel').hidden, true);
-    await h.click([...nav.querySelectorAll('button')].find(b => b.textContent === 'OEE'));
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({ok:false,status:409});
+    try { await h.click([...nav.querySelectorAll('button')].find(b => b.textContent === 'OEE')); }
+    finally { globalThis.fetch = originalFetch; }
     assert.equal(weighted.closest('.report-section-panel').hidden, false);
     assert.equal(h.document.querySelector('[aria-label="Historical weighted OEE"]'), weighted);
     await h.click([...nav.querySelectorAll('button')].find(b => b.textContent === 'Overview'));
@@ -632,4 +635,45 @@ test('single-day trends show qualified ratios compactly without plotting missing
     assert.match(h.document.querySelector('[aria-label="Range overview"]').parentElement.textContent, /375%/);
     assert.ok(h.document.querySelector('.range-trend-empty'));
     assert.equal(h.document.querySelectorAll('.range-trend-source svg').length, 0);
+});
+
+
+test('range automatically loads reports sequentially and reuses settled attempts until selection changes', async t => {
+    const h = await mountInDom(React.createElement(App, {runtime: runtime()}), 'http://factory-dashboard/reports/range');
+    t.after(() => h.dispose());
+    const originalFetch = globalThis.fetch;
+    const calls = [];
+    globalThis.fetch = (url, options) => new Promise(resolve => calls.push({url, options, resolve}));
+    try {
+        const inputs = h.document.querySelectorAll('input[type=date]');
+        await h.changeInput(inputs[0], '2026-10-09');
+        await h.changeInput(inputs[1], '2026-10-09');
+        await h.submit(inputs[0].form);
+        const tab = name => h.click([...h.document.querySelector('[aria-label="Date-range report sections"]').querySelectorAll('button')].find(b => b.textContent === name));
+        assert.equal(calls.length, 0);
+        await tab('OEE');
+        assert.equal(calls.length, 1);
+        assert.match(calls[0].url, /historical-selected\/query$/);
+        await act(async () => calls[0].resolve({ok:false,status:409}));
+        assert.equal(calls.length, 2);
+        assert.match(calls[1].url, /historical-factories\/query$/);
+        await tab('Quality');
+        assert.equal(calls.length, 2);
+        await act(async () => calls[1].resolve({ok:false,status:409}));
+        assert.equal(calls.length, 3);
+        assert.match(calls[2].url, /historical-machine-quality\/query$/);
+        await act(async () => calls[2].resolve({ok:false,status:409}));
+        await tab('OEE'); await tab('Quality');
+        assert.equal(calls.length, 3);
+        await tab('Downtime');
+        assert.match(calls[3].url, /availability-loss\/query$/);
+        await act(async () => calls[3].resolve({ok:false,status:409}));
+        assert.match(calls[4].url, /downtime\/query$/);
+        await h.changeInput(inputs[1], '2026-10-10');
+        assert.equal(calls[4].options.signal.aborted, true);
+        await h.submit(inputs[0].form);
+        await tab('Quality');
+        assert.equal(calls.length, 6);
+        await act(async () => calls[5].resolve({ok:false,status:409}));
+    } finally { globalThis.fetch = originalFetch; }
 });
