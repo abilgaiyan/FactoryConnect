@@ -61,6 +61,19 @@ test('range route renders separate sources, exact decimal/revision, missing days
     });
     assert.equal(h.document.querySelectorAll('circle').length, 2);
     assert.ok([...h.document.querySelectorAll('polyline')].every(x => x.getAttribute('points').split(' ').length === 1));
+    const nav = h.document.querySelector('[aria-label="Date-range report sections"]');
+    const evidencePanel = h.document.querySelector('[aria-label="Range evidence"]');
+    assert.equal(evidencePanel.hidden, true);
+    await h.click([...nav.querySelectorAll('button')].find(b => b.textContent === 'Evidence'));
+    assert.equal(evidencePanel.hidden, false);
+    assert.match(evidencePanel.textContent, /18446744073709551615/);
+    assert.equal(weighted.closest('.report-section-panel').hidden, true);
+    await h.click([...nav.querySelectorAll('button')].find(b => b.textContent === 'OEE'));
+    assert.equal(weighted.closest('.report-section-panel').hidden, false);
+    assert.equal(h.document.querySelector('[aria-label="Historical weighted OEE"]'), weighted);
+    await h.click([...nav.querySelectorAll('button')].find(b => b.textContent === 'Overview'));
+    assert.equal(focus.value, 'all');
+
 });
 test('failed range renders request failure and no absence rows or graph', async (t) => {
     const r = runtime();

@@ -42,6 +42,8 @@ export function DateRangePage({ runtime }: {
         setScope(next);
         setMachines([...new Set(scopedSources(next).map(source => source.machineId.toLowerCase()))]);
     }
+    const sections = ['Overview', 'OEE', 'Production', 'Quality', 'Downtime', 'Evidence'] as const;
+    const [section, setSection] = useState<(typeof sections)[number]>('Overview');
     const [trendFocus, setTrendFocus] = useState<'oee' | 'all'>('oee');
     const [state, setState] = useState<{
         kind: 'idle' | 'loading' | 'success' | 'failure';
@@ -51,7 +53,7 @@ export function DateRangePage({ runtime }: {
     const active = useRef<AbortController | undefined>(undefined);
     const generation = useRef(0);
     useEffect(() => () => { ++generation.current; active.current?.abort(); }, []);
-    function invalidate() { ++generation.current; active.current?.abort(); setState({ kind: 'idle' }); }
+    function invalidate() { ++generation.current; active.current?.abort(); setState({ kind: 'idle' }); setSection('Overview'); }
     function selectPeriod(period: "week" | "month") {
         const range = reportPeriod(defaultDate, period);
         invalidate(); setFrom(range.from); setThrough(range.through);
@@ -61,6 +63,7 @@ export function DateRangePage({ runtime }: {
         const controller = new AbortController();
         active.current = controller;
         const own = ++generation.current;
+        setSection('Overview');
         setState({ kind: 'loading' });
         try {
             const sources = visibleSources.filter(s => machines.includes(s.machineId.toLowerCase()));
@@ -98,7 +101,7 @@ export function DateRangePage({ runtime }: {
         values.push(row);
         series.set(key, values);
     }
-    return <section className="fleet-range"><h1>Date-range results and trends</h1><p>Ongoing day: Undetermined — calendar provenance unavailable. Weighted period totals are available separately for qualified shift evidence.</p>
+    return <section className="fleet-range date-range-dashboard"><h1>Date-range results and trends</h1><p>Ongoing day: Undetermined — calendar provenance unavailable. Weighted period totals are available separately for qualified shift evidence.</p>
     <p>Selection limit: {maximumRangeDays} inclusive days and {maximumSourceDays} reporting-source/day combinations. Each configured processor counts as a reporting source.</p>
     <div aria-label="Reporting period presets"><button type="button" onClick={() => selectPeriod("week")}>This calendar week</button> <button type="button" onClick={() => selectPeriod("month")}>This calendar month</button><p>Presets select civil dates only (Monday–Sunday for weeks). Edit dates for a custom period; existing source/day limits apply.</p></div>
     <form onSubmit={e => { e.preventDefault(); void submit(); }}><label>From <input type="date" required value={from} onChange={e => { invalidate(); setFrom(e.target.value); }}/></label>
@@ -116,13 +119,19 @@ export function DateRangePage({ runtime }: {
     <fieldset><legend>Machines</legend>{[...new Set(visibleSources.map(s => s.machineId.toLowerCase()))].map(id => <label key={id}><input type="checkbox" checked={machines.includes(id)} onChange={e => { invalidate(); setMachines(old => e.target.checked ? [...old, id] : old.filter(x => x !== id)); }}/>{visibleSources.find(s => s.machineId.toLowerCase() === id)?.displayName ?? id}</label>)}</fieldset>
     <button type="submit">Load range</button></form>
     {state.kind === 'loading' && <p role="status">Loading all selected reporting pages…</p>}{state.kind === 'failure' && <p role="alert">Request failed: {state.error}. Presence or absence has not been established for this selection.</p>}
-    {state.kind === 'success' && <button type="button" onClick={downloadCsv}>Export exact reporting CSV</button>}
-    {state.kind === 'success' && state.rows && <HistoricalOeePanel rows={state.rows} from={from} through={through}/>}
-    {state.kind === 'success' && state.rows && <HistoricalProductionPanel rows={state.rows} from={from} through={through} client={runtime.reportingClient}/>}
-    {state.kind === 'success' && state.rows && <HistoricalOeeComparison rows={state.rows} from={from} through={through}/>}
-    {state.kind === 'success' && state.rows && <HistoricalQualityPanel rows={state.rows} from={from} through={through}/>}
-    {state.kind === 'success' && state.rows && <HistoricalAvailabilityLossPanel rows={state.rows} from={from} through={through}/>}
-    {state.kind === 'success' && state.rows && <HistoricalDowntimePanel rows={state.rows} from={from} through={through}/>}
+    {state.kind === 'success' && <>
+      <nav className="report-section-nav" aria-label="Date-range report sections">{sections.map(name => <button key={name} type="button" aria-pressed={section === name} onClick={() => setSection(name)}>{name}</button>)}</nav>
+      <section className="report-section-panel" aria-label="Range overview" hidden={section !== 'Overview'}>
+        <div className="range-summary"><div><span>Machines</span><strong>{new Set(rows.map(row => row.source.machineId.toLowerCase())).size}</strong></div><div><span>Reporting sources</span><strong>{series.size}</strong></div><div><span>Source/day results</span><strong>{rows.length}</strong></div><div><span>Days with plotted OEE (source/day)</span><strong>{rows.filter(row => row.items.some(item => item.metricKey === 'oee' && item.definitionVersion === '1.0' && plottedValue(item) !== null)).length} / {rows.length}</strong></div></div>
+        <p className="report-scope-note">Coverage counts are not aggregate OEE or production totals.</p>
+        <HistoricalOeeComparison rows={rows} from={from} through={through}/>
+      </section>
+      <section className="report-section-panel" aria-label="Range OEE" hidden={section !== 'OEE'}><HistoricalOeePanel rows={rows} from={from} through={through}/></section>
+      <section className="report-section-panel" aria-label="Range production" hidden={section !== 'Production'}><HistoricalProductionPanel rows={rows} from={from} through={through} client={runtime.reportingClient}/></section>
+      <section className="report-section-panel" aria-label="Range quality" hidden={section !== 'Quality'}><HistoricalQualityPanel rows={rows} from={from} through={through}/></section>
+      <section className="report-section-panel" aria-label="Range downtime" hidden={section !== 'Downtime'}><HistoricalAvailabilityLossPanel rows={rows} from={from} through={through}/><HistoricalDowntimePanel rows={rows} from={from} through={through}/></section>
+    </>}
+    <div className="report-section-panel" hidden={section !== 'Overview'}>
     {series.size > 0 && <label>Trend charts <select aria-label="Trend chart focus" value={trendFocus} onChange={e => setTrendFocus(e.target.value as 'oee' | 'all')}><option value="oee">OEE only</option><option value="all">All metrics</option></select></label>}
     {[...series].map(([key, values]) => <section key={key}><h2>{values[0]!.source.displayName} — processor {values[0]!.source.processorId}</h2><p>Machine {values[0]!.source.machineId}; site {values[0]!.source.siteId}</p><p aria-label="Historical OEE reporting coverage">{(() => {
         const calculated = values.filter(row => row.items.some(item =>
@@ -145,6 +154,8 @@ export function DateRangePage({ runtime }: {
           {trendSegments(points).map((segment, n) => <g key={n}><polyline fill="none" stroke="currentColor" points={segment.map(p => `${x(p.x)},${y(p.y)}`).join(' ')}/>{segment.map(p => <circle key={p.x} cx={x(p.x)} cy={y(p.y)} r="3"><title>{formatReportDate(values[p.x]!.day)}: {values[p.x]!.items.find(i => i.metricKey === name && i.definitionVersion === version && i.unit === unit)?.value} {unit}</title></circle>)}</g>)}
           </svg></figure>;
             })}
-      <div className="report-table-scroll" role="region" aria-label="Daily reporting results" tabIndex={0}><table><caption>Exact daily reporting results</caption><thead><tr><th>Day</th><th>Metric / definition</th><th>Status / value / unit</th><th>Evidence reasons</th><th>Source revision</th></tr></thead><tbody>{values.flatMap(row => row.items.length ? row.items.map(item => <tr key={reportingIdentity(item)}><td>{formatReportDate(row.day)}</td><td>{item.metricKey} / {item.definitionVersion}</td><td>{item.status}: {item.status === 'calculated' && item.value !== null && item.unit === 'ratio' ? `${formatRatioAsPercentage(item.value)}%` : `${item.value ?? '—'} ${item.unit}`}<br/><small>API value: {item.value ?? '—'} {item.unit}</small></td><td>{item.reasonCode ?? '—'}; operand {item.reasonOperandName ?? '—'}</td><td>{item.sourceRevision.processorId} / {item.sourceRevision.machineId} / {item.sourceRevision.streamKey} / {String(item.sourceRevision.position)}</td></tr>).concat(rangeMetrics.filter(name => !row.items.some(item => item.metricKey === name && item.definitionVersion === '1.0')).map(name => <tr key={`${row.day}-${name}-missing`}><td>{formatReportDate(row.day)}</td><td>{name} / 1.0</td><td colSpan={3}>No reporting result</td></tr>)) : [<tr key={row.day}><td>{formatReportDate(row.day)}</td><td colSpan={4}>No reporting result</td></tr>])}</tbody></table></div>
-    </section>)}</section>;
+    </section>)}</div>
+    {state.kind === 'success' && <section className="report-section-panel" aria-label="Range evidence" hidden={section !== 'Evidence'}><button type="button" onClick={downloadCsv}>Export exact reporting CSV</button>
+    {[...series].map(([key, values]) => <section key={key}><h2>{values[0]!.source.displayName} — processor {values[0]!.source.processorId}</h2><div className="report-table-scroll" role="region" aria-label="Daily reporting results" tabIndex={0}><table><caption>Exact daily reporting results</caption><thead><tr><th>Day</th><th>Metric / definition</th><th>Status / value / unit</th><th>Evidence reasons</th><th>Source revision</th></tr></thead><tbody>{values.flatMap(row => row.items.length ? row.items.map(item => <tr key={reportingIdentity(item)}><td>{formatReportDate(row.day)}</td><td>{item.metricKey} / {item.definitionVersion}</td><td>{item.status}: {item.status === 'calculated' && item.value !== null && item.unit === 'ratio' ? `${formatRatioAsPercentage(item.value)}%` : `${item.value ?? '—'} ${item.unit}`}<br/><small>API value: {item.value ?? '—'} {item.unit}</small></td><td>{item.reasonCode ?? '—'}; operand {item.reasonOperandName ?? '—'}</td><td>{item.sourceRevision.processorId} / {item.sourceRevision.machineId} / {item.sourceRevision.streamKey} / {String(item.sourceRevision.position)}</td></tr>).concat(rangeMetrics.filter(name => !row.items.some(item => item.metricKey === name && item.definitionVersion === '1.0')).map(name => <tr key={`${row.day}-${name}-missing`}><td>{formatReportDate(row.day)}</td><td>{name} / 1.0</td><td colSpan={3}>No reporting result</td></tr>)) : [<tr key={row.day}><td>{formatReportDate(row.day)}</td><td colSpan={4}>No reporting result</td></tr>])}</tbody></table></div>
+    </section>)}</section>}</section>;
 }
