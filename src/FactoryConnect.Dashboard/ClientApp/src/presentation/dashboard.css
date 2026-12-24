@@ -266,3 +266,12 @@ body { margin: 0; background: #f4f7fb; color: #172b3a; font: 16px/1.6 system-ui,
 .date-range-dashboard .range-single-day strong { display: block; font-size: 1.35rem; margin-block: .35rem; }
 .date-range-dashboard .range-single-day progress { display: block; width: 100%; accent-color: #155b91; }
 .date-range-dashboard .range-trend-empty p { margin-bottom: 0; }
+
+/* Compact responsive trend cards; exact evidence remains in its own tab. */
+.date-range-dashboard .range-chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); gap: .75rem; align-items: start; }
+.date-range-dashboard .range-chart-grid figure { margin: 0; min-width: 0; }
+.date-range-dashboard .range-chart-card { padding: .75rem; border: 1px solid #d9e2ec; border-radius: .5rem; }
+.date-range-dashboard .range-chart-grid figcaption { font-weight: 600; overflow-wrap: anywhere; }
+.date-range-dashboard .range-chart-note { font-size: .8rem; color: #526579; margin: .25rem 0; }
+.date-range-dashboard .range-chart-card svg { display: block; color: #155b91; }
+.date-range-dashboard .range-chart-card svg text { font-size: 12px; fill: #526579; }

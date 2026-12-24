@@ -1,3 +1,4 @@
+import { rangeChartLabel, rangeChartAxis, rangeChartValue } from "./range-chart-formatting.ts";
 import { HistoricalDowntimePanel } from "./HistoricalDowntimePanel.tsx";
 import { HistoricalAvailabilityLossPanel } from "./HistoricalAvailabilityLossPanel.tsx";
 import { HistoricalQualityPanel } from "./HistoricalQualityPanel.tsx";
@@ -151,29 +152,28 @@ export function DateRangePage({ runtime }: {
             item.status === 'calculated' && plottedValue(item) !== null)).length;
         return `OEE trend coverage: ${calculated} of ${values.length} production days with plottable calculated OEE; ${values.length - calculated} days without a qualified plotted value.`;
       })()}</p>
-      {[...new Set([...rangeMetrics.map(name => JSON.stringify([name, '1.0', 'ratio'])), ...values.flatMap(row => row.items.map(i => JSON.stringify([i.metricKey, i.definitionVersion, i.unit])))])].filter(metric => trendFocus === 'all' || (JSON.parse(metric) as string[])[0] === 'oee').map(metric => {
+      <div className="range-chart-grid">{[...new Set([...rangeMetrics.map(name => JSON.stringify([name, '1.0', 'ratio'])), ...values.flatMap(row => row.items.map(i => JSON.stringify([i.metricKey, i.definitionVersion, i.unit])))])].filter(metric => trendFocus === 'all' || (JSON.parse(metric) as string[])[0] === 'oee').map(metric => {
                 const [name, version, unit] = JSON.parse(metric) as string[];
                 const points = values.map(row => { const item = row.items.find(i => i.metricKey === name && i.definitionVersion === version && i.unit === unit); return plottedValue(item); });
                 const real = points.filter((p): p is number => p !== null);
-                const label = `${name} ${version} (${unit})`;
+                const label = rangeChartLabel(name!, version!, unit!);
                 if (real.length === 0) return <figure key={metric} className="range-trend-empty"><figcaption>{label}</figcaption><p>No calculated values available for this selection.</p></figure>;
                 if (values.length === 1) {
                     const item = values[0]!.items.find(i => i.metricKey === name && i.definitionVersion === version && i.unit === unit)!;
                     const value = real[0]!;
-                    const display = unit === 'ratio' ? `${formatRatioAsPercentage(item.value!)}%` : `${item.value} ${unit}`;
-                    return <figure key={metric} className="range-single-day"><figcaption>{label} · {formatReportDate(values[0]!.day)}</figcaption><strong>{display}</strong>{unit === 'ratio' && value >= 0 && value <= 1 && <progress aria-label={`${name} daily ratio`} value={value} max={1}/>}</figure>;
+                    const display = unit === 'ratio' ? rangeChartValue(value, unit) : `${item.value} ${unit}`;
+                    return <figure key={metric} className="range-single-day"><figcaption>{label} · {formatReportDate(values[0]!.day)}</figcaption><strong title={`${item.value} ${unit}`}>{display}</strong>{unit === 'ratio' && value >= 0 && value <= 1 && <progress aria-label={`${name} daily ratio`} value={value} max={1}/>}</figure>;
                 }
-                const min = real.reduce((a, b) => Math.min(a, b), Infinity);
-                const max = real.reduce((a, b) => Math.max(a, b), -Infinity);
+                const [min, max] = rangeChartAxis(real, unit!);
                 const scale = max - min || 1;
-                const x = (i: number) => 30 + i * 540 / Math.max(1, values.length - 1);
+                const x = (i: number) => 65 + i * 505 / Math.max(1, values.length - 1);
                 const y = (v: number) => 150 - (v - min) * 120 / scale;
-                return <figure key={metric}><figcaption>{name} {version} ({unit}) — breaks indicate unavailable values. Coordinates are approximate; dates and exact details appear below.</figcaption><svg style={{ maxWidth: '60rem', width: '100%' }} role="img" aria-label={`${name} trend with gaps; exact values in table`} viewBox="0 0 600 210">
-          <text x="30" y="200">{formatReportDate(values[0]!.day)}</text><text x="570" y="200" textAnchor="end">{formatReportDate(values[values.length - 1]!.day)}</text>
-          <text x="0" y="15">{real.length ? (unit === 'ratio' ? `${formatRatioAsPercentage(max)}%` : max) : 'No calculated values'}</text><text x="0" y="170">{real.length ? (unit === 'ratio' ? `${formatRatioAsPercentage(min)}%` : min) : ''}</text>
-          {trendSegments(points).map((segment, n) => <g key={n}><polyline fill="none" stroke="currentColor" points={segment.map(p => `${x(p.x)},${y(p.y)}`).join(' ')}/>{segment.map(p => <circle key={p.x} cx={x(p.x)} cy={y(p.y)} r="3"><title>{formatReportDate(values[p.x]!.day)}: {values[p.x]!.items.find(i => i.metricKey === name && i.definitionVersion === version && i.unit === unit)?.value} {unit}</title></circle>)}</g>)}
+                return <figure key={metric} className="range-chart-card"><figcaption>{label}</figcaption><p className="range-chart-note">Gaps indicate unavailable values. Exact values in Evidence.</p><svg style={{ maxWidth: '60rem', width: '100%' }} role="img" aria-label={`${name} trend with gaps; exact values in table`} viewBox="0 0 600 210">
+          <text x="65" y="200">{formatReportDate(values[0]!.day)}</text><text x="570" y="200" textAnchor="end">{formatReportDate(values[values.length - 1]!.day)}</text>
+          {[30, 90, 150].map(y => <line key={y} x1="65" x2="570" y1={y} y2={y} stroke="#d9e2ec"/>)}<text x="0" y="34">{rangeChartValue(max, unit!)}</text><text x="0" y="154">{rangeChartValue(min, unit!)}</text>
+          {trendSegments(points).map((segment, n) => <g key={n}><polyline fill="none" stroke="currentColor" strokeWidth="2.5" points={segment.map(p => `${x(p.x)},${y(p.y)}`).join(' ')}/>{segment.map(p => <circle key={p.x} cx={x(p.x)} cy={y(p.y)} r="3"><title>{formatReportDate(values[p.x]!.day)}: {values[p.x]!.items.find(i => i.metricKey === name && i.definitionVersion === version && i.unit === unit)?.value} {unit}</title></circle>)}</g>)}
           </svg></figure>;
-            })}
+            })}</div>
     </section>)}</div>
     {state.kind === 'success' && <section className="report-section-panel" aria-label="Range evidence" hidden={section !== 'Evidence'}><button type="button" onClick={downloadCsv}>Export exact reporting CSV</button>
     {[...series].map(([key, values]) => <section key={key}><h2>{values[0]!.source.displayName} — processor {values[0]!.source.processorId}</h2><div className="report-table-scroll" role="region" aria-label="Daily reporting results" tabIndex={0}><table><caption>Exact daily reporting results</caption><thead><tr><th>Day</th><th>Metric / definition</th><th>Status / value / unit</th><th>Evidence reasons</th><th>Source revision</th></tr></thead><tbody>{values.flatMap(row => row.items.length ? row.items.map(item => <tr key={reportingIdentity(item)}><td>{formatReportDate(row.day)}</td><td>{item.metricKey} / {item.definitionVersion}</td><td>{item.status}: {item.status === 'calculated' && item.value !== null && item.unit === 'ratio' ? `${formatRatioAsPercentage(item.value)}%` : `${item.value ?? '—'} ${item.unit}`}<br/><small>API value: {item.value ?? '—'} {item.unit}</small></td><td>{item.reasonCode ?? '—'}; operand {item.reasonOperandName ?? '—'}</td><td>{item.sourceRevision.processorId} / {item.sourceRevision.machineId} / {item.sourceRevision.streamKey} / {String(item.sourceRevision.position)}</td></tr>).concat(rangeMetrics.filter(name => !row.items.some(item => item.metricKey === name && item.definitionVersion === '1.0')).map(name => <tr key={`${row.day}-${name}-missing`}><td>{formatReportDate(row.day)}</td><td>{name} / 1.0</td><td colSpan={3}>No reporting result</td></tr>)) : [<tr key={row.day}><td>{formatReportDate(row.day)}</td><td colSpan={4}>No reporting result</td></tr>])}</tbody></table></div>
