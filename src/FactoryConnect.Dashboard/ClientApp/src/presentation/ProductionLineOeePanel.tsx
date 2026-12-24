@@ -88,15 +88,33 @@ function AggregateResult({ level, sources, current, loading }: { level: Level; s
     {sources.length <= 100 && loading && !current && <p role="status">Loading {level} OEE…</p>}
     {current?.error && <p role="alert">{current.error}</p>}
     {current?.rows?.length === 0 && <p>No aggregate results available.</p>}
-    {current?.rows?.map(row => <article className="aggregate-oee-card" key={JSON.stringify([row.siteId, row.businessDate, row.productionLineId])}>
-      <h4>{level === "line" ? row.productionLineId + " · " : ""}{row.siteId} · {row.businessDate}</h4>
-      <p>{row.qualifiedOccurrences} of {row.expectedOccurrences} shift occurrences qualified</p>
+    {current?.rows?.map((row, index) => <AggregateOeeCard key={JSON.stringify([row.siteId, row.businessDate, row.productionLineId])} row={row} level={level} index={index} />)}
+  </section>;
+}
+
+export function AggregateOeeCard({ row, level, index }: { row: Line; level: Level; index: number }) {
+  const heading = `${level === "factory" ? "Factory" : "Production line"} scope ${index + 1}`;
+  const remaining = row.expectedOccurrences - row.qualifiedOccurrences;
+  return <article className="aggregate-oee-card">
+      <h4>{heading}</h4>
+      <p className="report-scope-note">Production day: {row.businessDate}</p>
+      <div className="aggregate-qualification">
+        <strong>{row.qualifiedOccurrences} of {row.expectedOccurrences} shift occurrences qualified</strong>
+        {row.expectedOccurrences > 0 && <>
+          <progress max={row.expectedOccurrences} value={row.qualifiedOccurrences} aria-label={`Qualification coverage for ${heading}`} />
+          <p>{remaining} not qualified · Qualification coverage is not OEE.</p>
+        </>}
+        {row.expectedOccurrences === 0 ? <p>No scheduled occurrences.</p> : remaining > 0 ? <p>Aggregate metrics remain unavailable until all expected occurrences qualify.</p> : null}
+      </div>
       <dl>{metrics.map(metric => <div key={metric}>
         <dt>{metric === "oee" ? "OEE" : metric[0]!.toUpperCase() + metric.slice(1)}</dt>
         <dd>{row[metric] === null ? (row.expectedOccurrences === 0 ? "Not scheduled" : "Unavailable") : (row[metric] * 100).toFixed(2) + "%"}
           {row[metric] !== null && row[metric] <= 1 && <progress max={1} value={row[metric]} aria-label={metric + " for " + (row.productionLineId ?? row.siteId)} />}
         </dd>
       </div>)}</dl>
-    </article>)}
-  </section>;
+      <details className="performance-evidence"><summary>Scope identifiers</summary>
+        <p>Site: {row.siteId}</p>
+        {level === "line" && <p>Production line: {row.productionLineId}</p>}
+      </details>
+    </article>;
 }

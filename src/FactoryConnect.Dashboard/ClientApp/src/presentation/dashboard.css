@@ -176,6 +176,10 @@ body { margin: 0; background: #f4f7fb; color: #172b3a; font: 16px/1.6 system-ui,
 .shift-report-management .aggregate-oee-card dt { color: #526579; font-size: .85rem; }
 .shift-report-management .aggregate-oee-card dd { margin: .35rem 0 0; font-weight: 600; }
 .shift-report-management .aggregate-oee-card progress { display: block; width: 100%; }
+.shift-report-management .aggregate-qualification { background: #f4f7fb; border-radius: .35rem; padding: .75rem; }
+.shift-report-management .aggregate-qualification progress { accent-color: #16845b; height: .85rem; margin-block: .5rem; }
+.shift-report-management .aggregate-qualification p { margin: .35rem 0 0; font-size: .85rem; }
+.shift-report-management .aggregate-oee-card details { margin-top: .75rem; overflow-wrap: anywhere; }
 @media print {
   #main-content .shift-report-management .performance-table-scroll table { min-width: 0; }
   .shift-report-management .performance-table-scroll th { white-space: normal; }
