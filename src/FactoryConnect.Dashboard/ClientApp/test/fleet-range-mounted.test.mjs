@@ -565,7 +565,7 @@ test('quality comparison preserves zero, unavailable and shared scale across pag
         const chart=panel.querySelector('[aria-label="Historical quality comparison chart"]');
         const select=chart.querySelector('select');
         const choose=async metric=>act(async()=>{select.value=metric;select.dispatchEvent(new h.window.Event('change',{bubbles:true}));});
-        const items=()=>chart.querySelectorAll('li');
+        const items=()=>chart.querySelectorAll('figure.range-single-day');
         assert.equal(items().length,10);
         assert.equal(items()[0].querySelector('meter').getAttribute('value'),'0');
         assert.match(items()[1].textContent,/Unavailable/);

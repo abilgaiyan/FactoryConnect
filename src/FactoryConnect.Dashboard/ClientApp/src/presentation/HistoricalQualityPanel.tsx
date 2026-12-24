@@ -65,6 +65,8 @@ export function HistoricalQualityPanel({rows,from,through,autoStart,onAutoSettle
   const currentPage=Math.min(page,Math.max(0,Math.ceil(reports.length/10)-1));
   const count=(v:number|null)=>v===null?"Unavailable":v.toLocaleString(undefined,{maximumFractionDigits:8});
   const ratio=(v:number|null)=>v===null?"Unavailable":(v*100).toFixed(2)+"%";
+  const qualified=reports.filter(r=>r.qualifiedOccurrences===r.expectedOccurrences).length;
+  const rateAvailable=reports.filter(r=>r.quality!==null).length;
   const scale=metric==="rejectedQuantity"?Math.max(1,...reports.map(r=>r.rejectedQuantity??0)):1;
   return <section aria-label="Historical machine quality">
     <h2>Quality and rejection — machine operation counts</h2>
@@ -81,21 +83,25 @@ export function HistoricalQualityPanel({rows,from,through,autoStart,onAutoSettle
       try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),0);}
     }}>Export all quality rows (CSV)</button>}
     {reports.length>0&&<>
+      <div className="range-chart-grid" aria-label="Quality reporting coverage">
+        {([ ["Machine/site results",reports.length], ["Fully qualified results",qualified], ["Results with quality rate",rateAvailable], ["Incomplete evidence",reports.length-qualified] ] as const).map(([label,value])=>
+          <figure key={label} className="range-single-day"><figcaption>{label}</figcaption><strong>{value}</strong></figure>)}
+      </div>
       <section aria-label="Historical quality comparison chart">
         <h3>Comparative quality and rejection</h3>
         <label>Quality comparison metric <select value={metric} onChange={e=>setMetric(e.target.value as typeof metric)}>
           <option value="rejectionRate">Rejection rate</option><option value="quality">Quality rate</option><option value="rejectedQuantity">Non-good operation count</option>
         </select></label>
         <p>Shared scale: {metric==="rejectedQuantity"?count(scale)+" operations":"100%"}. Missing evidence is not zero. Non-good operations are not necessarily scrap.</p>
-        <ul>{reports.slice(currentPage*10,(currentPage+1)*10).map(r=>{
+        <div className="range-chart-grid">{reports.slice(currentPage*10,(currentPage+1)*10).map(r=>{
           const value=r[metric];
           const label=machines.get(identity(r.siteId,r.machineId))+" · "+r.siteId;
-          return <li key={identity(r.siteId,r.machineId)}>
-            <span>{label}: {metric==="rejectedQuantity"?count(value):ratio(value)}</span>
+          return <figure className="range-single-day" key={identity(r.siteId,r.machineId)}>
+            <figcaption>{label}</figcaption><strong>{metric==="rejectedQuantity"?count(value):ratio(value)}</strong>
             {value!==null&&<div><meter min={0} max={scale} value={value} aria-label={label+" "+metric}/></div>}
             <small>Qualified shifts: {r.qualifiedOccurrences}/{r.expectedOccurrences}</small>
-          </li>;
-        })}</ul>
+          </figure>;
+        })}</div>
       </section>
       <div className="report-table-scroll"><table><caption>Machine quality comparison</caption>
       <thead><tr><th>Machine</th><th>Coverage</th><th>Total</th><th>Good</th><th>Non-good</th><th>Quality</th><th>Rejection</th></tr></thead>
