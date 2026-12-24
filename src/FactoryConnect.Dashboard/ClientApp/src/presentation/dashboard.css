@@ -201,8 +201,8 @@ body { margin: 0; background: #f4f7fb; color: #172b3a; font: 16px/1.6 system-ui,
 .shift-chart-card [data-coverage="missing"] { background: #64748b; }
 .shift-chart-card [data-coverage="conflict"] { background: #7e22ce; }
 
-.machine-evidence-card { border: 1px solid #dbe3ea; border-radius: .5rem; padding: .8rem; margin-block: .75rem; }
-.machine-evidence-card summary { font-weight: 650; }
+.machine-evidence-card, .evidence-summary-card { border: 1px solid #dbe3ea; border-radius: .5rem; padding: .8rem; margin-block: .75rem; }
+.machine-evidence-card summary, .evidence-summary-card summary { font-weight: 650; }
 .machine-evidence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: .6rem; }
 .machine-evidence-grid > div { min-width: 0; background: #f2f6f8; padding: .6rem; border-radius: .3rem; }
 .machine-evidence-grid dd, .machine-evidence-card td { overflow-wrap: anywhere; }
@@ -212,3 +212,21 @@ body { margin: 0; background: #f4f7fb; color: #172b3a; font: 16px/1.6 system-ui,
 .shift-report-management .unified-shift-results td:nth-child(3) { min-width: 11rem; }
 .shift-machine-group { display: block; font-weight: normal; overflow-wrap: anywhere; }
 @media print { .shift-report-management .unified-shift-results td:nth-child(3) { min-width: 0; } }
+
+/* Compact management evidence; counts retain their original reporting states. */
+.evidence-count-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .6rem; }
+.evidence-count-grid > div, .evidence-readiness > div, .evidence-reason-card { background: #f2f6f8; border-radius: .35rem; padding: .65rem; min-width: 0; }
+.evidence-count-grid dd { font-size: 1.35rem; font-weight: 650; margin: .3rem 0 0; }
+.evidence-readiness { display: grid; gap: .6rem; }
+.evidence-readiness dd { margin: .3rem 0 0; }
+.evidence-readiness-bar { margin-block: .45rem; height: .65rem; }
+.evidence-readiness-bar [data-coverage="calculated"] { background: #16804a; }
+.evidence-readiness-bar [data-coverage="insufficient-evidence"] { background: #b7791f; }
+.evidence-readiness-bar [data-coverage="unavailable"] { background: #b91c1c; }
+.evidence-readiness-bar [data-coverage="missing"] { background: #64748b; }
+.evidence-gap-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .6rem; list-style: none; padding: 0; }
+.evidence-gap-list li { background: #f2f6f8; padding: .65rem; border-radius: .35rem; overflow-wrap: anywhere; }
+.evidence-reason-card { margin-block: .5rem; overflow-wrap: anywhere; }
+.evidence-reason-card h4 { margin: 0; }
+.evidence-reason-card ul { margin-bottom: 0; }
+@media screen { .shift-report-management .unified-shift-results td:first-child { min-width: 7rem; } }

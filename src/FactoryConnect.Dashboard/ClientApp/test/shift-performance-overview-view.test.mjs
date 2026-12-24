@@ -304,6 +304,8 @@ test("management machine evidence is compact and belongs to the Evidence tab", a
   }));
   t.after(() => h.dispose());
   const evidence = h.document.querySelector('[data-report-section="evidence"]');
+  assert.equal(evidence.querySelectorAll(".evidence-summary-card").length, 4);
+  assert.equal(evidence.querySelectorAll(".machine-evidence-card").length, 1);
   const card = evidence.querySelector(".machine-evidence-card");
   assert.ok(card);
   assert.equal(card.hasAttribute("open"), false);
