@@ -72,15 +72,12 @@ function HistoricalSiteOee({ rows, from, through, autoStart, onAutoSettled }: { 
     <h2>Weighted period OEE — selected machines</h2>
     <p>Calculated from qualified shift operands, not averages of daily percentages. Daily trends and period totals are separate reads.</p>
     {!eligible && <p>Weighted totals require at most 31 days and 100 machines.</p>}
-    <button type="button" disabled={!eligible || (!!attempt && !current)} onClick={() => setAttempt(n => n + 1)}>
+    <button className="report-secondary-action" type="button" disabled={!eligible || (!!attempt && !current)} onClick={() => setAttempt(n => n + 1)}>
       {attempt ? "Refresh weighted OEE" : "Load weighted OEE"}</button>
     {eligible && !!attempt && !current && <p role="status">Loading weighted OEE…</p>}
     {current?.error && <p role="alert">Weighted OEE unavailable: {current.error}</p>}
     {current?.reports?.map(r => <article key={r.siteId}><h3>Site {r.siteId}</h3>
-      <p>{r.from} through {r.through}: {r.qualifiedOccurrences} of {r.expectedOccurrences} qualified shift occurrences.</p>
-      <dl>{([["Availability",r.availability],["Performance",r.performance],["Quality",r.quality],["OEE",r.oee]] as const).map(([label,value]) =>
-        <div key={label}><dt>{label}</dt><dd>{value === null ? (r.expectedOccurrences === 0 ? "Not scheduled" : "Unavailable") : (value*100).toFixed(2)+"%"}
-          {value !== null && <progress max={100} value={Math.min(100,value*100)} aria-label={label}/>}</dd></div>)}</dl>
+      <WeightedOeeCards report={r}/>
     </article>)}
   </section>;
 }
@@ -132,20 +129,28 @@ function SelectedWeightedOee({ rows, from, through, autoStart, onAutoSettled }: 
     <h2>Combined weighted OEE — selected machines</h2>
     <p>Across the current organization and machine selection, using qualified shift operands. Not a complete organization inventory unless all its machines are selected. Completion-qualified totals additionally require the matching supervisor completion and canonical evidence for every scheduled shift.</p>
     {!eligible && <p>Weighted totals require at most 31 days and 100 machines.</p>}
-    <button type="button" disabled={!eligible || (activeEligible && !!attempt && !current)} onClick={() => {
+    <button className="report-secondary-action" type="button" disabled={!eligible || (activeEligible && !!attempt && !current)} onClick={() => {
       setCompletion(false); setAttempt(n => n + 1);
     }}>{attempt && !completion ? "Refresh combined OEE" : "Load combined OEE"}</button>
-    <button type="button" disabled={!completionEligible || (activeEligible && !!attempt && !current)} onClick={() => {
+    <button className="report-secondary-action" type="button" disabled={!completionEligible || (activeEligible && !!attempt && !current)} onClick={() => {
       setCompletion(true); setAttempt(n => n + 1);
     }}>{attempt && completion ? "Refresh completion-qualified total" : "Load completion-qualified total"}</button>
     {eligible && !completionEligible && <p>Completion qualification is limited to 100 selected machine-days per request; narrow the dates or machines.</p>}
     {activeEligible && !!attempt && !current && <p role="status">Loading {completion ? "completion-qualified" : "combined"} OEE…</p>}
     {current?.error && <p role="alert">{completion ? "Completion-qualified" : "Combined"} OEE unavailable: {current.error}</p>}
     {r && <article><h3>{completion ? "Completion-qualified selected machine total" : "Selected machine total"}</h3>
-      <p>{r.from} through {r.through}: {r.qualifiedOccurrences} of {r.expectedOccurrences} qualified shift occurrences.</p>
-      <dl>{([["Availability",r.availability],["Performance",r.performance],["Quality",r.quality],["OEE",r.oee]] as const).map(([label,value]) =>
-        <div key={label}><dt>{label}</dt><dd>{value === null ? (r.expectedOccurrences === 0 ? "Not scheduled" : "Unavailable") : (value*100).toFixed(2)+"%"}</dd></div>)}</dl>
+      <WeightedOeeCards report={r}/>
       {completion && !!r.blockers?.length && <ul aria-label="Completion blockers">{r.blockers.map((b,i) => <li key={i}>{b.siteId} · {b.machineId} · {b.businessDate} · {b.shiftId} ({b.startsAtUtc} — {b.endsAtUtc}): {blockerLabel(b.code)}</li>)}</ul>}
     </article>}
   </section>;
+}
+
+function WeightedOeeCards({ report: r }: { report: Omit<Report,"siteId"> }) {
+  return <>
+    <p>{r.from} through {r.through}: {r.qualifiedOccurrences} of {r.expectedOccurrences} qualified shift occurrences.</p>
+    {r.expectedOccurrences > 0 && <progress aria-label="Qualified shift coverage" max={r.expectedOccurrences} value={r.qualifiedOccurrences}/>}
+    <dl className="range-chart-grid">{([ ["Availability",r.availability], ["Performance",r.performance], ["Quality",r.quality], ["OEE",r.oee] ] as const).map(([label,value]) =>
+      <div key={label} className="range-single-day"><dt>{label}</dt><dd><strong>{value === null ? (r.expectedOccurrences === 0 ? "Not scheduled" : "Unavailable") : (value*100).toFixed(2)+"%"}</strong>
+        {value !== null && value <= 1 && <progress max={100} value={value*100} aria-label={label}/>}</dd></div>)}</dl>
+  </>;
 }

@@ -1,3 +1,4 @@
+import { ReportPagination } from "./ReportPagination.tsx";
 import { useReportAutoLoad, type ReportAutoLoad } from "./use-report-auto-load.ts";
 import { useEffect, useState } from "react";
 import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
@@ -69,10 +70,10 @@ export function HistoricalQualityPanel({rows,from,through,autoStart,onAutoSettle
     <h2>Quality and rejection — machine operation counts</h2>
     <p>Non-good quantity is total minus good quantity, not necessarily scrap. Counts are not unique finished parts and are not summed across machines.</p>
     {!eligible&&<p>Select at most 31 days and 100 machines.</p>}
-    <button type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh quality report":"Load quality report"}</button>
+    <button className="report-secondary-action" type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh quality report":"Load quality report"}</button>
     {eligible&&!!attempt&&!current&&<p role="status">Loading quality report…</p>}
     {current?.error&&<p role="alert">Quality report unavailable: {current.error}</p>}
-    {reports.length>0&&<button type="button" onClick={()=>{
+    {reports.length>0&&<button className="report-secondary-action" type="button" onClick={()=>{
       const url=URL.createObjectURL(new Blob([exportQualityCsv(reports)],{type:"text/csv;charset=utf-8"}));
       const link=document.createElement("a");
       link.href=url;link.download="quality-"+from+"-"+through+".csv";
@@ -104,9 +105,7 @@ export function HistoricalQualityPanel({rows,from,through,autoStart,onAutoSettle
         <td>{ratio(r.quality)}{r.quality!==null&&<meter min={0} max={1} value={r.quality} aria-label="Quality"/>}</td>
         <td>{ratio(r.rejectionRate)}{r.rejectionRate!==null&&<meter min={0} max={1} value={r.rejectionRate} aria-label="Rejection rate"/>}</td>
       </tr>)}</tbody></table></div>
-      <p>Page {currentPage+1} of {Math.ceil(reports.length/10)}</p>
-      <button type="button" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous quality page</button>
-      <button type="button" disabled={(currentPage+1)*10>=reports.length} onClick={()=>setPage(currentPage+1)}>Next quality page</button>
+      <ReportPagination page={currentPage} pageSize={10} total={reports.length} name="quality" onPage={setPage}/>
     </>}
   </section>;
 }

@@ -1,3 +1,4 @@
+import { ReportPagination } from "./ReportPagination.tsx";
 import { useReportAutoLoad, type ReportAutoLoad } from "./use-report-auto-load.ts";
 import { useEffect, useState } from "react";
 import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
@@ -64,7 +65,7 @@ export function HistoricalAvailabilityLossPanel({rows,from,through,autoStart,onA
       <option value="machines">Machine</option><option value="lines">Production line</option><option value="factories">Factory</option>
     </select></label>
     {!eligible&&<p>Select at most 31 days and 100 machines.</p>}
-    <button type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh availability loss":"Load availability loss"}</button>
+    <button className="report-secondary-action" type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh availability loss":"Load availability loss"}</button>
     {!!attempt&&!current&&<p role="status">Loading availability loss…</p>}
     {current?.error&&<p role="alert">Availability loss unavailable: {current.error}</p>}
     {reports.length>0&&<>
@@ -76,9 +77,7 @@ export function HistoricalAvailabilityLossPanel({rows,from,through,autoStart,onA
         <td>{hours(r.plannedSeconds)}</td><td>{hours(r.runningSeconds)}</td><td>{hours(r.nonRunningPlannedSeconds)}</td>
         <td>{ratio(r.lossRatio)}{r.lossRatio!==null&&<meter min={0} max={1} value={r.lossRatio} aria-label="Availability loss ratio"/>}</td>
       </tr>)}</tbody></table></div>
-      <p>Page {page+1} of {Math.ceil(reports.length/10)}</p>
-      <button type="button" disabled={page===0} onClick={()=>setPage(n=>n-1)}>Previous loss page</button>
-      <button type="button" disabled={(page+1)*10>=reports.length} onClick={()=>setPage(n=>n+1)}>Next loss page</button>
+      <ReportPagination page={page} pageSize={10} total={reports.length} name="loss" onPage={setPage}/>
     </>}
   </section>;
 }

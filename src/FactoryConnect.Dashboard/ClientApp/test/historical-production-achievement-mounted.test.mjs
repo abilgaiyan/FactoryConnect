@@ -353,3 +353,29 @@ test('CSV preserves large accepted integer strings and unscheduled status',async
   );
   assert.ok(csv.includes('"unscheduled","","","","","",""'));
 });
+
+
+test('production dashboard preserves exact totals and does not plot missing or incompatible quantities', async () => {
+  const {HistoricalProductionSummary, HistoricalProductionQuantityChart} = await vite.ssrLoadModule('/src/presentation/HistoricalProductionPanel.tsx');
+  const result = {state:'calculated',quantityUnit:'pieces',planned:100,accepted:'150',acceptedChartValue:150,shortfall:0,percent:150};
+  const daily = [{day:'2026-11-01',result},{day:'2026-11-02',result:{state:'unavailable',reason:'IncompleteEvidence'}}];
+  const h = await mountInDom(React.createElement(React.Fragment,null,
+    React.createElement(HistoricalProductionSummary,{total:result}),
+    React.createElement(HistoricalProductionQuantityChart,{daily})));
+  try {
+  assert.match(h.document.querySelector('[aria-label="Production period summary"]').textContent,/150.00%/);
+  const chart = h.document.querySelector('[aria-label="Daily production quantity chart"]');
+  assert.deepEqual([...chart.querySelectorAll('progress')].map(p=>p.getAttribute('value')),['100','150']);
+  assert.ok([...chart.querySelectorAll('progress')].every(p=>p.getAttribute('max')==='150'));
+  assert.match(chart.textContent,/IncompleteEvidence/);
+  } finally {
+    await h.dispose();
+  }
+  const mixed = await mountInDom(React.createElement(HistoricalProductionQuantityChart,{daily:[daily[0],{day:'2026-11-02',result:{...result,quantityUnit:'kg'}}]}));
+  try {
+  assert.equal(mixed.document.querySelectorAll('progress').length,0);
+  assert.match(mixed.document.body.textContent,/quantity units differ/);
+  } finally {
+    await mixed.dispose();
+  }
+});

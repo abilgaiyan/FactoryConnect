@@ -88,3 +88,19 @@
 .report-table-scroll { overflow-x: auto; margin-block: 1rem; }
 .report-table-scroll table { min-width: 52rem; }
 @media print { .report-table-scroll { overflow: visible; } .report-table-scroll table { min-width: 0; } }
+
+/* Report actions are secondary to the range selection. */
+#main-content .fleet-range .report-secondary-action,
+#main-content .fleet-range .report-pagination button {
+  min-height: 36px; padding: .35rem .7rem; margin: .2rem .35rem .2rem 0;
+  border: 1px solid #c4d2df; background: #f5f8fb; color: #24465e;
+  font-size: .875rem; font-weight: 600;
+}
+#main-content .fleet-range .report-secondary-action:hover:not(:disabled),
+#main-content .fleet-range .report-pagination button:hover:not(:disabled) { background: #e3edf5; }
+.report-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem;
+  justify-content: flex-end; padding: .5rem 0; color: #526579; font-size: .875rem; }
+.report-pagination > span:first-child { margin-right: auto; }
+.report-pagination-actions { display: flex; gap: .25rem; }
+#main-content .fleet-range .report-pagination button { min-width: 36px; margin: 0; font-size: 1.1rem; }
+@media print { .report-pagination, .report-secondary-action { display: none !important; } }

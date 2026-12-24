@@ -1,3 +1,4 @@
+import { ReportPagination } from "./ReportPagination.tsx";
 import { useEffect, useState } from "react";
 import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
 
@@ -107,10 +108,10 @@ export function HistoricalOeeComparison({rows,from,through}: {rows:readonly Rang
     <label>Comparison level <select value={level} onChange={e=>{setLevel(e.target.value as Level);setAttempt(0);setState(undefined);setPage(0);}}>
       <option value="days">Daily trend</option><option value="machines">Machines</option><option value="lines">Production lines</option><option value="productionLineId">Current production lines</option><option value="departmentId">Current departments</option><option value="siteId">Current plants</option><option value="companyId">Current companies</option></select></label>
     {!eligible&&<p>Select at most 31 days and 100 machines. Current organization comparisons require organization metadata for every selected source.</p>}
-    <button type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh comparison":"Load OEE comparison"}</button>
+    <button className="report-secondary-action" type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh comparison":"Load OEE comparison"}</button>
     {eligible&&!!attempt&&!current&&<p role="status">Loading OEE comparison…</p>}
     {current?.error&&<p role="alert">Comparison unavailable: {current.error}</p>}
-    {reports.length>0&&<button type="button" onClick={()=>{
+    {reports.length>0&&<button className="report-secondary-action" type="button" onClick={()=>{
       const url=URL.createObjectURL(new Blob([exportOeeCsv(reports,level,equipmentLabel)],{type:"text/csv;charset=utf-8"}));
       const link=document.createElement("a");
       link.href=url;link.download="oee-"+level+"-"+from+"-"+through+".csv";
@@ -141,9 +142,7 @@ export function HistoricalOeeComparison({rows,from,through}: {rows:readonly Rang
         return <tr key={id}><td>{equipmentLabel(r)}</td><td>{r.from} — {r.through}</td><td>{r.qualifiedOccurrences}/{r.expectedOccurrences}</td>
           {metrics.map(m=><td key={m}>{r[m]===null?(r.expectedOccurrences===0?"Not scheduled":"Unavailable"):(r[m]!*100).toFixed(2)+"%"}{r[m]!==null&&<meter min={0} max={Math.max(100,r[m]!*100)} value={r[m]!*100} aria-label={m}/>}</td>)}</tr>;
       })}</tbody></table>
-      <p>Page {currentPage+1} of {Math.ceil(reports.length/size)}</p>
-      <button type="button" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous comparison page</button>
-      <button type="button" disabled={(currentPage+1)*size>=reports.length} onClick={()=>setPage(currentPage+1)}>Next comparison page</button>
+      <ReportPagination page={currentPage} pageSize={size} total={reports.length} name="comparison" onPage={setPage}/>
     </>}
   </section>;
 }

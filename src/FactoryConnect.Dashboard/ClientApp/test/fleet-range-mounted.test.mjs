@@ -266,13 +266,19 @@ test('weighted comparison chart shares scales, switches metrics and preserves mi
         assert.match(chart.textContent,/150.00%/);
         assert.ok([...chart.querySelectorAll('meter')].every(m=>m.getAttribute('max')==='1.5'));
         assert.equal(calls.length,1);
-        await h.click([...panel.querySelectorAll('button')].find(b=>b.textContent==='Next comparison page'));
+        await h.click([...panel.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Next comparison page'));
         assert.equal(chart.querySelectorAll('li').length,1);
         assert.match(chart.textContent,/Chart machine 11/);
         assert.equal(chart.querySelector('meter').getAttribute('max'),'1.5');
         assert.match(panel.textContent,/Page 2 of 2/);
-        await h.click([...panel.querySelectorAll('button')].find(b=>b.textContent==='Previous comparison page'));
+        await h.click([...panel.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Previous comparison page'));
         assert.equal(chart.querySelectorAll('li').length,10);
+        const pager=panel.querySelector('[aria-label="comparison pagination"]');
+        assert.match(pager.textContent,/Showing 1–10 of 11/);
+        await h.click(pager.querySelector('[aria-label="Last comparison page"]'));
+        assert.match(pager.textContent,/Showing 11–11 of 11/);
+        await h.click(pager.querySelector('[aria-label="First comparison page"]'));
+        assert.match(pager.textContent,/Showing 1–10 of 11/);
         assert.equal(calls.length,1);
     } finally {
         globalThis.fetch = originalFetch;
@@ -419,7 +425,7 @@ test('downtime comparison uses shared scale and distinguishes zero from unavaila
         assert.match(items[1].textContent,/Unavailable/);
         assert.equal(items[1].querySelector('meter'),null);
         assert.ok([...chart.querySelectorAll('meter')].every(m=>m.getAttribute('max')==='7200'));
-        await h.click([...panel.querySelectorAll('button')].find(b=>b.textContent==='Next downtime page'));
+        await h.click([...panel.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Next downtime page'));
         assert.equal(chart.querySelectorAll('li').length,1);
         assert.match(chart.textContent,/Loss machine 11/);
         assert.equal(chart.querySelector('meter').getAttribute('max'),'7200');
@@ -526,14 +532,15 @@ test('quality pagination clamps when selected equipment shrinks',async t=>{
     try{
         await h.click(panel.querySelector('button'));
         assert.equal(panel.querySelectorAll('tbody tr').length,10);
-        await h.click([...panel.querySelectorAll('button')].find(b=>b.textContent==='Next quality page'));
+        await h.click([...panel.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Next quality page'));
         assert.match(panel.textContent,/Page 2 of 2/);
         assert.match(panel.querySelector('tbody').textContent,/Quality machine 11/);
         await act(async()=>change(sources.slice(0,1)));
         assert.match(panel.textContent,/Page 1 of 1/);
         assert.equal(panel.querySelectorAll('tbody tr').length,1);
         assert.match(panel.querySelector('tbody').textContent,/Quality machine 1/);
-        assert.ok([...panel.querySelectorAll('button')].filter(b=>b.textContent.endsWith('quality page')).every(b=>b.disabled));
+        assert.equal(panel.querySelectorAll('[aria-label="quality pagination"] button').length,0);
+        assert.match(panel.querySelector('[aria-label="quality pagination"]').textContent,/Showing 1–1 of 1/);
     }finally{globalThis.fetch=originalFetch;}
 });
 
@@ -569,7 +576,7 @@ test('quality comparison preserves zero, unavailable and shared scale across pag
         await choose('rejectedQuantity');
         assert.equal(items()[2].querySelector('meter').getAttribute('value'),'0');
         assert.ok([...chart.querySelectorAll('meter')].every(m=>m.getAttribute('max')==='80'));
-        await h.click([...panel.querySelectorAll('button')].find(b=>b.textContent==='Next quality page'));
+        await h.click([...panel.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Next quality page'));
         assert.equal(items().length,1);
         assert.match(items()[0].textContent,/Quality chart machine 11/);
         assert.equal(items()[0].querySelector('meter').getAttribute('max'),'80');

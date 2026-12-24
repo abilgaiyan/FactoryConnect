@@ -1,3 +1,4 @@
+import { ReportPagination } from "./ReportPagination.tsx";
 import { useReportAutoLoad, type ReportAutoLoad } from "./use-report-auto-load.ts";
 import { useEffect, useState } from "react";
 import { selectedDays, type RangeRow } from "../application/date-range-reporting.ts";
@@ -74,8 +75,8 @@ export function HistoricalDowntimePanel({rows,from,through,autoStart,onAutoSettl
     </select></label>
     <label>Period detail <select disabled={!!autoStart && !!attempt && !current} value={daily?"daily":"total"} onChange={e=>{setDaily(e.target.value==="daily");setAttempt(0);setState(undefined);setPage(0);}}><option value="total">Selected period</option><option value="daily">Daily trend</option></select></label>
     {!eligible&&<p>Select at most 31 days and 100 machines.</p>}
-    <button type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh downtime":"Load downtime"}</button>
-    {reports.length>0&&<button type="button" onClick={()=>{
+    <button className="report-secondary-action" type="button" disabled={!eligible||!!attempt&&!current} onClick={()=>{setPage(0);setAttempt(n=>n+1);}}>{attempt?"Refresh downtime":"Load downtime"}</button>
+    {reports.length>0&&<button className="report-secondary-action" type="button" onClick={()=>{
       const url=URL.createObjectURL(new Blob([exportDowntimeCsv(reports,level,daily?"daily":"period")],{type:"text/csv;charset=utf-8"}));
       const link=document.createElement("a");
       link.href=url;link.download="downtime-"+level+"-"+from+"-"+through+".csv";
@@ -125,8 +126,6 @@ export function HistoricalDowntimePanel({rows,from,through,autoStart,onAutoSettl
         </>}
       </section>;
     })}
-    {reports.length>0&&<><p>Page {page+1} of {Math.ceil(reports.length/10)}</p>
-      <button type="button" disabled={page===0} onClick={()=>setPage(n=>n-1)}>Previous downtime page</button>
-      <button type="button" disabled={(page+1)*10>=reports.length} onClick={()=>setPage(n=>n+1)}>Next downtime page</button></>}
+    {reports.length>0&&<><ReportPagination page={page} pageSize={10} total={reports.length} name="downtime" onPage={setPage}/></>}
   </section>;
 }

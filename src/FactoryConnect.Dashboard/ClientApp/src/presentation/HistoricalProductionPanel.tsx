@@ -67,20 +67,16 @@ export function HistoricalProductionPanel({rows,from,through,client,autoStart,on
     <h2>Historical production — selected machines</h2>
     <p>Planned versus accepted production, not good quantity or OEE Performance. Missing evidence is not zero.</p>
     {!eligible && <p>Select at most 100 machines, 31 days, 300 machine/day combinations and one reporting source per machine.</p>}
-    <button type="button" disabled={!eligible || (!!attempt&&!current)} onClick={()=>setAttempt(n=>n+1)}>
+    <button className="report-secondary-action" type="button" disabled={!eligible || (!!attempt&&!current)} onClick={()=>setAttempt(n=>n+1)}>
       {attempt?"Refresh historical production":"Load historical production"}</button>
     {eligible&&!!attempt&&!current&&<p role="status">Loading historical production…</p>}
     {current?.error&&<p role="alert">Historical production unavailable: {current.error}</p>}
     {report&&<>
       <p>Roster coverage: {report.coveredDays} of {report.expectedDays} days; qualified production: {report.qualifiedDays} days.</p>
       <p>Machine-day roster coverage: {report.coveredMachineDays} of {report.expectedMachineDays}; unscheduled machine-days: {report.unscheduledMachineDays}.</p>
-      {report.total.state==="calculated"?<dl>
-        <dt>Planned</dt><dd>{report.total.planned} {report.total.quantityUnit}</dd>
-        <dt>Accepted</dt><dd>{report.total.accepted} {report.total.quantityUnit}</dd>
-        <dt>Shortfall</dt><dd>{report.total.shortfall} {report.total.quantityUnit}</dd>
-        <dt>Achievement</dt><dd>{report.total.percent.toFixed(2)}%</dd>
-      </dl>:<p>Period totals: {productionStatusText(report.total)}</p>}
-      <button type="button" onClick={()=>downloadProductionCsv(exportProductionCsv(report.daily.map(({day,result})=>({id:day,label:day,result})),"daily",from,through),"production-daily-"+from+"-"+through+".csv")}>Export daily production (CSV)</button>
+      <HistoricalProductionSummary total={report.total}/>
+      <button className="report-secondary-action" type="button" onClick={()=>downloadProductionCsv(exportProductionCsv(report.daily.map(({day,result})=>({id:day,label:day,result})),"daily",from,through),"production-daily-"+from+"-"+through+".csv")}>Export daily production (CSV)</button>
+      <HistoricalProductionQuantityChart daily={report.daily}/>
       <HistoricalProductionAchievementChart daily={report.daily}/>
       <HistoricalOrganizationProduction sources={sources} report={report} from={from} through={through}/>
       {calculated.length>0&&!comparable&&<p>Quantity bars unavailable: daily quantity units differ.</p>}
@@ -93,6 +89,44 @@ export function HistoricalProductionPanel({rows,from,through,client,autoStart,on
           <td>{result.shortfall} {result.quantityUnit}{comparable&&safeQuantityBars&&<meter min={0} max={scale} value={result.shortfall} aria-label={day+" shortfall"}/>}</td><td>{result.percent.toFixed(2)}%</td>
         </>:<td colSpan={4}>{productionStatusText(result)}</td>}</tr>)}</tbody></table>
     </>}
+  </section>;
+}
+
+export function HistoricalProductionSummary({total}:{total:Report["total"]}) {
+  const cards = total.state === "calculated" ? [
+    ["Planned production", `${total.planned} ${total.quantityUnit}`],
+    ["Accepted production", `${total.accepted} ${total.quantityUnit}`],
+    ["Production shortfall", `${total.shortfall} ${total.quantityUnit}`],
+    ["Target achievement", `${total.percent.toFixed(2)}%`],
+  ] : ["Planned production", "Accepted production", "Production shortfall", "Target achievement"]
+    .map(label => [label, productionStatusText(total)]);
+  return <section aria-label="Production period summary">
+    <h3>Period production summary</h3>
+    {total.state !== "calculated" && <p>Period totals: {productionStatusText(total)}</p>}
+    <div className="range-chart-grid">{cards.map(([label,value]) =>
+      <figure key={label} className="range-single-day"><figcaption>{label}</figcaption><strong>{value}</strong></figure>)}</div>
+  </section>;
+}
+
+export function HistoricalProductionQuantityChart({daily}:{daily:Report["daily"]}) {
+  const calculated = daily.flatMap(({result}) => result.state === "calculated" ? [result] : []);
+  const comparable = calculated.length > 0 && new Set(calculated.map(r => r.quantityUnit)).size === 1;
+  const safe = calculated.every(r => r.acceptedChartValue !== null && r.planned <= Number.MAX_SAFE_INTEGER);
+  const scale = Math.max(1, ...calculated.flatMap(r => [r.planned, r.acceptedChartValue ?? 0]));
+  return <section aria-label="Daily production quantity chart">
+    <h3>Daily planned versus accepted quantities</h3>
+    {!calculated.length ? <p>No qualified daily quantities available.</p> : !comparable ?
+      <p>Quantity chart unavailable: daily quantity units differ.</p> : !safe ?
+      <p>Quantity chart unavailable: numeric precision limit.</p> :
+      <div className="range-chart-grid">{daily.map(({day,result}) =>
+        <figure key={day} className="range-single-day"><figcaption>{formatReportDate(day)}</figcaption>
+          {result.state === "calculated" && result.acceptedChartValue !== null ? <>
+            <div>Planned: {result.planned} {result.quantityUnit}</div>
+            <progress max={scale} value={result.planned} aria-label={day+" chart planned"}/>
+            <div>Accepted: {result.accepted} {result.quantityUnit}</div>
+            <progress max={scale} value={result.acceptedChartValue} aria-label={day+" chart accepted"}/>
+          </> : result.state !== "calculated" ? <p>{productionStatusText(result)}</p> : null}
+        </figure>)}</div>}
   </section>;
 }
 
@@ -140,7 +174,7 @@ export function HistoricalOrganizationProduction({sources,report,from,through}:{
       <option value="departmentId">Current departments</option><option value="siteId">Current plants</option><option value="companyId">Current companies</option>
     </select></label>
     {!eligible&&<p>Organization metadata is required for every selected machine.</p>}
-    {results.length>0&&<button type="button" onClick={()=>downloadProductionCsv(exportProductionCsv(results,level,from,through),"production-"+level+"-"+from+"-"+through+".csv")}>Export selected production comparison (CSV)</button>}
+    {results.length>0&&<button className="report-secondary-action" type="button" onClick={()=>downloadProductionCsv(exportProductionCsv(results,level,from,through),"production-"+level+"-"+from+"-"+through+".csv")}>Export selected production comparison (CSV)</button>}
     <section aria-label="Production shortfall comparison">
       <h4>Production target shortfall</h4>
       <p>Accepted quantity shortfall against planned quantity; not scrap or downtime. Missing evidence is not zero.</p>
