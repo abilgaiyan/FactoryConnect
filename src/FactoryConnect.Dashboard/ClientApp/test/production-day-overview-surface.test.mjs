@@ -41,8 +41,8 @@ function successModel() {
   };
 }
 
-function surface(overview, onProductionDayChange = () => {}) {
-  return ProductionDayOverviewSurface({ productionDay, overview, onProductionDayChange });
+function surface(overview) {
+  return ProductionDayOverviewSurface({ overview });
 }
 
 function childrenOf(element) {
@@ -64,30 +64,9 @@ function findElement(element, predicate) {
 
 function render(overview) {
   return renderToStaticMarkup(React.createElement(ProductionDayOverviewSurface, {
-    productionDay,
     overview,
-    onProductionDayChange() {},
   }));
 }
-
-test("surface renders the labelled selected date-only input and routes valid changes through its boundary", () => {
-  const changes = [];
-  const element = surface(binding({ kind: "idle" }), (day) => changes.push(day));
-  const input = findElement(element, (candidate) => candidate.type === "input");
-  const label = findElement(element, (candidate) => candidate.type === "label");
-
-  assert.ok(input);
-  assert.ok(label);
-  assert.equal(input.props.type, "date");
-  assert.equal(input.props.value, productionDay);
-  assert.equal(label.props.htmlFor, input.props.id);
-  assert.equal(childrenOf(label).join(""), "Production day");
-
-  input.props.onChange({ currentTarget: { value: "2026-09-02" } });
-  input.props.onChange({ currentTarget: { value: "not-a-date" } });
-  input.props.onChange({ currentTarget: { value: productionDay } });
-  assert.deepEqual(changes, ["2026-09-02"]);
-});
 
 test("surface refresh control invokes binding and is disabled with aria-busy while loading", () => {
   let refreshCalls = 0;
@@ -161,8 +140,8 @@ test("production day sections retain qualification state and separate evidence f
     return React.createElement("button", { onClick: () => setCount(count + 1) }, `Qualification result ${count}`);
   }
   const h = await mountInDom(React.createElement(ProductionDayOverviewSurface, {
-    productionDay, overview: binding({ kind: "success", model: successModel() }, { refresh: async () => { refreshes++; } }),
-    onProductionDayChange() {}, qualification: React.createElement(Qualification),
+    overview: binding({ kind: "success", model: successModel() }, { refresh: async () => { refreshes++; } }),
+    qualification: React.createElement(Qualification),
   }));
   try {
     const panel = name => h.container.querySelector(`[aria-label="Production day ${name}"]`);

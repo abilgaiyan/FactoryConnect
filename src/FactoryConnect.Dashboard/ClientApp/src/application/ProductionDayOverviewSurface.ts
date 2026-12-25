@@ -1,34 +1,22 @@
 import { ProductionReportActions } from "../presentation/ProductionReportHeader.ts";
 import { formatReportDate, formatReportTimestamp } from "../presentation/date-formatting.ts";
-import { createElement, type ChangeEvent, type ReactElement, type ReactNode, useState } from "react";
+import { createElement, type ReactElement, type ReactNode, useState } from "react";
 
 import { ProductionDayOverviewMatrix, ProductionDayEvidence } from "./ProductionDayOverviewMatrix.ts";
-import { isProductionDaySelection } from "./production-day-reporting.ts";
 import type { ProductionDayOverviewViewState } from "./production-day-overview-state.ts";
 import type { ProductionDayOverviewBinding } from "./use-production-day-overview.ts";
 
 export interface ProductionDayOverviewSurfaceProps {
-  readonly productionDay: string;
   readonly overview: ProductionDayOverviewBinding;
-  readonly onProductionDayChange: (day: string) => void;
   readonly qualification?: ReactNode;
 }
 
 export function ProductionDayOverviewSurface({
-  productionDay,
   overview,
-  onProductionDayChange,
   qualification,
 }: ProductionDayOverviewSurfaceProps): ReactElement {
   const loading = overview.state.kind === "loading";
   const refreshing = overview.state.kind === "refreshing";
-
-  const handleProductionDayChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const nextProductionDay = event.currentTarget.value;
-    if (isProductionDaySelection(nextProductionDay) && nextProductionDay !== productionDay) {
-      onProductionDayChange(nextProductionDay);
-    }
-  };
 
   const handleRefresh = () => {
     void overview.refresh();
@@ -38,14 +26,6 @@ export function ProductionDayOverviewSurface({
     "div",
     { "aria-busy": loading || refreshing ? "true" : "false" },
     createElement(ProductionReportActions, { className: "production-day-overview-controls", label: "Production day actions" },
-    createElement("label", { htmlFor: "production-day-overview-selector" }, "Production day"),
-    createElement("input", {
-      id: "production-day-overview-selector",
-      name: "production-day-overview-selector",
-      type: "date",
-      value: productionDay,
-      onChange: handleProductionDayChange,
-    }),
     createElement("button", {
       type: "button",
       onClick: handleRefresh,

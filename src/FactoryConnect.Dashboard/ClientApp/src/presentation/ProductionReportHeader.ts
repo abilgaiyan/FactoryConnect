@@ -15,3 +15,21 @@ export function ProductionReportFilters({ className, label, role, children }: Re
 export function ProductionReportActions({ className, label, children }: ReportHeaderRegionProps) {
   return createElement("div", { className, "aria-label": label, "data-production-report-region": "actions" }, children);
 }
+
+interface ReportDateProps {
+  readonly productionDay: string;
+  readonly isValid: (day: string) => boolean;
+  readonly onChange: (day: string) => void;
+}
+
+export function ProductionReportDate({ productionDay, isValid, onChange }: ReportDateProps) {
+  return createElement("div", { "data-production-report-region": "date" },
+    createElement("label", { htmlFor: "production-report-date" }, "Production day"),
+    createElement("input", {
+      id: "production-report-date", type: "date", value: isValid(productionDay) ? productionDay : "",
+      onChange: (event: import("react").ChangeEvent<HTMLInputElement>) => {
+        const day = event.currentTarget.value;
+        if (day !== productionDay && isValid(day)) onChange(day);
+      },
+    }));
+}

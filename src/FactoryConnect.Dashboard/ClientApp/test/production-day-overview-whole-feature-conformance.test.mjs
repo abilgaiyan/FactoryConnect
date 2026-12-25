@@ -79,9 +79,7 @@ function binding(state) {
 
 function renderState(state) {
   return renderToStaticMarkup(React.createElement(ProductionDayOverviewSurface, {
-    productionDay: day,
     overview: binding(state),
-    onProductionDayChange() {},
   }));
 }
 

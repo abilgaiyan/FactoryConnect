@@ -54,13 +54,11 @@ function calculatedOee(value = "0.37") {
 
 function renderOverview(state) {
   return renderToStaticMarkup(React.createElement(ProductionDayOverviewSurface, {
-    productionDay,
     overview: {
       state,
       lastSuccessfulRetrieval: null,
       async refresh() {},
     },
-    onProductionDayChange() {},
   }));
 }
 

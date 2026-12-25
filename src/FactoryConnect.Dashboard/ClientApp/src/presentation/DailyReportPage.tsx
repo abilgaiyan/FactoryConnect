@@ -67,7 +67,6 @@ export function DailyReportPage({
 
   return (
     <div className="daily-report-page">
-      <p className="daily-report-controls">Production day: <time dateTime={productionDay}>{formatReportDate(productionDay)}</time></p>
         <ProductionReportFilters className="daily-report-filters" label="Daily report filters">
           <label>
             Production line

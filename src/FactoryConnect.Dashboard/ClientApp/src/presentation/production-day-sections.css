@@ -33,3 +33,9 @@
 
 /* Keep the action row separate from the scope filter panel. */
 #main-content [data-production-report-region="actions"] { align-items: center; }
+
+#main-content [data-production-report-region="date"] {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; margin-block: .75rem;
+}
+#main-content [data-production-report-region="date"] label { font-weight: 600; }
+#main-content [data-production-report-region="date"] input { min-height: 44px; font: inherit; }

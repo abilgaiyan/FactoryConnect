@@ -1,12 +1,11 @@
 import "./presentation/production-day-sections.css";
-import { ProductionReportFilters } from "./presentation/ProductionReportHeader.ts";
+import { ProductionReportDate, ProductionReportFilters } from "./presentation/ProductionReportHeader.ts";
 import { lazy, Suspense } from "react";
 import { CommissioningPage } from "./presentation/CommissioningPage.tsx";
 import { overviewReturn } from "./routing/overview-return.ts";
 import { ManagementOverviewPage } from "./presentation/ManagementOverviewPage.tsx";
 import { MachineCounterReportPage } from "./presentation/MachineCounterReportPage.tsx";
 import { MachineActivityReportPage } from "./presentation/MachineActivityReportPage.tsx";
-import { formatReportDate } from "./presentation/date-formatting.ts";
 import { FleetStatusPage } from "./presentation/FleetStatusPage.tsx";
 import { DateRangePage } from "./presentation/DateRangePage.tsx";
 import {
@@ -198,11 +197,11 @@ function ProductionDayDetail({ productionDay, navigate, runtime }: ProductionDay
         ? (
           <>
             <ProductionReportNavigation productionDay={productionDay} navigate={navigate} current="day" />
+            <ProductionReportDate productionDay={productionDay} isValid={isProductionDaySelection} onChange={day => navigate(productionDayPath(day))} />
             <ProductionDayOverviewVertical
               key={productionDay}
               productionDay={productionDay}
               runtime={runtime}
-              onProductionDayChange={(nextProductionDay) => navigate(productionDayPath(nextProductionDay))}
             />
           </>
         )
@@ -219,15 +218,6 @@ interface ShiftPerformanceSelectionProps {
 
 function ShiftPerformanceSelection({ productionDay, navigate, runtime }: ShiftPerformanceSelectionProps) {
   const validSelection = isShiftPerformanceProductionDaySelection(productionDay);
-  const [selectedProductionDay, setSelectedProductionDay] = useState(validSelection ? productionDay : "");
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (isShiftPerformanceProductionDaySelection(selectedProductionDay)) {
-      navigate(shiftPerformancePath(selectedProductionDay));
-    }
-  };
-
   return (
     <section aria-labelledby="route-title">
       <RouteContext current="Shift performance" navigate={navigate} />
@@ -235,23 +225,11 @@ function ShiftPerformanceSelection({ productionDay, navigate, runtime }: ShiftPe
       {validSelection
         ? (
           <>
-            <p>Selected production day: <time dateTime={productionDay}>{formatReportDate(productionDay)}</time></p>
             <ProductionReportNavigation productionDay={productionDay} navigate={navigate} current="shift" />
           </>
         )
         : <p role="alert">The selected production day is not a valid calendar date.</p>}
-      <form onSubmit={handleSubmit}>
-        <label htmlFor="shift-production-day">Production day</label>
-        <input
-          id="shift-production-day"
-          name="shift-production-day"
-          type="date"
-          required
-          value={selectedProductionDay}
-          onChange={(event) => setSelectedProductionDay(event.currentTarget.value)}
-        />
-        <button type="submit">Select production day</button>
-      </form>
+      <ProductionReportDate productionDay={productionDay} isValid={isShiftPerformanceProductionDaySelection} onChange={day => navigate(shiftPerformancePath(day))} />
       {validSelection
         ? <ShiftPerformanceVertical productionDay={productionDay} runtime={runtime} />
         : null}
@@ -321,6 +299,7 @@ function DailyReportSelection({ productionDay, navigate, runtime }: DailyReportS
       <RouteContext current="Daily report" navigate={navigate} />
       <h1 id="route-title">Daily report</h1>
       <ProductionReportNavigation productionDay={productionDay} navigate={navigate} current="daily" />
+      <ProductionReportDate productionDay={productionDay} isValid={isProductionDaySelection} onChange={day => navigate(dailyReportPath(day))} />
       <DailyReportPage
         productionDay={productionDay}
         state={report.state}
@@ -343,13 +322,11 @@ function ShiftPerformanceVertical({ productionDay, runtime }: ShiftPerformanceVe
 interface ProductionDayOverviewVerticalProps {
   readonly productionDay: string;
   readonly runtime: DashboardApplicationRuntime;
-  readonly onProductionDayChange: (day: string) => void;
 }
 
 function ProductionDayOverviewVertical({
   productionDay,
   runtime,
-  onProductionDayChange,
 }: ProductionDayOverviewVerticalProps) {
   const [line, setLine] = useState("");
   const [machine, setMachine] = useState("");
@@ -368,19 +345,17 @@ function ProductionDayOverviewVertical({
       </select></label>
     </ProductionReportFilters>
     <ScopedProductionDayOverview key={JSON.stringify([productionDay, scope.line, scope.machine])}
-      productionDay={productionDay} runtime={scopedRuntime} onProductionDayChange={onProductionDayChange} />
+      productionDay={productionDay} runtime={scopedRuntime} />
   </>;
 }
 
-function ScopedProductionDayOverview({ productionDay, runtime, onProductionDayChange }: ProductionDayOverviewVerticalProps) {
+function ScopedProductionDayOverview({ productionDay, runtime }: ProductionDayOverviewVerticalProps) {
   const overview = useProductionDayOverview(productionDay, runtime);
 
   return (
     <>
       <ProductionDayOverviewSurface
-        productionDay={productionDay}
         overview={overview}
-        onProductionDayChange={onProductionDayChange}
         qualification={<ProductionDayShiftQualification productionDay={productionDay} sources={runtime.configuration.sources} />}
       />
     </>
