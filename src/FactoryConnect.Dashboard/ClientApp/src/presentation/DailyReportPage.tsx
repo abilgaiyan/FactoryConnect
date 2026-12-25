@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ProductionReportFilters, ProductionReportActions } from "./ProductionReportHeader.ts";
 import { formatRatioAsPercentage } from "../application/production-day-metric-formatting.ts";
 import { dailyReportCsv } from "./daily-report-csv.ts";
 import { formatReportDate, formatReportTimestamp } from "./date-formatting.ts";
@@ -67,7 +68,7 @@ export function DailyReportPage({
   return (
     <div className="daily-report-page">
       {visibleModel !== null && (
-        <div className="daily-report-filters" aria-label="Daily report filters">
+        <ProductionReportFilters className="daily-report-filters" label="Daily report filters">
           <label>
             Production line
             <select value={line} onChange={event => { setSelectedLine(event.target.value); setSelectedMachine(""); setSelectedShift(""); }}>
@@ -89,10 +90,10 @@ export function DailyReportPage({
               {shifts.map(value => <option key={value} value={value}>{value}</option>)}
             </select>
           </label>
-        </div>
+        </ProductionReportFilters>
       )}
 
-      <div className="daily-report-controls" aria-label="Daily report actions">
+      <ProductionReportActions className="daily-report-controls" label="Daily report actions">
         <button
           type="button"
           disabled={state.kind === "loading" || state.kind === "refreshing"}
@@ -110,7 +111,7 @@ export function DailyReportPage({
         >
           Print
         </button>
-      </div>
+      </ProductionReportActions>
 
       <DailyReportLifecycleMessage state={state} />
 

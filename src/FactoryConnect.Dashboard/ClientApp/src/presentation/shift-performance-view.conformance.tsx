@@ -1,10 +1,10 @@
 import type { ComponentProps } from "react";
 
-import { ShiftPerformanceOverviewView } from "./ShiftPerformanceOverviewView.tsx";
+import { ShiftPerformanceOverviewView, type ShiftFilterState } from "./ShiftPerformanceOverviewView.tsx";
 import type { ShiftPerformanceOverview } from "./shift-performance-model.ts";
 
 type ViewProps = ComponentProps<typeof ShiftPerformanceOverviewView>;
-type ExpectedProps = { readonly overview: ShiftPerformanceOverview; readonly showFilters?: boolean; readonly refreshing?: boolean };
+type ExpectedProps = { readonly overview: ShiftPerformanceOverview; readonly showFilters?: boolean; readonly refreshing?: boolean; readonly filters?: ShiftFilterState };
 
 type Assert<T extends true> = T;
 type Equal<A, B> =

@@ -131,3 +131,19 @@ test("presentation contract failure renders the already-classified presentation 
   assert.match(html, /role="alert"/);
   assert.match(html, /classified presentation failure/);
 });
+
+test("persistent shift filters remain visible and disabled before data arrives", () => {
+  const html = render({ kind: "loading", productionDay: day });
+  assert.equal((html.match(/<select disabled=""/g) ?? []).length, 3);
+  assert.match(html, /All production lines/);
+  assert.match(html, /All machines/);
+  assert.match(html, /All shifts/);
+  assert.ok(html.indexOf("data-production-report-region") < html.indexOf("Loading shift performance"));
+});
+
+test("successful shift report renders one enabled filter region", () => {
+  const html = render({ kind: "success", productionDay: day, overview: overview(), isRefreshing: false });
+  assert.equal((html.match(/<select\b/g) ?? []).length, 3);
+  assert.equal((html.match(/data-production-report-region="filters"/g) ?? []).length, 1);
+  assert.doesNotMatch(html, /<select disabled/);
+});

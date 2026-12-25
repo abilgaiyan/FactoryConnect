@@ -1,3 +1,4 @@
+import { ProductionReportActions } from "../presentation/ProductionReportHeader.ts";
 import { formatReportDate, formatReportTimestamp } from "../presentation/date-formatting.ts";
 import { createElement, type ChangeEvent, type ReactElement, type ReactNode, useState } from "react";
 
@@ -36,7 +37,7 @@ export function ProductionDayOverviewSurface({
   return createElement(
     "div",
     { "aria-busy": loading || refreshing ? "true" : "false" },
-    createElement("div", { className: "production-day-overview-controls" },
+    createElement(ProductionReportActions, { className: "production-day-overview-controls", label: "Production day actions" },
     createElement("label", { htmlFor: "production-day-overview-selector" }, "Production day"),
     createElement("input", {
       id: "production-day-overview-selector",

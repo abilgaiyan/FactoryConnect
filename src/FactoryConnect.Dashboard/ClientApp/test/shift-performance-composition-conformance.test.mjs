@@ -137,7 +137,7 @@ test("production Shift Performance composition keeps the frozen dependency direc
   );
   assert.deepEqual(
     await sourceImports("src/presentation/ShiftPerformanceOverviewView.tsx"),
-    ["react", "./ManagementProductionReport.tsx", "./ProductionLineOeePanel.tsx", "./SupervisorDemoOee.tsx", "./date-formatting.ts", "./shift-performance-model.ts", "../application/metric-evidence-next-action.ts", "./shift-performance-view-formatting.ts"],
+    ["react", "./ProductionReportHeader.ts", "./ManagementProductionReport.tsx", "./ProductionLineOeePanel.tsx", "./SupervisorDemoOee.tsx", "./date-formatting.ts", "./shift-performance-model.ts", "../application/metric-evidence-next-action.ts", "./shift-performance-view-formatting.ts"],
   );
   assert.deepEqual(
     await sourceImports("src/application/metric-evidence-next-action.ts"),
@@ -149,7 +149,7 @@ test("production Shift Performance composition keeps the frozen dependency direc
   );
   assert.deepEqual(
     await sourceImports("src/presentation/ShiftPerformancePage.tsx"),
-    ["../application/shift-performance-page-state.ts", "./ShiftPerformancePageStateView.tsx"],
+    ["./ProductionReportHeader.ts", "../application/shift-performance-page-state.ts", "./ShiftPerformancePageStateView.tsx"],
   );
 });
 
@@ -219,7 +219,15 @@ test("two-page production route publishes no partial overview and atomically ren
 
   const pendingText = harness.document.body.textContent ?? "";
   assert.match(pendingText, /Loading shift performance/i);
-  assert.doesNotMatch(pendingText, /Shift A/);
+  // The persistent filter label and placeholder concatenate to "Shift All shifts".
+  assert.doesNotMatch(pendingText, /Shift A\b/);
+  assert.doesNotMatch(pendingText, /Shift B\b/);
+  const pendingFilters = [...harness.document.querySelectorAll("select")];
+  assert.equal(pendingFilters.length, 3);
+  for (const filter of pendingFilters) {
+    assert.equal(filter.disabled, true);
+    assert.deepEqual([...filter.options].map(option => option.value), [""]);
+  }
   assert.doesNotMatch(pendingText, /Machine 1/);
   assert.equal([...harness.document.querySelectorAll("table")].length, 0);
 

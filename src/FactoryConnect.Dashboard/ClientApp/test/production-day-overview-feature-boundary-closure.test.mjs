@@ -189,6 +189,7 @@ test("production-day overview modules use only the exact approved dependency set
     for (const dependency of imports) {
       assert.ok(
         allowedDependencies.has(dependency) ||
+          (modulePath === "src/application/ProductionDayOverviewSurface.ts" && dependency === "../presentation/ProductionReportHeader.ts") ||
           (modulePath === "src/application/OeeExplanation.ts" && dependency === "./metric-evidence-next-action.ts"),
         `${modulePath} imports disallowed production-day overview dependency ${dependency}`,
       );

@@ -12,21 +12,21 @@
 @media print { #main-content .production-report-navigation { display: none !important; } }
 
 /* Shared production reporting controls; retain each report's scope and handlers. */
-#main-content :is(.production-day-overview-controls, .daily-report-filters, .report-filters) {
+#main-content :is([data-production-report-region="filters"], .production-day-overview-controls) {
   display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1rem;
   padding: 1rem; background: #f4f7fb; border-radius: .65rem;
 }
-#main-content :is(.production-day-overview-controls, .daily-report-filters, .report-filters) label:has(select) {
+#main-content :is([data-production-report-region="filters"], .production-day-overview-controls) label:has(select) {
   display: grid; gap: .35rem; font-weight: 600; flex: 1 1 14rem; min-width: 0;
 }
-#main-content :is(.production-day-overview-controls, .daily-report-filters, .report-filters) select {
+#main-content :is([data-production-report-region="filters"], .production-day-overview-controls) select {
   width: 100%; min-width: 0; min-height: 44px; max-width: 100%; box-sizing: border-box;
   border: 1px solid #8c9dad; border-radius: .4rem; background: white;
   color: inherit; font: inherit; padding: .55rem .75rem;
 }
-#main-content :is(.production-report-actions, .daily-report-controls) {
+#main-content :is([data-production-report-region="actions"], .production-report-actions, .daily-report-controls) {
   display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .75rem;
 }
 @media print {
-  #main-content :is(.production-day-overview-controls, .daily-report-filters, .report-filters, .production-report-actions, .daily-report-controls) { display: none !important; }
+  #main-content [data-production-report-region] { display: none !important; }
 }

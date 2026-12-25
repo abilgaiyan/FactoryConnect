@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ProductionReportFilters } from "./ProductionReportHeader.ts";
 import { ManagementProductionReport } from "./ManagementProductionReport.tsx";
 import { ProductionLineOeePanel } from "./ProductionLineOeePanel.tsx";
 import { SupervisorDemoOee } from "./SupervisorDemoOee.tsx";
@@ -13,22 +14,56 @@ import type {
 import { metricEvidenceNextAction } from "../application/metric-evidence-next-action.ts";
 import { formatPresentedMetric, operationalEvidenceMessage } from "./shift-performance-view-formatting.ts";
 
+export function useShiftFilters() {
+  const [lineFilter, setLineFilter] = useState("");
+  const [machineFilter, setMachineFilter] = useState("");
+  const [shiftFilter, setShiftFilter] = useState("");
+  return { lineFilter, setLineFilter, machineFilter, setMachineFilter, shiftFilter, setShiftFilter };
+}
+export type ShiftFilterState = ReturnType<typeof useShiftFilters>;
+const lineKey = (machine: ShiftPerformanceMachine) => JSON.stringify([machine.siteId, machine.productionLineId]);
+
+export function ShiftPerformanceFilters({ overview, filters }: { overview: ShiftPerformanceOverview | undefined; filters: ShiftFilterState }) {
+  const { lineFilter, setLineFilter, machineFilter, setMachineFilter, shiftFilter, setShiftFilter } = filters;
+  const machines = overview?.groups.flatMap(group => group.machines) ?? [];
+  const lines = [...new Map(machines.map(machine => [lineKey(machine), machine])).entries()];
+  const lineMachines = machines.filter(machine => !lineFilter || lineKey(machine) === lineFilter);
+  const shifts = [...new Set(lineMachines.flatMap(machine => machine.shifts.map(shift => shift.shift.shiftId)))];
+  return (
+      <ProductionReportFilters className="report-filters" role="group" label="Equipment performance filters">
+        <label>Production line <select disabled={!overview} value={lineFilter} onChange={event => { setLineFilter(event.target.value); setMachineFilter(""); setShiftFilter(""); }}>
+          <option value="">All production lines</option>
+          {lineFilter && !lines.some(([key]) => key === lineFilter) && <option value={lineFilter}>Selected line (not available)</option>}
+          {lines.map(([key, machine]) => <option key={key} value={key}>{machine.productionLineId} · {machine.siteId}</option>)}
+        </select></label>
+        <label>Machine <select disabled={!overview} value={machineFilter} onChange={event => setMachineFilter(event.target.value)}>
+          <option value="">All machines</option>
+          {machineFilter && !lineMachines.some(machine => machineKey(machine) === machineFilter) && <option value={machineFilter}>Selected machine (not available)</option>}
+          {lineMachines.map(machine => <option key={machineKey(machine)} value={machineKey(machine)}>{machine.displayName} · {machine.productionLineId}</option>)}
+        </select></label>
+        <label>Shift <select disabled={!overview} aria-describedby={overview ? "shift-filter-scope" : undefined} value={shiftFilter} onChange={event => setShiftFilter(event.target.value)}>
+          <option value="">All shifts</option>
+          {shiftFilter && !shifts.includes(shiftFilter) && <option value={shiftFilter}>Selected shift (not available)</option>}
+          {shifts.map(shift => <option key={shift} value={shift}>{shift}</option>)}
+        </select></label>
+        <button type="button" disabled={!overview} onClick={() => { setLineFilter(""); setMachineFilter(""); setShiftFilter(""); }}>Reset filters</button>
+      </ProductionReportFilters>
+  );
+}
+
 export interface ShiftPerformanceOverviewViewProps {
   readonly overview: ShiftPerformanceOverview;
   readonly showFilters?: boolean;
   readonly refreshing?: boolean;
+  readonly filters?: ShiftFilterState;
 }
 
-export function ShiftPerformanceOverviewView({ overview, showFilters = true, refreshing = false }: ShiftPerformanceOverviewViewProps) {
+export function ShiftPerformanceOverviewView({ overview, showFilters = true, refreshing = false, filters }: ShiftPerformanceOverviewViewProps) {
   const [activeSection, setActiveSection] = useState<"overview" | "production" | "oee" | "evidence">("overview");
-  const [lineFilter, setLineFilter] = useState("");
-  const [machineFilter, setMachineFilter] = useState("");
-  const [shiftFilter, setShiftFilter] = useState("");
+  const localFilters = useShiftFilters();
+  const { lineFilter, machineFilter, shiftFilter } = filters ?? localFilters;
   const machines = overview.groups.flatMap(group => group.machines);
-  const lineKey = (machine: ShiftPerformanceMachine) => JSON.stringify([machine.siteId, machine.productionLineId]);
-  const lines = [...new Map(machines.map(machine => [lineKey(machine), machine])).entries()];
   const lineMachines = machines.filter(machine => !lineFilter || lineKey(machine) === lineFilter);
-  const shifts = [...new Set(lineMachines.flatMap(machine => machine.shifts.map(shift => shift.shift.shiftId)))];
   const visibleGroups = overview.groups.map(group => ({
     ...group,
     machines: group.machines.filter(machine => (!lineFilter || lineKey(machine) === lineFilter) && (!machineFilter || machineKey(machine) === machineFilter))
@@ -38,23 +73,9 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true, ref
   const selected = visibleGroups.flatMap(group => group.machines.flatMap(machine => machine.shifts.map(shift => ({ machine, shift }))));
   return (
     <section className={showFilters ? "equipment-performance shift-report-management" : "equipment-performance"} aria-labelledby="shift-performance-title">
-      <h2 id="shift-performance-title">{showFilters ? "Report filters" : "Shift performance"}</h2>
+      <h2 id="shift-performance-title">{showFilters && !filters ? "Report filters" : "Shift performance"}</h2>
       {!showFilters && <p className="report-eyebrow">Equipment performance · Production day: {formatReportDate(overview.productionDay)}</p>}
-      {showFilters && <div className="report-filters" role="group" aria-label="Equipment performance filters">
-        <label>Production line <select value={lineFilter} onChange={event => { setLineFilter(event.target.value); setMachineFilter(""); setShiftFilter(""); }}>
-          <option value="">All production lines</option>
-          {lines.map(([key, machine]) => <option key={key} value={key}>{machine.productionLineId} · {machine.siteId}</option>)}
-        </select></label>
-        <label>Machine <select value={machineFilter} onChange={event => setMachineFilter(event.target.value)}>
-          <option value="">All machines</option>
-          {lineMachines.map(machine => <option key={machineKey(machine)} value={machineKey(machine)}>{machine.displayName} · {machine.productionLineId}</option>)}
-        </select></label>
-        <label>Shift <select aria-describedby="shift-filter-scope" value={shiftFilter} onChange={event => setShiftFilter(event.target.value)}>
-          <option value="">All shifts</option>
-          {shifts.map(shift => <option key={shift} value={shift}>{shift}</option>)}
-        </select></label>
-        <button type="button" onClick={() => { setLineFilter(""); setMachineFilter(""); setShiftFilter(""); }}>Reset filters</button>
-      </div>}
+      {showFilters && !filters && <ShiftPerformanceFilters overview={overview} filters={localFilters} />}
       {showFilters && <p id="shift-filter-scope" className="report-scope-note">The shift filter includes every occurrence of the selected shift. Select one machine and shift occurrence for detailed KPI cards.</p>}
       <p className="report-scope-note">Each result represents one machine and shift interval. Aggregate OEE uses separately qualified evidence.</p>
       {showFilters && <nav className="report-section-nav" aria-label="Shift report sections">

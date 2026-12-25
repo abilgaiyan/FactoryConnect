@@ -1,4 +1,5 @@
 import "./presentation/production-day-sections.css";
+import { ProductionReportFilters } from "./presentation/ProductionReportHeader.ts";
 import { lazy, Suspense } from "react";
 import { CommissioningPage } from "./presentation/CommissioningPage.tsx";
 import { overviewReturn } from "./routing/overview-return.ts";
@@ -356,7 +357,7 @@ function ProductionDayOverviewVertical({
     [runtime.configuration.sources, line, machine]);
   const scopedRuntime = useMemo(() => ({ ...runtime, configuration: { ...runtime.configuration, sources: scope.sources } }), [runtime, scope]);
   return <>
-    <div className="production-day-overview-controls" aria-label="Production day report filters">
+    <ProductionReportFilters className="production-day-overview-controls" label="Production day report filters">
       <label>Production line <select value={scope.line} onChange={event => { setLine(event.currentTarget.value); setMachine(""); }}>
         <option value="">All production lines</option>
         {scope.lines.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
@@ -365,7 +366,7 @@ function ProductionDayOverviewVertical({
         <option value="">All machines</option>
         {scope.machines.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
       </select></label>
-    </div>
+    </ProductionReportFilters>
     <ScopedProductionDayOverview key={JSON.stringify([productionDay, scope.line, scope.machine])}
       productionDay={productionDay} runtime={scopedRuntime} onProductionDayChange={onProductionDayChange} />
   </>;
