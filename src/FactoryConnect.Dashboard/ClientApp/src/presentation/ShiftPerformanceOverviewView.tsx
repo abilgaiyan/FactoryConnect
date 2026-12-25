@@ -51,6 +51,16 @@ export function ShiftPerformanceFilters({ overview, filters }: { overview: Shift
   );
 }
 
+export function filterShiftPerformanceOverview(overview: ShiftPerformanceOverview, { lineFilter, machineFilter, shiftFilter }: Pick<ShiftFilterState, "lineFilter" | "machineFilter" | "shiftFilter">): ShiftPerformanceOverview {
+  const visibleGroups = overview.groups.map(group => ({
+    ...group,
+    machines: group.machines.filter(machine => (!lineFilter || lineKey(machine) === lineFilter) && (!machineFilter || machineKey(machine) === machineFilter))
+      .map(machine => ({ ...machine, shifts: machine.shifts.filter(shift => !shiftFilter || shift.shift.shiftId === shiftFilter) }))
+      .filter(machine => !shiftFilter || machine.shifts.length > 0),
+  })).filter(group => group.machines.length > 0);
+  return { ...overview, groups: visibleGroups };
+}
+
 export interface ShiftPerformanceOverviewViewProps {
   readonly overview: ShiftPerformanceOverview;
   readonly showFilters?: boolean;
@@ -64,12 +74,7 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true, ref
   const { lineFilter, machineFilter, shiftFilter } = filters ?? localFilters;
   const machines = overview.groups.flatMap(group => group.machines);
   const lineMachines = machines.filter(machine => !lineFilter || lineKey(machine) === lineFilter);
-  const visibleGroups = overview.groups.map(group => ({
-    ...group,
-    machines: group.machines.filter(machine => (!lineFilter || lineKey(machine) === lineFilter) && (!machineFilter || machineKey(machine) === machineFilter))
-      .map(machine => ({ ...machine, shifts: machine.shifts.filter(shift => !shiftFilter || shift.shift.shiftId === shiftFilter) }))
-      .filter(machine => !shiftFilter || machine.shifts.length > 0),
-  })).filter(group => group.machines.length > 0);
+  const visibleGroups = filterShiftPerformanceOverview(overview, { lineFilter, machineFilter, shiftFilter }).groups;
   const selected = visibleGroups.flatMap(group => group.machines.flatMap(machine => machine.shifts.map(shift => ({ machine, shift }))));
   return (
     <section className={showFilters ? "equipment-performance shift-report-management" : "equipment-performance"} aria-labelledby="shift-performance-title" data-production-report-print-ready={showFilters ? !refreshing : undefined}>

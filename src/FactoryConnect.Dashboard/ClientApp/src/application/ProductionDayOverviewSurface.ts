@@ -1,4 +1,6 @@
-import { ProductionReportActions, productionReportAction, printProductionReport } from "../presentation/ProductionReportHeader.ts";
+import { ProductionReportActions, productionReportAction, printProductionReport, downloadProductionReportCsv } from "../presentation/ProductionReportHeader.ts";
+import { productionDayCsv } from "./production-report-csv.ts";
+import type { DashboardRuntimeSource } from "./runtime-configuration.ts";
 import { formatReportDate, formatReportTimestamp } from "../presentation/date-formatting.ts";
 import { createElement, type ReactElement, type ReactNode, useState } from "react";
 
@@ -10,12 +12,14 @@ export interface ProductionDayOverviewSurfaceProps {
   readonly overview: ProductionDayOverviewBinding;
   readonly qualification?: ReactNode;
   readonly printScope?: string;
+  readonly sources?: readonly DashboardRuntimeSource[];
 }
 
 export function ProductionDayOverviewSurface({
   overview,
   qualification,
   printScope,
+  sources,
 }: ProductionDayOverviewSurfaceProps): ReactElement {
   const loading = overview.state.kind === "loading";
   const refreshing = overview.state.kind === "refreshing";
@@ -30,7 +34,10 @@ export function ProductionDayOverviewSurface({
     { "aria-busy": loading || refreshing ? "true" : "false", "data-production-report-print-ready": printReady },
     createElement(ProductionReportActions, { className: "production-day-overview-controls", label: "Production day actions" },
     productionReportAction("Refresh", loading || refreshing, handleRefresh),
-      productionReportAction("Print", !printReady, printProductionReport)),
+      productionReportAction("Print", !printReady, printProductionReport),
+      productionReportAction("Export CSV", !printReady, () => {
+        if (overview.state.kind === "success") downloadProductionReportCsv(productionDayCsv(overview.state.model, sources), "factoryconnect-production-day.csv");
+      })),
     overview.state.kind === "success" ? createElement("div", { className: "production-report-print-only", hidden: true },
       createElement("p", null, "Production day: " + formatReportDate(overview.state.model.productionDay)),
       createElement("p", null, printScope ?? "Scope: reporting sources in the current selection."),

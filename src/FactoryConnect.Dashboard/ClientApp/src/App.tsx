@@ -358,6 +358,7 @@ function ScopedProductionDayOverview({ productionDay, runtime, printScope }: Pro
       <ProductionDayOverviewSurface
         overview={overview}
         printScope={printScope}
+        sources={runtime.configuration.sources}
         qualification={<ProductionDayShiftQualification productionDay={productionDay} sources={runtime.configuration.sources} />}
       />
     </>

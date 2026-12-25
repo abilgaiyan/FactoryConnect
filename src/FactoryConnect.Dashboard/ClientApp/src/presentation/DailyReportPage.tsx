@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ProductionReportFilters, ProductionReportActions, productionReportAction } from "./ProductionReportHeader.ts";
+import { ProductionReportFilters, ProductionReportActions, productionReportAction, downloadProductionReportCsv } from "./ProductionReportHeader.ts";
 import { formatRatioAsPercentage } from "../application/production-day-metric-formatting.ts";
 import { dailyReportCsv } from "./daily-report-csv.ts";
 import { formatReportDate, formatReportTimestamp } from "./date-formatting.ts";
@@ -55,14 +55,7 @@ export function DailyReportPage({
 
   function exportCsv() {
     if (filteredModel === null || !canPrintDailyReportState(state)) return;
-    const url = URL.createObjectURL(new Blob([dailyReportCsv(filteredModel, shift === "")], { type: "text/csv;charset=utf-8" }));
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "factoryconnect-daily-report.csv";
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(url);
+    downloadProductionReportCsv(dailyReportCsv(filteredModel, shift === ""), "factoryconnect-daily-report.csv");
   }
 
   return (

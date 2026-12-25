@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
+import { ProductionReportActions, productionReportAction, downloadProductionReportCsv } from "./ProductionReportHeader.ts";
+import { shiftPerformanceCsv } from "../application/production-report-csv.ts";
 import type { ShiftPerformancePageState } from "../application/shift-performance-page-state.ts";
-import { ShiftPerformanceOverviewView, ShiftPerformanceFilters, useShiftFilters } from "./ShiftPerformanceOverviewView.tsx";
+import { ShiftPerformanceOverviewView, ShiftPerformanceFilters, useShiftFilters, filterShiftPerformanceOverview } from "./ShiftPerformanceOverviewView.tsx";
 
 export interface ShiftPerformancePageStateViewProps {
   readonly state: ShiftPerformancePageState;
@@ -15,7 +17,12 @@ function PersistentShiftReport({ state, actions }: ShiftPerformancePageStateView
   const filters = useShiftFilters();
   return <>
     <ShiftPerformanceFilters overview={state.kind === "success" ? state.overview : undefined} filters={filters} />
-    {actions}
+    {actions && <ProductionReportActions className="production-report-actions" label="Shift performance actions">
+      {actions}
+      {productionReportAction("Export CSV", state.kind !== "success" || state.isRefreshing, () => {
+        if (state.kind === "success" && !state.isRefreshing) downloadProductionReportCsv(shiftPerformanceCsv(filterShiftPerformanceOverview(state.overview, filters)), "factoryconnect-shift-performance.csv");
+      })}
+    </ProductionReportActions>}
     {renderContent(state, filters)}
   </>;
 }

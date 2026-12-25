@@ -1,4 +1,4 @@
-import { ProductionReportActions, productionReportAction, printProductionReport } from "./ProductionReportHeader.ts";
+import { productionReportAction, printProductionReport } from "./ProductionReportHeader.ts";
 import type { ShiftPerformancePageState } from "../application/shift-performance-page-state.ts";
 import { ShiftPerformancePageStateView } from "./ShiftPerformancePageStateView.tsx";
 
@@ -12,10 +12,10 @@ export function ShiftPerformancePage({ state, refresh }: ShiftPerformancePagePro
 
   return (
     <ShiftPerformancePageStateView state={state} actions={
-      <ProductionReportActions className="production-report-actions" label="Shift performance actions">
+      <>
         {productionReportAction("Refresh", refreshDisabled, () => invokeShiftPerformanceRefresh(refresh))}
         {productionReportAction("Print", state.kind !== "success" || refreshDisabled, printProductionReport)}
-      </ProductionReportActions>
+      </>
     } />
   );
 }

@@ -172,6 +172,7 @@ test("production-day overview modules use only the exact approved dependency set
     "./runtime-configuration.ts",
     "./production-day-reporting.ts",
     "./production-day-presentation.ts",
+    "./production-report-csv.ts",
     "./production-day-overview-state.ts",
     "./use-production-day-reporting.ts",
     "./use-production-day-overview.ts",
