@@ -13,8 +13,10 @@ import {
   type MouseEvent,
   type PropsWithChildren,
   useState,
+  useMemo,
 } from "react";
 
+import { productionDayScope } from "./application/production-day-scope.ts";
 import type { DashboardApplicationRuntime } from "./application/application-runtime.ts";
 import { dailyReportPath } from "./application/daily-report-navigation.ts";
 import { productionDayPath } from "./application/production-day-navigation.ts";
@@ -354,6 +356,28 @@ function ProductionDayOverviewVertical({
   runtime,
   onProductionDayChange,
 }: ProductionDayOverviewVerticalProps) {
+  const [line, setLine] = useState("");
+  const [machine, setMachine] = useState("");
+  const scope = useMemo(() => productionDayScope(runtime.configuration.sources, line, machine),
+    [runtime.configuration.sources, line, machine]);
+  const scopedRuntime = useMemo(() => ({ ...runtime, configuration: { ...runtime.configuration, sources: scope.sources } }), [runtime, scope]);
+  return <>
+    <div className="production-day-overview-controls" aria-label="Production day report filters">
+      <label>Production line <select value={scope.line} onChange={event => { setLine(event.currentTarget.value); setMachine(""); }}>
+        <option value="">All production lines</option>
+        {scope.lines.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+      </select></label>
+      <label>Machine <select value={scope.machine} onChange={event => setMachine(event.currentTarget.value)}>
+        <option value="">All machines</option>
+        {scope.machines.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+      </select></label>
+    </div>
+    <ScopedProductionDayOverview key={JSON.stringify([productionDay, scope.line, scope.machine])}
+      productionDay={productionDay} runtime={scopedRuntime} onProductionDayChange={onProductionDayChange} />
+  </>;
+}
+
+function ScopedProductionDayOverview({ productionDay, runtime, onProductionDayChange }: ProductionDayOverviewVerticalProps) {
   const overview = useProductionDayOverview(productionDay, runtime);
 
   return (
