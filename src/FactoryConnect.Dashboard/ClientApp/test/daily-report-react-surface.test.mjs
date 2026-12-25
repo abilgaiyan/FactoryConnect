@@ -215,6 +215,10 @@ test("loading, invalid selection, and failure without a previous model render no
       const rendered = await renderPage(current.state);
       try {
         assert.equal(rendered.container.querySelector("article.daily-report-document"), null);
+        const filters = [...rendered.container.querySelectorAll(".daily-report-filters select")];
+        assert.equal(filters.length, 3);
+        assert.ok(filters.every(select => select.disabled && select.options.length === 1));
+        assert.equal(button(rendered.container, "Export CSV").disabled, true);
         assert.equal(button(rendered.container, "Print").disabled, true);
       } finally {
         await rendered.dispose();

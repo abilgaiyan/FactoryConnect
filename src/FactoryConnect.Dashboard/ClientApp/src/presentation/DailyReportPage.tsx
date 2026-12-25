@@ -67,31 +67,30 @@ export function DailyReportPage({
 
   return (
     <div className="daily-report-page">
-      {visibleModel !== null && (
+      <p className="daily-report-controls">Production day: <time dateTime={productionDay}>{formatReportDate(productionDay)}</time></p>
         <ProductionReportFilters className="daily-report-filters" label="Daily report filters">
           <label>
             Production line
-            <select value={line} onChange={event => { setSelectedLine(event.target.value); setSelectedMachine(""); setSelectedShift(""); }}>
+            <select disabled={visibleModel === null} value={line} onChange={event => { setSelectedLine(event.target.value); setSelectedMachine(""); setSelectedShift(""); }}>
               <option value="">All production lines</option>
               {lines.map(value => <option key={value} value={value}>{value}</option>)}
             </select>
           </label>
           <label>
             Machine
-            <select value={machine} onChange={event => { setSelectedMachine(event.target.value); setSelectedShift(""); }}>
+            <select disabled={visibleModel === null} value={machine} onChange={event => { setSelectedMachine(event.target.value); setSelectedShift(""); }}>
               <option value="">All machines</option>
               {machines.map(item => <option key={item.processorId + ":" + item.machineId} value={item.machineId}>{item.displayName}</option>)}
             </select>
           </label>
           <label>
             Shift
-            <select value={shift} onChange={event => setSelectedShift(event.target.value)}>
+            <select disabled={visibleModel === null} value={shift} onChange={event => setSelectedShift(event.target.value)}>
               <option value="">All shifts</option>
               {shifts.map(value => <option key={value} value={value}>{value}</option>)}
             </select>
           </label>
         </ProductionReportFilters>
-      )}
 
       <ProductionReportActions className="daily-report-controls" label="Daily report actions">
         <button
