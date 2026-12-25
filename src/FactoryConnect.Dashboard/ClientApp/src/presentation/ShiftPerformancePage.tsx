@@ -11,7 +11,7 @@ export function ShiftPerformancePage({ state, refresh }: ShiftPerformancePagePro
   const refreshDisabled = isShiftPerformanceRefreshDisabled(state);
 
   return (
-    <>
+    <ShiftPerformancePageStateView state={state} actions={
       <ProductionReportActions className="production-report-actions" label="Shift performance actions">
       <button
         type="button"
@@ -23,8 +23,7 @@ export function ShiftPerformancePage({ state, refresh }: ShiftPerformancePagePro
         Refresh
       </button>
       </ProductionReportActions>
-      <ShiftPerformancePageStateView state={state} />
-    </>
+    } />
   );
 }
 

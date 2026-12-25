@@ -49,7 +49,7 @@ export function ProductionDayOverviewSurface({
     createElement("button", {
       type: "button",
       onClick: handleRefresh,
-      disabled: loading,
+      disabled: loading || refreshing,
     }, "Refresh")),
     overview.lastSuccessfulRetrieval === null
       ? null

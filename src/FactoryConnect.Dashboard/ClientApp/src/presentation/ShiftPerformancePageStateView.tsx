@@ -1,18 +1,21 @@
+import type { ReactNode } from "react";
 import type { ShiftPerformancePageState } from "../application/shift-performance-page-state.ts";
 import { ShiftPerformanceOverviewView, ShiftPerformanceFilters, useShiftFilters } from "./ShiftPerformanceOverviewView.tsx";
 
 export interface ShiftPerformancePageStateViewProps {
   readonly state: ShiftPerformancePageState;
+  readonly actions?: ReactNode;
 }
 
-export function ShiftPerformancePageStateView({ state }: ShiftPerformancePageStateViewProps) {
-  return <PersistentShiftReport key={state.productionDay} state={state} />;
+export function ShiftPerformancePageStateView({ state, actions }: ShiftPerformancePageStateViewProps) {
+  return <PersistentShiftReport key={state.productionDay} state={state} actions={actions} />;
 }
 
-function PersistentShiftReport({ state }: ShiftPerformancePageStateViewProps) {
+function PersistentShiftReport({ state, actions }: ShiftPerformancePageStateViewProps) {
   const filters = useShiftFilters();
   return <>
     <ShiftPerformanceFilters overview={state.kind === "success" ? state.overview : undefined} filters={filters} />
+    {actions}
     {renderContent(state, filters)}
   </>;
 }

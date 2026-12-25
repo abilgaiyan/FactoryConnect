@@ -12,14 +12,14 @@
 @media print { #main-content .production-report-navigation { display: none !important; } }
 
 /* Shared production reporting controls; retain each report's scope and handlers. */
-#main-content :is([data-production-report-region="filters"], .production-day-overview-controls) {
+#main-content [data-production-report-region="filters"] {
   display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1rem;
   padding: 1rem; background: #f4f7fb; border-radius: .65rem;
 }
-#main-content :is([data-production-report-region="filters"], .production-day-overview-controls) label:has(select) {
+#main-content [data-production-report-region="filters"] label:has(select) {
   display: grid; gap: .35rem; font-weight: 600; flex: 1 1 14rem; min-width: 0;
 }
-#main-content :is([data-production-report-region="filters"], .production-day-overview-controls) select {
+#main-content [data-production-report-region="filters"] select {
   width: 100%; min-width: 0; min-height: 44px; max-width: 100%; box-sizing: border-box;
   border: 1px solid #8c9dad; border-radius: .4rem; background: white;
   color: inherit; font: inherit; padding: .55rem .75rem;
@@ -30,3 +30,6 @@
 @media print {
   #main-content [data-production-report-region] { display: none !important; }
 }
+
+/* Keep the action row separate from the scope filter panel. */
+#main-content [data-production-report-region="actions"] { align-items: center; }

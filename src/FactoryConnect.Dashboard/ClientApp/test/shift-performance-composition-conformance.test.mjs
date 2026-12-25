@@ -145,7 +145,7 @@ test("production Shift Performance composition keeps the frozen dependency direc
   );
   assert.deepEqual(
     await sourceImports("src/presentation/ShiftPerformancePageStateView.tsx"),
-    ["../application/shift-performance-page-state.ts", "./ShiftPerformanceOverviewView.tsx"],
+    ["react", "../application/shift-performance-page-state.ts", "./ShiftPerformanceOverviewView.tsx"],
   );
   assert.deepEqual(
     await sourceImports("src/presentation/ShiftPerformancePage.tsx"),
@@ -219,6 +219,11 @@ test("two-page production route publishes no partial overview and atomically ren
 
   const pendingText = harness.document.body.textContent ?? "";
   assert.match(pendingText, /Loading shift performance/i);
+  const filtersRegion = harness.document.querySelector('[data-production-report-region="filters"]');
+  const actionsRegion = harness.document.querySelector('[data-production-report-region="actions"]');
+  assert.ok(filtersRegion && actionsRegion);
+  assert.ok(filtersRegion.compareDocumentPosition(actionsRegion) & 4);
+  assert.equal(actionsRegion.querySelector("button").disabled, true);
   // The persistent filter label and placeholder concatenate to "Shift All shifts".
   assert.doesNotMatch(pendingText, /Shift A\b/);
   assert.doesNotMatch(pendingText, /Shift B\b/);

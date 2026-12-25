@@ -182,3 +182,9 @@ test("production day sections retain qualification state and separate evidence f
     assert.equal(refreshes, 0);
   } finally { await h.dispose(); }
 });
+
+test("refresh is disabled during an in-flight production-day refresh", () => {
+  const element = surface(binding({ kind: "refreshing", model: successModel() }));
+  const button = findElement(element, candidate => candidate.type === "button");
+  assert.equal(button.props.disabled, true);
+});

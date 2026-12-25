@@ -1,10 +1,10 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import type { ShiftPerformancePageState } from "../application/shift-performance-page-state.ts";
 import { ShiftPerformancePageStateView } from "./ShiftPerformancePageStateView.tsx";
 
 type ViewProps = ComponentProps<typeof ShiftPerformancePageStateView>;
-type ExpectedProps = { readonly state: ShiftPerformancePageState };
+type ExpectedProps = { readonly state: ShiftPerformancePageState; readonly actions?: ReactNode };
 
 type Assert<T extends true> = T;
 type Equal<A, B> =
@@ -15,4 +15,4 @@ type Equal<A, B> =
       : false
     : false;
 
-export type ShiftPerformancePageStateViewAcceptsOnlyClassifiedState = Assert<Equal<ViewProps, ExpectedProps>>;
+export type ShiftPerformancePageStateViewAcceptsClassifiedStateAndOptionalActions = Assert<Equal<ViewProps, ExpectedProps>>;
