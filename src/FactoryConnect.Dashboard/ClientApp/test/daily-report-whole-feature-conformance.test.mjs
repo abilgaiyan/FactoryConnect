@@ -60,6 +60,7 @@ test("Daily Report production modules keep the exact approved dependency directi
     await sourceImports("src/presentation/DailyReportPage.tsx"),
     [
       "react",
+      "../application/production-day-metric-formatting.ts",
       "./daily-report-csv.ts",
       "./date-formatting.ts",
       "../application/daily-report-lifecycle.ts",

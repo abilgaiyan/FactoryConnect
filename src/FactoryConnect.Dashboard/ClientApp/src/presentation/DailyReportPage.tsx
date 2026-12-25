@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { formatRatioAsPercentage } from "../application/production-day-metric-formatting.ts";
 import { dailyReportCsv } from "./daily-report-csv.ts";
 import { formatReportDate, formatReportTimestamp } from "./date-formatting.ts";
 import type { DailyReportLifecycleState } from "../application/daily-report-lifecycle.ts";
@@ -161,6 +162,7 @@ function DailyReportDocument({
       </header>
 
       <DailyReportOeeSummary model={model} shiftFiltered={shiftFiltered} />
+      <DailyReportComparison model={model} shiftFiltered={shiftFiltered} />
 
       {model.groups.length === 0
         ? <p>No configured reporting sources.</p>
@@ -193,6 +195,36 @@ function DailyReportOeeSummary({ model, shiftFiltered }: { readonly model: Daily
         <div><dt>Missing</dt><dd>{summary.missing}</dd></div>
       </dl>
       <p>Coverage counts only. No combined or average OEE is inferred from these results.</p>
+    </section>
+  );
+}
+
+function DailyReportComparison({ model, shiftFiltered }: { readonly model: DailyReportModel; readonly shiftFiltered: boolean }) {
+  const rows = model.groups.flatMap(group => group.machines.flatMap(machine => {
+    const scopes = shiftFiltered
+      ? machine.shifts.map(shift => ({ label: `${machine.displayName} · ${shift.shift.shiftId} · ${formatReportTimestamp(shift.shift.startsAtUtc)}`, cells: shift.cells }))
+      : [{ label: machine.displayName, cells: machine.productionDayCells }];
+    return scopes.map(scope => ({ ...scope, source: `${machine.machineId} / ${machine.processorId}` }));
+  }));
+  if (rows.length === 0) return null;
+  return (
+    <section className="daily-report-comparison" aria-label="Reported OEE comparison">
+      <h3>{shiftFiltered ? "Selected shift OEE comparison" : "Reported daily OEE comparison (provisional)"}</h3>
+      <p>Reported values only. Missing evidence is not zero. Bars use a common 0–100% scale; values outside that range are shown without a bar.</p>
+      {rows.map((row, index) => {
+        const cell = row.cells.find(item => item.metricKey === "oee");
+        const ratio = cell?.state === "calculated" && cell.unit.toLowerCase() === "ratio" ? Number(cell.value) : null;
+        const label = cell?.state === "calculated"
+          ? cell.unit.toLowerCase() === "ratio" ? `${formatRatioAsPercentage(cell.value)}%` : `${String(cell.value)} ${cell.unit}`
+          : cell?.state === "unavailable" ? "Unavailable" : cell?.state === "insufficient-evidence" ? "Insufficient evidence" : "Missing";
+        return <div className="daily-report-comparison-row" key={`${row.source}:${index}`}>
+          <span title={row.source}>{row.label}</span>
+          {ratio !== null && Number.isFinite(ratio) && ratio >= 0 && ratio <= 1
+            ? <meter min={0} max={1} value={ratio} aria-label={`${row.label} reported OEE`} />
+            : <span>No comparable bar</span>}
+          <strong>{label}</strong>
+        </div>;
+      })}
     </section>
   );
 }

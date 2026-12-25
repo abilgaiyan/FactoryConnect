@@ -81,3 +81,20 @@
 .daily-report-summary dt { font-weight: 600; }
 .daily-report-summary dd { margin: 0.25rem 0 0; font-size: 1.4rem; }
 @media print { .daily-report-summary { break-inside: avoid; } }
+
+/* Screen dashboard styling; the original printable report remains intact. */
+@media screen {
+  .daily-report-controls { flex-wrap: wrap; }
+  .daily-report-summary { border-color: #dbe3e9; }
+  .daily-report-summary dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.75rem; }
+  .daily-report-summary dl > div { background: #f1f6f9; padding: 0.85rem; border-radius: 0.35rem; }
+  .daily-report-comparison-row { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(6rem, 3fr) minmax(6rem, auto); gap: 0.75rem; align-items: center; padding: 0.65rem; background: #f1f6f9; margin-block: 0.4rem; border-radius: 0.35rem; }
+  .daily-report-comparison-row meter { width: 100%; }
+  .daily-report-metrics th { background: #e8eff6; }
+  .daily-report-metrics th, .daily-report-metrics td { border-color: #dbe3e9; }
+  .daily-report-machine { overflow-x: auto; }
+}
+@media screen and (max-width: 600px) {
+  .daily-report-comparison-row { grid-template-columns: 1fr; }
+}
+@media print { .daily-report-comparison { display: none !important; } }

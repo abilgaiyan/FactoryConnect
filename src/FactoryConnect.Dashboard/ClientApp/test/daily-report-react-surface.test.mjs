@@ -124,6 +124,26 @@ test("successful Daily Report renders hierarchy and metric states and wires Prin
   }
 });
 
+test("Daily Report comparison uses reported OEE and selected shift scope without replacing exact tables", async () => {
+  const rendered = await renderPage({ kind: "success", productionDay: day, model, canPrint: true });
+  try {
+    const comparison = rendered.container.querySelector(".daily-report-comparison");
+    assert.match(comparison.textContent, /provisional/);
+    assert.equal(comparison.querySelector("meter").value, 0.61);
+    assert.match(comparison.textContent, /61%/);
+    const select = rendered.container.querySelectorAll(".daily-report-filters select")[2];
+    await act(async () => {
+      select.value = "Shift A";
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(comparison.querySelector("meter").value, 0.49);
+    assert.match(comparison.textContent, /49%/);
+    assert.equal(rendered.container.querySelectorAll(".daily-report-metrics").length, 1);
+  } finally {
+    await rendered.dispose();
+  }
+});
+
 test("refreshing keeps the previous report visible, marks it stale, and disables Print", async () => {
   let printCalls = 0;
   const rendered = await renderPage(
