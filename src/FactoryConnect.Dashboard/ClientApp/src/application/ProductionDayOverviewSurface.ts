@@ -1,4 +1,4 @@
-import { ProductionReportActions } from "../presentation/ProductionReportHeader.ts";
+import { ProductionReportActions, productionReportAction } from "../presentation/ProductionReportHeader.ts";
 import { formatReportDate, formatReportTimestamp } from "../presentation/date-formatting.ts";
 import { createElement, type ReactElement, type ReactNode, useState } from "react";
 
@@ -26,11 +26,7 @@ export function ProductionDayOverviewSurface({
     "div",
     { "aria-busy": loading || refreshing ? "true" : "false" },
     createElement(ProductionReportActions, { className: "production-day-overview-controls", label: "Production day actions" },
-    createElement("button", {
-      type: "button",
-      onClick: handleRefresh,
-      disabled: loading || refreshing,
-    }, "Refresh")),
+    productionReportAction("Refresh", loading || refreshing, handleRefresh)),
     overview.lastSuccessfulRetrieval === null
       ? null
       : createElement(

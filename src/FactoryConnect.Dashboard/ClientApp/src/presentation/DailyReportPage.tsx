@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ProductionReportFilters, ProductionReportActions } from "./ProductionReportHeader.ts";
+import { ProductionReportFilters, ProductionReportActions, productionReportAction } from "./ProductionReportHeader.ts";
 import { formatRatioAsPercentage } from "../application/production-day-metric-formatting.ts";
 import { dailyReportCsv } from "./daily-report-csv.ts";
 import { formatReportDate, formatReportTimestamp } from "./date-formatting.ts";
@@ -92,23 +92,9 @@ export function DailyReportPage({
         </ProductionReportFilters>
 
       <ProductionReportActions className="daily-report-controls" label="Daily report actions">
-        <button
-          type="button"
-          disabled={state.kind === "loading" || state.kind === "refreshing"}
-          onClick={() => { void refresh(); }}
-        >
-          Refresh
-        </button>
-        <button type="button" disabled={!canPrintDailyReportState(state) || filteredModel === null} onClick={exportCsv}>
-          Export CSV
-        </button>
-        <button
-          type="button"
-          disabled={!canPrintDailyReportState(state)}
-          onClick={() => print()}
-        >
-          Print
-        </button>
+        {productionReportAction("Refresh", state.kind === "loading" || state.kind === "refreshing", refresh)}
+        {productionReportAction("Print", !canPrintDailyReportState(state) || filteredModel === null, print)}
+        {productionReportAction("Export CSV", !canPrintDailyReportState(state) || filteredModel === null, exportCsv)}
       </ProductionReportActions>
 
       <DailyReportLifecycleMessage state={state} />

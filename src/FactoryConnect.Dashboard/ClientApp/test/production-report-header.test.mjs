@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ProductionReportFilters, ProductionReportActions, ProductionReportDate } from "../src/presentation/ProductionReportHeader.ts";
+import { ProductionReportFilters, ProductionReportActions, ProductionReportDate, productionReportAction } from "../src/presentation/ProductionReportHeader.ts";
 
 test("shared report regions preserve labels, children and existing class hooks", () => {
   const filters = renderToStaticMarkup(createElement(ProductionReportFilters,
@@ -31,4 +31,18 @@ test("shared date selector accepts only changed valid dates and recovers invalid
   for (const value of ["", "invalid", props.productionDay, "2026-09-02"]) input.props.onChange({ currentTarget: { value } });
   assert.deepEqual(changes, ["2026-09-02"]);
   assert.equal(ProductionReportDate({ ...props, productionDay: "invalid" }).props.children[1].props.value, "");
+});
+
+test("shared actions guard disabled callbacks and preserve button semantics", () => {
+  const calls = [];
+  for (const label of ["Refresh", "Print", "Export CSV"]) {
+    const disabled = productionReportAction(label, true, () => calls.push(label));
+    assert.equal(disabled.props.type, "button");
+    assert.equal(disabled.props.disabled, true);
+    disabled.props.onClick();
+    const enabled = productionReportAction(label, false, () => calls.push(label));
+    assert.equal(enabled.props.disabled, false);
+    enabled.props.onClick();
+  }
+  assert.deepEqual(calls, ["Refresh", "Print", "Export CSV"]);
 });

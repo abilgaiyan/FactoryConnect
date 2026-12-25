@@ -33,3 +33,10 @@ export function ProductionReportDate({ productionDay, isValid, onChange }: Repor
       },
     }));
 }
+
+// Report owners decide readiness; the shared control enforces it at invocation.
+export function productionReportAction(label: "Refresh" | "Print" | "Export CSV", disabled: boolean, invoke: () => void | Promise<void>) {
+  return createElement("button", { type: "button", disabled, onClick: () => {
+    if (!disabled) void invoke();
+  } }, label);
+}

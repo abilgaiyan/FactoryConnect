@@ -82,6 +82,10 @@ test("surface refresh control invokes binding and is disabled with aria-busy whi
   assert.equal(button.props.disabled, true);
   assert.equal(element.props["aria-busy"], "true");
   button.props.onClick();
+  assert.equal(refreshCalls, 0);
+  const ready = findElement(surface(binding({ kind: "success", model: successModel() }, { async refresh() { refreshCalls++; } })), candidate => candidate.type === "button");
+  assert.equal(ready.props.disabled, false);
+  ready.props.onClick();
   assert.equal(refreshCalls, 1);
 
   const html = render(overview);
