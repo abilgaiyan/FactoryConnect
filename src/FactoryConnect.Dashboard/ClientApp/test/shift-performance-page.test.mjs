@@ -99,3 +99,16 @@ test("refresh invocation delegates exactly once and preserves rejection identity
   );
   assert.equal(calls, 1);
 });
+
+test("shift performance print is enabled only for non-refreshing authoritative results", () => {
+  const success = { kind: "success", productionDay: day, overview: overview(), isRefreshing: false };
+  assert.match(render(success), /<button type="button">Print<\/button>/);
+  for (const state of [
+    { ...success, isRefreshing: true },
+    { kind: "loading", productionDay: day },
+    { kind: "invalid-request", productionDay: day, message: "invalid" },
+    { kind: "roster-coverage-required", productionDay: day, machineId: "M1", siteId: "site-a", businessDate: day },
+    { kind: "transport-failure", productionDay: day, message: "offline" },
+    { kind: "presentation-contract-failure", productionDay: day, message: "invalid presentation", isRefreshing: false },
+  ]) assert.match(render(state), /<button type="button" disabled="">Print<\/button>/);
+});

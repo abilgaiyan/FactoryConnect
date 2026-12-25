@@ -1,4 +1,4 @@
-import { ProductionReportActions, productionReportAction } from "../presentation/ProductionReportHeader.ts";
+import { ProductionReportActions, productionReportAction, printProductionReport } from "../presentation/ProductionReportHeader.ts";
 import { formatReportDate, formatReportTimestamp } from "../presentation/date-formatting.ts";
 import { createElement, type ReactElement, type ReactNode, useState } from "react";
 
@@ -9,14 +9,17 @@ import type { ProductionDayOverviewBinding } from "./use-production-day-overview
 export interface ProductionDayOverviewSurfaceProps {
   readonly overview: ProductionDayOverviewBinding;
   readonly qualification?: ReactNode;
+  readonly printScope?: string;
 }
 
 export function ProductionDayOverviewSurface({
   overview,
   qualification,
+  printScope,
 }: ProductionDayOverviewSurfaceProps): ReactElement {
   const loading = overview.state.kind === "loading";
   const refreshing = overview.state.kind === "refreshing";
+  const printReady = overview.state.kind === "success";
 
   const handleRefresh = () => {
     void overview.refresh();
@@ -24,9 +27,14 @@ export function ProductionDayOverviewSurface({
 
   return createElement(
     "div",
-    { "aria-busy": loading || refreshing ? "true" : "false" },
+    { "aria-busy": loading || refreshing ? "true" : "false", "data-production-report-print-ready": printReady },
     createElement(ProductionReportActions, { className: "production-day-overview-controls", label: "Production day actions" },
-    productionReportAction("Refresh", loading || refreshing, handleRefresh)),
+    productionReportAction("Refresh", loading || refreshing, handleRefresh),
+      productionReportAction("Print", !printReady, printProductionReport)),
+    overview.state.kind === "success" ? createElement("div", { className: "production-report-print-only", hidden: true },
+      createElement("p", null, "Production day: " + formatReportDate(overview.state.model.productionDay)),
+      createElement("p", null, printScope ?? "Scope: reporting sources in the current selection."),
+      createElement("p", null, "Printed overview and evidence only. Independently queried shift qualification is not included. Daily OEE remains provisional.")) : null,
     overview.lastSuccessfulRetrieval === null
       ? null
       : createElement(
@@ -78,7 +86,7 @@ function ProductionDaySections({ state, qualification }: { readonly state: Produ
       ...sections.map(name => createElement("button", { key: name, type: "button", "aria-pressed": section === name, onClick: () => setSection(name) }, name))),
     createElement("section", { className: "report-section-panel", "aria-label": "Production day overview", hidden: section !== "Overview" },
       createElement(ProductionDayOverviewStateView, { state, includeDetails: false })),
-    createElement("section", { className: "report-section-panel", "aria-label": "Production day qualification", hidden: section !== "Qualification" }, qualification),
+    createElement("section", { className: "report-section-panel", "aria-label": "Production day qualification", "data-production-report-print-exclude": true, hidden: section !== "Qualification" }, qualification),
     createElement("section", { className: "report-section-panel", "aria-label": "Production day evidence", hidden: section !== "Evidence" },
       model === null ? createElement("p", null, "No loaded production-day evidence available.") : createElement(ProductionDayEvidence, { model })));
 }

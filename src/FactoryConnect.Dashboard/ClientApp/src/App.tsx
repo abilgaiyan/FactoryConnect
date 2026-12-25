@@ -345,17 +345,19 @@ function ProductionDayOverviewVertical({
       </select></label>
     </ProductionReportFilters>
     <ScopedProductionDayOverview key={JSON.stringify([productionDay, scope.line, scope.machine])}
-      productionDay={productionDay} runtime={scopedRuntime} />
+      productionDay={productionDay} runtime={scopedRuntime}
+      printScope={`Production line: ${scope.lines.find(option => option.id === scope.line)?.label ?? "All production lines"} · Machine: ${scope.machines.find(option => option.id === scope.machine)?.label ?? "All machines"}`} />
   </>;
 }
 
-function ScopedProductionDayOverview({ productionDay, runtime }: ProductionDayOverviewVerticalProps) {
+function ScopedProductionDayOverview({ productionDay, runtime, printScope }: ProductionDayOverviewVerticalProps & { readonly printScope: string }) {
   const overview = useProductionDayOverview(productionDay, runtime);
 
   return (
     <>
       <ProductionDayOverviewSurface
         overview={overview}
+        printScope={printScope}
         qualification={<ProductionDayShiftQualification productionDay={productionDay} sources={runtime.configuration.sources} />}
       />
     </>

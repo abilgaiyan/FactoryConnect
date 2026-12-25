@@ -40,3 +40,23 @@ export function productionReportAction(label: "Refresh" | "Print" | "Export CSV"
     if (!disabled) void invoke();
   } }, label);
 }
+
+// Print the loaded primary report, expanding only its own evidence disclosures.
+export function printProductionReport(): void {
+  const report = document.querySelector('[data-production-report-print-ready="true"]');
+  if (!report) return;
+  const closed = [...report.querySelectorAll<HTMLDetailsElement>("details:not([open])")]
+    .filter(detail => !detail.closest("[data-production-report-print-exclude]"));
+  const restore = () => {
+    window.removeEventListener("afterprint", restore);
+    for (const detail of closed) detail.open = false;
+  };
+  for (const detail of closed) detail.open = true;
+  window.addEventListener("afterprint", restore, { once: true });
+  try {
+    window.print();
+  } catch (error) {
+    restore();
+    throw error;
+  }
+}

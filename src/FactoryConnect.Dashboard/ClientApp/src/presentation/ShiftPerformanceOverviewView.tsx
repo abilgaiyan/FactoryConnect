@@ -72,8 +72,16 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true, ref
   })).filter(group => group.machines.length > 0);
   const selected = visibleGroups.flatMap(group => group.machines.flatMap(machine => machine.shifts.map(shift => ({ machine, shift }))));
   return (
-    <section className={showFilters ? "equipment-performance shift-report-management" : "equipment-performance"} aria-labelledby="shift-performance-title">
+    <section className={showFilters ? "equipment-performance shift-report-management" : "equipment-performance"} aria-labelledby="shift-performance-title" data-production-report-print-ready={showFilters ? !refreshing : undefined}>
       <h2 id="shift-performance-title">{showFilters && !filters ? "Report filters" : "Shift performance"}</h2>
+      {showFilters && !refreshing && <div className="production-report-print-only" hidden>
+        <p>Production day: {formatReportDate(overview.productionDay)}</p>
+        <p>Production line: {lineFilter ? (() => {
+          const line = machines.find(machine => lineKey(machine) === lineFilter);
+          return line ? `${line.productionLineId} · ${line.siteId}` : "Selected line (not available)";
+        })() : "All production lines"} · Machine: {machineFilter ? machines.find(machine => machineKey(machine) === machineFilter)?.displayName ?? "Selected machine (not available)" : "All machines"} · Shift: {shiftFilter || "All shifts"}</p>
+        <p>Printed overview and evidence only. Independently queried production, aggregate OEE and demonstration metrics are not included.</p>
+      </div>}
       {!showFilters && <p className="report-eyebrow">Equipment performance · Production day: {formatReportDate(overview.productionDay)}</p>}
       {showFilters && !filters && <ShiftPerformanceFilters overview={overview} filters={localFilters} />}
       {showFilters && <p id="shift-filter-scope" className="report-scope-note">The shift filter includes every occurrence of the selected shift. Select one machine and shift occurrence for detailed KPI cards.</p>}
@@ -83,10 +91,10 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true, ref
           <button key={id} type="button" aria-pressed={activeSection === id} onClick={() => setActiveSection(id)}>{label}</button>
         ))}
       </nav>}
-      <div className="report-section-panel" data-report-section="production" hidden={showFilters && activeSection !== "production"}>
+      <div className="report-section-panel" data-report-section="production" data-production-report-print-exclude hidden={showFilters && activeSection !== "production"}>
       {showFilters && selected.length > 0 && <ManagementProductionReport key={JSON.stringify([overview.productionDay, lineFilter, machineFilter, shiftFilter, selected.map(x => [machineKey(x.machine), x.shift.shift])])} occurrences={selected} active={activeSection === "production"} refreshing={refreshing} />}
       </div>
-      <div className="report-section-panel" data-report-section="oee" hidden={showFilters && activeSection !== "oee"}>
+      <div className="report-section-panel" data-report-section="oee" data-production-report-print-exclude hidden={showFilters && activeSection !== "oee"}>
       {showFilters && <ProductionLineOeePanel active={activeSection === "oee"} refreshing={refreshing}
         factorySources={machines.some(machine => machine.shifts.length > 0) ? machines.map(machine => ({ machineId: machine.machineId, processorId: machine.processorId, siteId: machine.siteId, businessDate: overview.productionDay })) : []}
         lineSources={lineMachines.some(machine => (!machineFilter || machineKey(machine) === machineFilter) && machine.shifts.length > 0) ? lineMachines.filter(machine => !machineFilter || machineKey(machine) === machineFilter)

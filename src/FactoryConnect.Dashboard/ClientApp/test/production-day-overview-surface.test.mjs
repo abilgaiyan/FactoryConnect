@@ -171,3 +171,48 @@ test("refresh is disabled during an in-flight production-day refresh", () => {
   const button = findElement(element, candidate => candidate.type === "button");
   assert.equal(button.props.disabled, true);
 });
+
+test("production day print is guarded by primary report readiness", () => {
+  for (const state of [
+    { kind: "idle" }, { kind: "loading" }, { kind: "refreshing", model: successModel() },
+    { kind: "empty-factory" }, { kind: "request-invalid", message: "Invalid" },
+    { kind: "reporting-failed", message: "Failed" }, { kind: "presentation-failed", message: "Failed" },
+    { kind: "success", model: successModel() },
+  ]) {
+    const element = surface(binding(state));
+    const print = findElement(element, candidate => candidate.type === "button" && candidate.props.children === "Print");
+    assert.ok(print);
+    assert.equal(print.props.disabled, state.kind !== "success");
+    if (print.props.disabled) print.props.onClick();
+  }
+});
+
+test("production day prints its loaded scope and evidence without touching qualification or refreshing", async () => {
+  const { mountInDom } = await import("./dom-test-harness.mjs");
+  let refreshes = 0;
+  const h = await mountInDom(React.createElement(ProductionDayOverviewSurface, {
+    overview: binding({ kind: "success", model: successModel() }, { refresh: async () => { refreshes++; } }),
+    printScope: "Production line: Line 1 · Machine: Machine 1",
+    qualification: React.createElement("details", null, React.createElement("summary", null, "Independent qualification")),
+  }));
+  try {
+    const print = [...h.container.querySelectorAll("button")].find(button => button.textContent === "Print");
+    const evidence = h.container.querySelector('[aria-label="Production day evidence"] details');
+    const qualification = h.container.querySelector('[data-production-report-print-exclude] details');
+    const scope = h.container.querySelector(".production-report-print-only");
+    assert.match(scope.textContent, /01\/09\/2026/);
+    assert.match(scope.textContent, /Production line: Line 1 · Machine: Machine 1/);
+    let calls = 0;
+    h.window.print = () => {
+      calls++;
+      assert.equal(evidence.open, true);
+      assert.equal(qualification.open, false);
+      h.window.dispatchEvent(new h.window.Event("afterprint"));
+    };
+    await h.click(print);
+    assert.equal(calls, 1);
+    assert.equal(evidence.open, false);
+    assert.equal(refreshes, 0);
+    assert.equal(h.container.querySelector('[aria-label="Production day evidence"]').hidden, true);
+  } finally { await h.dispose(); }
+});

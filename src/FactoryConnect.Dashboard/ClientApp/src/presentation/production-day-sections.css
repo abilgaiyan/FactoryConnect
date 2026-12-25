@@ -39,3 +39,15 @@
 }
 #main-content [data-production-report-region="date"] label { font-weight: 600; }
 #main-content [data-production-report-region="date"] input { min-height: 44px; font: inherit; }
+
+/* Print the current primary report, not independently queried report panels. */
+.production-report-print-only { display: none; }
+@media print {
+  #main-content .production-report-print-only[hidden] { display: block !important; }
+  #main-content [data-production-report-print-ready] [data-production-report-print-exclude] { display: none !important; }
+  #main-content [data-production-report-print-ready="true"] .report-section-panel:not([data-production-report-print-exclude]) { display: block !important; }
+  #main-content [data-production-report-print-ready="true"] table { min-width: 0; overflow-wrap: anywhere; }
+  #main-content [data-production-report-print-ready="false"] { display: none !important; }
+  #main-content [data-production-report-print-ready="true"] :is(.performance-table-scroll, div[style*="overflow-x"]) { overflow: visible !important; }
+  #main-content [data-production-report-print-ready="true"] tr { break-inside: avoid; }
+}

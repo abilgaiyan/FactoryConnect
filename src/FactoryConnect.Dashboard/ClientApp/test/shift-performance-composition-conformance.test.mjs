@@ -372,6 +372,24 @@ test("production line filter isolates site-qualified lines and resets dependent 
   assert.equal(machineSelect.options.length, 2);
   const visibleMachineNames = () => [...harness.document.querySelectorAll('[data-report-section="overview"] .unified-shift-results tbody tr td:first-child strong')].map(cell => cell.textContent);
   assert.deepEqual(visibleMachineNames(), ["Machine Alpha"]);
+  const printScope = harness.document.querySelector(".production-report-print-only");
+  assert.match(printScope.textContent, /line-1 · factory-1/);
+  assert.doesNotMatch(printScope.textContent, /factory-2/);
+  assert.ok(harness.document.querySelector('[data-report-section="production"][data-production-report-print-exclude]'));
+  assert.ok(harness.document.querySelector('[data-report-section="oee"][data-production-report-print-exclude]'));
+  const { printProductionReport } = await vite.ssrLoadModule("/src/presentation/ProductionReportHeader.ts");
+  const disclosure = harness.document.querySelector('[data-report-section="evidence"] details');
+  let printCalls = 0;
+  harness.window.print = () => {
+    printCalls++;
+    assert.equal(disclosure.open, true);
+    assert.deepEqual(visibleMachineNames(), ["Machine Alpha"]);
+    harness.window.dispatchEvent(new harness.window.Event("afterprint"));
+  };
+  printProductionReport();
+  assert.equal(printCalls, 1);
+  assert.equal(disclosure.open, false);
+
   await harness.click([...harness.document.querySelectorAll("button")].find(button => button.textContent === "Reset filters"));
   assert.equal(line.value, "");
   assert.equal(machineSelect.options.length, 4);
