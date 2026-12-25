@@ -6,3 +6,7 @@
   .production-day-sections .report-section-nav { display: none !important; }
   .production-day-sections .report-section-panel[hidden] { display: block !important; }
 }
+#main-content .production-report-navigation { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
+#main-content .production-report-navigation a { padding: .65rem 1rem; border: 1px solid #c5d3e0; border-radius: .35rem; background: #eef3f8; color: #183b56; text-decoration: none; }
+#main-content .production-report-navigation a[aria-current="page"] { background: #155b91; color: white; border-color: #155b91; }
+@media print { #main-content .production-report-navigation { display: none !important; } }

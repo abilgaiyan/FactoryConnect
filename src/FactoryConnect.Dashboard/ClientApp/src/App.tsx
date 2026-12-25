@@ -170,6 +170,18 @@ function ProductionDaySelection({ navigate, sourceCount }: ProductionDaySelectio
   );
 }
 
+function ProductionReportNavigation({ productionDay, navigate, current }: {
+  readonly productionDay: string;
+  readonly navigate: (href: string) => void;
+  readonly current: "day" | "daily" | "shift";
+}) {
+  return <nav aria-label="Production-day views" className="production-report-navigation">
+    <ApplicationLink href={productionDayPath(productionDay)} navigate={navigate} current={current === "day"}>Production day</ApplicationLink>
+    <ApplicationLink href={dailyReportPath(productionDay)} navigate={navigate} current={current === "daily"}>Daily report</ApplicationLink>
+    <ApplicationLink href={shiftPerformancePath(productionDay)} navigate={navigate} current={current === "shift"}>Shift performance</ApplicationLink>
+  </nav>;
+}
+
 interface ProductionDayDetailProps {
   readonly productionDay: string;
   readonly navigate: (href: string) => void;
@@ -184,14 +196,7 @@ function ProductionDayDetail({ productionDay, navigate, runtime }: ProductionDay
       {isProductionDaySelection(productionDay)
         ? (
           <>
-            <nav aria-label="Production-day views">
-              <ApplicationLink href={shiftPerformancePath(productionDay)} navigate={navigate}>
-                Shift performance
-              </ApplicationLink>{" "}
-              <ApplicationLink href={dailyReportPath(productionDay)} navigate={navigate}>
-                Daily report
-              </ApplicationLink>
-            </nav>
+            <ProductionReportNavigation productionDay={productionDay} navigate={navigate} current="day" />
             <ProductionDayOverviewVertical
               key={productionDay}
               productionDay={productionDay}
@@ -230,11 +235,7 @@ function ShiftPerformanceSelection({ productionDay, navigate, runtime }: ShiftPe
         ? (
           <>
             <p>Selected production day: <time dateTime={productionDay}>{formatReportDate(productionDay)}</time></p>
-            <nav aria-label="Production-day views">
-              <ApplicationLink href={dailyReportPath(productionDay)} navigate={navigate}>
-                Daily report
-              </ApplicationLink>
-            </nav>
+            <ProductionReportNavigation productionDay={productionDay} navigate={navigate} current="shift" />
           </>
         )
         : <p role="alert">The selected production day is not a valid calendar date.</p>}
@@ -318,14 +319,7 @@ function DailyReportSelection({ productionDay, navigate, runtime }: DailyReportS
     <section aria-labelledby="route-title">
       <RouteContext current="Daily report" navigate={navigate} />
       <h1 id="route-title">Daily report</h1>
-      <nav aria-label="Production-day views" className="daily-report-controls">
-        <ApplicationLink href={productionDayPath(productionDay)} navigate={navigate}>
-          Production day
-        </ApplicationLink>{" "}
-        <ApplicationLink href={shiftPerformancePath(productionDay)} navigate={navigate}>
-          Shift performance
-        </ApplicationLink>
-      </nav>
+      <ProductionReportNavigation productionDay={productionDay} navigate={navigate} current="daily" />
       <DailyReportPage
         productionDay={productionDay}
         state={report.state}
