@@ -51,3 +51,32 @@
   #main-content [data-production-report-print-ready="true"] :is(.performance-table-scroll, div[style*="overflow-x"]) { overflow: visible !important; }
   #main-content [data-production-report-print-ready="true"] tr { break-inside: avoid; }
 }
+
+/* Compact print layout: retain evidence and allow long reports to paginate. */
+@media print {
+  #main-content section:has(.daily-report-document) > #route-title,
+  #main-content .shift-report-management > #shift-performance-title,
+  #main-content .shift-report-management > #shift-filter-scope { display: none !important; }
+  #main-content :is(.daily-report-document, [data-production-report-print-ready="true"]) {
+    font-size: 10pt; line-height: 1.35; overflow: visible;
+  }
+  #main-content :is(.daily-report-document, [data-production-report-print-ready="true"]) :is(h2,h3,h4,h5,h6,caption) {
+    margin-block: .5rem .25rem; break-after: avoid;
+  }
+  #main-content :is(.daily-report-document, [data-production-report-print-ready="true"]) table { margin-block: .4rem; }
+  #main-content :is(.daily-report-document, [data-production-report-print-ready="true"]) thead { display: table-header-group; }
+  #main-content :is(.daily-report-document, [data-production-report-print-ready="true"]) tr { break-inside: avoid; }
+  #main-content :is(.daily-report-document, [data-production-report-print-ready="true"]) :is(th,td) {
+    padding: .25rem; overflow-wrap: anywhere;
+  }
+  #main-content :is(.production-day-summary,.report-summary-cards,.shift-chart-grid) {
+    display: block; margin-block: .5rem;
+  }
+  #main-content :is(.production-day-summary-card,.report-summary-cards > div) {
+    display: inline-block; margin: .15rem; padding: .35rem; break-inside: avoid;
+  }
+  #main-content .shift-chart-card { margin-block: .4rem; padding: .4rem; }
+  #main-content :is(.shift-chart-row,.production-day-oee-comparison) { break-inside: avoid; margin-block: .2rem; padding: .25rem; }
+  #main-content .daily-report-document-header { border-bottom: 1px solid #526579; }
+  #main-content .daily-report-machine { overflow: visible; }
+}

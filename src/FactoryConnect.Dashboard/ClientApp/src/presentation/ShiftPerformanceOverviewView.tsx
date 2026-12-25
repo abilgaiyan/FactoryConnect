@@ -107,67 +107,6 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true, ref
       {showFilters && selected.length === 1 && <SupervisorDemoOee key={JSON.stringify([selected[0]!.machine.machineId, selected[0]!.shift.shift, selected[0]!.shift.sourceRevision])} machine={selected[0]!.machine} occurrence={selected[0]!.shift} />}
       {showFilters && selected.length !== 1 && <p className="report-scope-note">Select one machine and shift to view detailed OEE metrics.</p>}
       </div>
-      <div className="report-section-panel" data-report-section="evidence" hidden={showFilters && activeSection !== "evidence"}>
-      {selected.length > 0 && <details className={showFilters ? "performance-evidence evidence-summary-card" : "performance-evidence"} aria-label="OEE reporting coverage">
-        <summary>OEE reporting coverage</summary>
-        <p className="report-scope-note">Counts of exact shift occurrences in the current filters, not a factory-wide OEE average or production total.</p>
-        <dl className={showFilters ? "evidence-count-grid" : undefined}>
-          <div><dt>Shift occurrences</dt><dd>{selected.length}</dd></div>
-          <div><dt>Calculated OEE</dt><dd>{selected.filter(({ shift }) => shift.oee.state === "calculated").length}</dd></div>
-          <div><dt>Insufficient evidence</dt><dd>{selected.filter(({ shift }) => shift.oee.state === "insufficient-evidence").length}</dd></div>
-          <div><dt>Unavailable</dt><dd>{selected.filter(({ shift }) => shift.oee.state === "unavailable").length}</dd></div>
-          <div><dt>Not returned</dt><dd>{selected.filter(({ shift }) => shift.oee.state === "missing").length}</dd></div>
-        </dl>
-      </details>}
-      {selected.length > 0 && <details className={showFilters ? "performance-evidence evidence-summary-card" : "performance-evidence"} aria-label="OEE component evidence coverage">
-        <summary>OEE component readiness</summary>
-        <p className="report-scope-note">Calculated metrics per exact shift occurrence in the current filters. These counts are not percentages or an OEE average.</p>
-        <dl className={showFilters ? "evidence-readiness" : undefined}>{(["availability", "performance", "quality"] as const).map(component => {
-          const calculated = selected.filter(({ shift }) => shift[component].state === "calculated").length;
-          const insufficient = selected.filter(({ shift }) => shift[component].state === "insufficient-evidence").length;
-          const unavailable = selected.filter(({ shift }) => shift[component].state === "unavailable").length;
-          const missing = selected.filter(({ shift }) => shift[component].state === "missing").length;
-          return <div key={component}>
-            <dt>{component === "availability" ? "Availability" : component === "performance" ? "Performance" : "Quality"}</dt>
-            <dd>{showFilters && <div className="shift-coverage-bar evidence-readiness-bar" aria-hidden="true">{([ ["calculated", calculated], ["insufficient-evidence", insufficient], ["unavailable", unavailable], ["missing", missing] ] as const).filter(([, count]) => count > 0).map(([state, count]) => <span key={state} data-coverage={state} style={{ flexGrow: count }} />)}</div>}
-            {calculated} of {selected.length} calculated · {insufficient} insufficient evidence · {unavailable} unavailable · {missing} not returned</dd>
-          </div>;
-        })}</dl>
-      </details>}
-      {selected.length > 0 && <details className={showFilters ? "performance-evidence evidence-summary-card" : "performance-evidence"} aria-label="OEE missing evidence reasons">
-        <summary>Reported OEE evidence gaps</summary>
-        <p className="report-scope-note">Reason codes from Availability, Performance, and Quality for the current filters. One shift can appear under several reasons; counts are not additive.</p>
-        {(() => {
-          const reasons = new Map<string, number>();
-          for (const { shift } of selected) {
-            if (shift.oee.state === "calculated") continue;
-            const perShift = new Set<string>();
-            for (const component of [shift.availability, shift.performance, shift.quality]) {
-              if (component.state === "insufficient-evidence" || component.state === "unavailable")
-                perShift.add(component.reasonCode?.trim() || "Reason not provided");
-            }
-            if (!perShift.size) perShift.add(shift.oee.state === "missing" ? "OEE not returned" : shift.oee.reasonCode?.trim() || "Reason not provided");
-            for (const reason of perShift) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
-          }
-          return reasons.size > 0
-            ? <ul className={showFilters ? "evidence-gap-list" : undefined}>{[...reasons.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([reason, count]) =>
-                <li key={reason}>{reason}: {count} shift occurrence(s)</li>)}</ul>
-            : <p>No unresolved OEE evidence gaps reported for these shift occurrences.</p>;
-        })()}
-      </details>}
-      {showFilters && selected.length > 0 && <details className={showFilters ? "performance-evidence evidence-summary-card" : "performance-evidence"}>
-        <summary>Detailed metric reason codes</summary>
-        {selected.map(({ machine, shift }) => {
-          const reasons = [shift.availability, shift.utilization, shift.performance, shift.quality, shift.oee]
-            .map(metric => ({ metric, text: performanceText(metric, shift) })).filter(({ text }) => text.evidence !== null);
-          return reasons.length > 0 && <section className="evidence-reason-card" key={JSON.stringify([machineKey(machine), shift.shift])}>
-            <h4>{machine.displayName} · {shift.shift.shiftId} · {formatReportTimestamp(shift.shift.startsAtUtc)}</h4>
-            <ul>{reasons.map(({ metric, text }) => <li key={metric.metricKey}>{metricLabel(metric.metricKey)}: {text.primary} — {text.evidence}</li>)}</ul>
-          </section>;
-        })}
-      </details>}
-      {showFilters && visibleGroups.flatMap(group => group.machines).map(machine => <MachineEvidence key={machineKey(machine)} machine={machine} compact />)}
-      </div>
       <div className="report-section-panel" data-report-section="overview" hidden={showFilters && activeSection !== "overview"}>
       {showFilters && selected.length > 0 && <div className="report-summary-cards" aria-label="Selected shift coverage">
         <div><span>Machines</span><strong>{new Set(selected.map(({ machine }) => machineKey(machine))).size}</strong></div>
@@ -265,6 +204,67 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true, ref
         : showFilters && selected.length > 0 ? <UnifiedShiftResults groups={visibleGroups} /> : visibleGroups.map((group, index) => (
           <ShiftPerformanceGroupView key={`${group.groupName ?? "ungrouped"}-${index}`} group={group} compactEvidence={showFilters} showHeading={overview.groups.length > 1} />
         ))}
+      </div>
+      <div className="report-section-panel" data-report-section="evidence" hidden={showFilters && activeSection !== "evidence"}>
+      {selected.length > 0 && <details className={showFilters ? "performance-evidence evidence-summary-card" : "performance-evidence"} aria-label="OEE reporting coverage">
+        <summary>OEE reporting coverage</summary>
+        <p className="report-scope-note">Counts of exact shift occurrences in the current filters, not a factory-wide OEE average or production total.</p>
+        <dl className={showFilters ? "evidence-count-grid" : undefined}>
+          <div><dt>Shift occurrences</dt><dd>{selected.length}</dd></div>
+          <div><dt>Calculated OEE</dt><dd>{selected.filter(({ shift }) => shift.oee.state === "calculated").length}</dd></div>
+          <div><dt>Insufficient evidence</dt><dd>{selected.filter(({ shift }) => shift.oee.state === "insufficient-evidence").length}</dd></div>
+          <div><dt>Unavailable</dt><dd>{selected.filter(({ shift }) => shift.oee.state === "unavailable").length}</dd></div>
+          <div><dt>Not returned</dt><dd>{selected.filter(({ shift }) => shift.oee.state === "missing").length}</dd></div>
+        </dl>
+      </details>}
+      {selected.length > 0 && <details className={showFilters ? "performance-evidence evidence-summary-card" : "performance-evidence"} aria-label="OEE component evidence coverage">
+        <summary>OEE component readiness</summary>
+        <p className="report-scope-note">Calculated metrics per exact shift occurrence in the current filters. These counts are not percentages or an OEE average.</p>
+        <dl className={showFilters ? "evidence-readiness" : undefined}>{(["availability", "performance", "quality"] as const).map(component => {
+          const calculated = selected.filter(({ shift }) => shift[component].state === "calculated").length;
+          const insufficient = selected.filter(({ shift }) => shift[component].state === "insufficient-evidence").length;
+          const unavailable = selected.filter(({ shift }) => shift[component].state === "unavailable").length;
+          const missing = selected.filter(({ shift }) => shift[component].state === "missing").length;
+          return <div key={component}>
+            <dt>{component === "availability" ? "Availability" : component === "performance" ? "Performance" : "Quality"}</dt>
+            <dd>{showFilters && <div className="shift-coverage-bar evidence-readiness-bar" aria-hidden="true">{([ ["calculated", calculated], ["insufficient-evidence", insufficient], ["unavailable", unavailable], ["missing", missing] ] as const).filter(([, count]) => count > 0).map(([state, count]) => <span key={state} data-coverage={state} style={{ flexGrow: count }} />)}</div>}
+            {calculated} of {selected.length} calculated · {insufficient} insufficient evidence · {unavailable} unavailable · {missing} not returned</dd>
+          </div>;
+        })}</dl>
+      </details>}
+      {selected.length > 0 && <details className={showFilters ? "performance-evidence evidence-summary-card" : "performance-evidence"} aria-label="OEE missing evidence reasons">
+        <summary>Reported OEE evidence gaps</summary>
+        <p className="report-scope-note">Reason codes from Availability, Performance, and Quality for the current filters. One shift can appear under several reasons; counts are not additive.</p>
+        {(() => {
+          const reasons = new Map<string, number>();
+          for (const { shift } of selected) {
+            if (shift.oee.state === "calculated") continue;
+            const perShift = new Set<string>();
+            for (const component of [shift.availability, shift.performance, shift.quality]) {
+              if (component.state === "insufficient-evidence" || component.state === "unavailable")
+                perShift.add(component.reasonCode?.trim() || "Reason not provided");
+            }
+            if (!perShift.size) perShift.add(shift.oee.state === "missing" ? "OEE not returned" : shift.oee.reasonCode?.trim() || "Reason not provided");
+            for (const reason of perShift) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+          }
+          return reasons.size > 0
+            ? <ul className={showFilters ? "evidence-gap-list" : undefined}>{[...reasons.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([reason, count]) =>
+                <li key={reason}>{reason}: {count} shift occurrence(s)</li>)}</ul>
+            : <p>No unresolved OEE evidence gaps reported for these shift occurrences.</p>;
+        })()}
+      </details>}
+      {showFilters && selected.length > 0 && <details className={showFilters ? "performance-evidence evidence-summary-card" : "performance-evidence"}>
+        <summary>Detailed metric reason codes</summary>
+        {selected.map(({ machine, shift }) => {
+          const reasons = [shift.availability, shift.utilization, shift.performance, shift.quality, shift.oee]
+            .map(metric => ({ metric, text: performanceText(metric, shift) })).filter(({ text }) => text.evidence !== null);
+          return reasons.length > 0 && <section className="evidence-reason-card" key={JSON.stringify([machineKey(machine), shift.shift])}>
+            <h4>{machine.displayName} · {shift.shift.shiftId} · {formatReportTimestamp(shift.shift.startsAtUtc)}</h4>
+            <ul>{reasons.map(({ metric, text }) => <li key={metric.metricKey}>{metricLabel(metric.metricKey)}: {text.primary} — {text.evidence}</li>)}</ul>
+          </section>;
+        })}
+      </details>}
+      {showFilters && visibleGroups.flatMap(group => group.machines).map(machine => <MachineEvidence key={machineKey(machine)} machine={machine} compact />)}
       </div>
     </section>
   );

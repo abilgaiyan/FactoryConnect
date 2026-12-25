@@ -56,8 +56,6 @@
     display: block;
   }
 
-  .daily-report-group,
-  .daily-report-machine,
   .daily-report-shift,
   .daily-report-metrics {
     break-inside: avoid;
@@ -65,7 +63,8 @@
 
   .daily-report-group,
   .daily-report-machine {
-    page-break-inside: avoid;
+    break-inside: auto;
+    page-break-inside: auto;
   }
 }
 
