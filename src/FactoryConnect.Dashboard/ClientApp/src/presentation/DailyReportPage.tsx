@@ -66,32 +66,12 @@ export function DailyReportPage({
 
   return (
     <div className="daily-report-page">
-      <div className="daily-report-controls" aria-label="Daily report actions">
-        <button
-          type="button"
-          disabled={state.kind === "loading" || state.kind === "refreshing"}
-          onClick={() => { void refresh(); }}
-        >
-          Refresh
-        </button>
-        <button type="button" disabled={!canPrintDailyReportState(state) || filteredModel === null} onClick={exportCsv}>
-          Export CSV
-        </button>
-        <button
-          type="button"
-          disabled={!canPrintDailyReportState(state)}
-          onClick={() => print()}
-        >
-          Print
-        </button>
-      </div>
-
       {visibleModel !== null && (
         <div className="daily-report-filters" aria-label="Daily report filters">
           <label>
             Production line
             <select value={line} onChange={event => { setSelectedLine(event.target.value); setSelectedMachine(""); setSelectedShift(""); }}>
-              <option value="">All lines</option>
+              <option value="">All production lines</option>
               {lines.map(value => <option key={value} value={value}>{value}</option>)}
             </select>
           </label>
@@ -111,6 +91,26 @@ export function DailyReportPage({
           </label>
         </div>
       )}
+
+      <div className="daily-report-controls" aria-label="Daily report actions">
+        <button
+          type="button"
+          disabled={state.kind === "loading" || state.kind === "refreshing"}
+          onClick={() => { void refresh(); }}
+        >
+          Refresh
+        </button>
+        <button type="button" disabled={!canPrintDailyReportState(state) || filteredModel === null} onClick={exportCsv}>
+          Export CSV
+        </button>
+        <button
+          type="button"
+          disabled={!canPrintDailyReportState(state)}
+          onClick={() => print()}
+        >
+          Print
+        </button>
+      </div>
 
       <DailyReportLifecycleMessage state={state} />
 
