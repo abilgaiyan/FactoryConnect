@@ -98,6 +98,7 @@ export interface DailyReportLifecycleController {
   execute(
     productionDay: string,
     sources: readonly DashboardRuntimeSource[],
+    shareInFlight?: boolean,
   ): Promise<DailyReportLifecycleState>;
   dispose(): void;
 }
@@ -169,7 +170,7 @@ export function createDailyReportLifecycleController(
       return () => listeners.delete(listener);
     },
 
-    async execute(productionDay, sources) {
+    async execute(productionDay, sources, shareInFlight = false) {
       if (disposed) {
         throw new Error("Daily Report lifecycle controller is disposed.");
       }
@@ -205,13 +206,13 @@ export function createDailyReportLifecycleController(
               productionDay,
               sourceSnapshot,
               options.reportingClient,
-              { signal: execution.controller.signal },
+              { signal: execution.controller.signal, ...(shareInFlight ? { shareInFlight: true } : {}) },
             ),
             queryAuthoritativeProductionDayShifts(
               productionDay,
               sourceSnapshot,
               options.reportingClient,
-              { signal: execution.controller.signal },
+              { signal: execution.controller.signal, ...(shareInFlight ? { shareInFlight: true } : {}) },
             ),
           ]);
         } catch (error) {

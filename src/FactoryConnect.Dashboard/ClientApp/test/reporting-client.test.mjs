@@ -301,3 +301,35 @@ test("public entry point does not expose internal composition modules", () => {
 
   assert.equal(typeof reporting.createReportingClient, "function");
 });
+
+for (const method of ["queryProductionDayMetrics", "queryProductionDayShiftMetrics"]) {
+  test(`${method}: opt-in sharing isolates refresh, consumers and completed reads`, async () => {
+    const pending = [];
+    const client = createReportingClient({
+      baseAddress: "http://localhost:5080/", timeoutMilliseconds: 1000,
+      fetch: (_url, init) => new Promise(resolve => pending.push({ init, resolve })),
+    });
+    const request = productionDayRequest();
+    const controller = new AbortController();
+    const first = client[method](request, { shareInFlight: true, signal: controller.signal });
+    const second = client[method](request, { shareInFlight: true });
+    const third = client[method](request, { shareInFlight: true });
+    const refresh = client[method](request);
+    const other = client[method]({ ...request, continuationToken: "next" }, { shareInFlight: true });
+    await Promise.resolve();
+    assert.equal(pending.length, 3);
+    const cancelled = assert.rejects(first, ReportingCancellationFailure);
+    controller.abort();
+    await cancelled;
+    assert.equal(pending[1].init.signal.aborted, false);
+    for (const call of pending) call.resolve(jsonResponse({ items: [], continuationToken: null }));
+    const [a, b] = await Promise.all([second, third, refresh, other]);
+    assert.deepEqual(a, b);
+    assert.notEqual(a, b);
+    const later = client[method](request, { shareInFlight: true });
+    await Promise.resolve();
+    assert.equal(pending.length, 4);
+    pending[3].resolve(jsonResponse({ items: [], continuationToken: null }));
+    await later;
+  });
+}

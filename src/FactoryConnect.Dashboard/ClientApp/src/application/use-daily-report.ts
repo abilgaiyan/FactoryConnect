@@ -29,7 +29,7 @@ export function useDailyReport(
     controllerRef.current = controller;
     setState(controller.current());
     const unsubscribe = controller.subscribe(setState);
-    void controller.execute(productionDay, runtime.configuration.sources);
+    void controller.execute(productionDay, runtime.configuration.sources, true);
 
     return () => {
       unsubscribe();

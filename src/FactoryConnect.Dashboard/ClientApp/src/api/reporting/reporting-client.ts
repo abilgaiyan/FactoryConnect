@@ -10,6 +10,7 @@ import type {
   ReportingRequestOptions,
   ShiftQueryRequest,
 } from "./reporting-client-types.ts";
+import { createReportingInFlightRequests } from "./reporting-inflight-requests.ts";
 import { createReportingHttpTransport } from "./reporting-http-transport.ts";
 import { createReportingRequestExecutor } from "./reporting-request-executor.ts";
 import {
@@ -36,6 +37,9 @@ export function createReportingClient(
   const historicalProductionDecoder =
     createHistoricalProductionResponseDecoder();
   const productionDayShiftDecoder = createProductionDayShiftResponseDecoder();
+
+  const dayRequests = createReportingInFlightRequests<OperationalMetricPage>();
+  const dayShiftRequests = createReportingInFlightRequests<ProductionDayShiftPage>();
 
   const executeAndDecode = async (
     route: ReportingRoute,
@@ -81,6 +85,12 @@ export function createReportingClient(
       request: ProductionDayQueryRequest,
       requestOptions?: ReportingRequestOptions,
     ) {
+      if (requestOptions?.shareInFlight === true) {
+        const key = JSON.stringify(request);
+        return dayRequests.run(key, signal => executeAndDecode(
+          reportingRoutes.productionDayQuery, JSON.parse(key), { signal },
+        ), requestOptions.signal).then(page => structuredClone(page));
+      }
       return executeAndDecode(
         reportingRoutes.productionDayQuery,
         request,
@@ -92,13 +102,17 @@ export function createReportingClient(
       request: ProductionDayShiftQueryRequest,
       requestOptions?: ReportingRequestOptions,
     ): Promise<ProductionDayShiftPage> {
-      const response = await executor.execute(
-        reportingRoutes.productionDayShiftQuery,
-        request,
-        requestOptions,
-      );
-      await throwProductionDayShiftConflict(response);
-      return productionDayShiftDecoder.decode(response);
+      const read = async (body: ProductionDayShiftQueryRequest, options?: ReportingRequestOptions) => {
+        const response = await executor.execute(reportingRoutes.productionDayShiftQuery, body, options);
+        await throwProductionDayShiftConflict(response);
+        return productionDayShiftDecoder.decode(response);
+      };
+      if (requestOptions?.shareInFlight === true) {
+        const key = JSON.stringify(request);
+        return dayShiftRequests.run(key, signal => read(JSON.parse(key), { signal }),
+          requestOptions.signal).then(page => structuredClone(page));
+      }
+      return read(request, requestOptions);
     },
   };
 }

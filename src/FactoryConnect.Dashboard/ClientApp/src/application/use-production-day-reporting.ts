@@ -14,15 +14,22 @@ export function useProductionDayReporting(
   runtime: DashboardApplicationRuntime,
 ): QueryLifecycleBinding<AuthoritativeProductionDayResult> {
   const createController = useCallback(
-    () => createQueryLifecycleController({
-      query: (signal) => queryAuthoritativeProductionDay(
-        productionDay,
-        runtime.configuration.sources,
-        runtime.reportingClient,
-        { signal },
-      ),
-      isEmpty: (result) => result.items.length === 0,
-    }),
+    () => {
+      let initial = true;
+      return createQueryLifecycleController({
+        query: (signal) => {
+          const shareInFlight = initial;
+          initial = false;
+          return queryAuthoritativeProductionDay(
+            productionDay,
+            runtime.configuration.sources,
+            runtime.reportingClient,
+            { signal, shareInFlight },
+          );
+        },
+        isEmpty: (result) => result.items.length === 0,
+      });
+    },
     [productionDay, runtime.configuration.sources, runtime.reportingClient],
   );
   const query = useQueryLifecycleController(createController);

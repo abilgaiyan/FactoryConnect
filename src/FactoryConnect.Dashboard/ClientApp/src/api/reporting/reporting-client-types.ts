@@ -78,6 +78,8 @@ export type HistoricalProductionResult =
 
 export interface ReportingRequestOptions {
   signal?: AbortSignal;
+  /** Opt in only for initial reads within the same authorized runtime. */
+  shareInFlight?: boolean;
 }
 
 export interface ReportingClientOptions {
