@@ -18,6 +18,7 @@ public abstract record OperationalMetricQueryItem
         SourceRevision = summary.SourceRevision;
         PublicationMetadata = summary.PublicationMetadata;
         HistoricalVerification = summary.HistoricalVerification;
+        HistoricalVerificationContract = summary.HistoricalVerificationContract;
     }
 
     public OperationalMetricProjectionProcessorId ProcessorId { get; }
@@ -43,6 +44,8 @@ public abstract record OperationalMetricQueryItem
     public OperationalMetricPublicationMetadata? PublicationMetadata { get; }
 
     public HistoricalVerificationStatus? HistoricalVerification { get; }
+
+    public string? HistoricalVerificationContract { get; }
 
     public static OperationalMetricQueryItem FromSummary(
         OperationalMetricProjectionSummary summary)

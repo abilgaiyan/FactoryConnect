@@ -87,6 +87,9 @@ public sealed record OperationalMetricProjectionSummary
     public MetricAggregationCheckpoint SourceRevision { get; }
 
     public HistoricalVerificationStatus? HistoricalVerification { get; init; }
+
+    /// <summary>The verification contract used to resolve the bound status, not proof of verification.</summary>
+    public string? HistoricalVerificationContract { get; init; }
 }
 
 public sealed record OperationalMetricReportItem

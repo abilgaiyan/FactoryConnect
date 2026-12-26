@@ -305,3 +305,32 @@ test("historical verification accepts bound states and rejects invalid successfu
     await assertProtocolFailure(jsonResponse(validPage(validShiftItem({ historicalVerificationStatus: status }))));
   }
 });
+
+test("verification contract is optional for older results and preserved when bound", async () => {
+  for (const status of ["Pending", "Verified"]) {
+    for (const contract of [undefined, null, "historical/archive-result/1", "historical/test-contract/2"]) {
+      const page = validPage(validProductionDayItem({
+        historicalVerificationStatus: status,
+        historicalVerificationContract: contract,
+      }));
+      const decoded = await decoder.decode(jsonResponse(page));
+      assert.equal(decoded.items[0].historicalVerificationStatus, status);
+      assert.equal(decoded.items[0].historicalVerificationContract, contract);
+    }
+  }
+});
+
+test("verification contract rejects malformed and unbound identities", async () => {
+  for (const contract of ["", " ", 1, true, {}, []]) {
+    await assertProtocolFailure(jsonResponse(validPage(validShiftItem({
+      historicalVerificationStatus: "Pending",
+      historicalVerificationContract: contract,
+    }))));
+  }
+  for (const status of [undefined, null, "Invalid", "unknown"]) {
+    await assertProtocolFailure(jsonResponse(validPage(validShiftItem({
+      historicalVerificationStatus: status,
+      historicalVerificationContract: "historical/archive-result/1",
+    }))));
+  }
+});

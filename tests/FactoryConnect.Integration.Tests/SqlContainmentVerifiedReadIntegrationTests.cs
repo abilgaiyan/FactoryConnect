@@ -977,19 +977,39 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         var candidate = new SqlServerOperationalMetricReportingQueryProvider(fixture.ConnectionString, publishedCandidate: true);
         var expected = await strict.ReadWindowAsync(query, null, 20, default);
         Assert.Equal(5, expected.Count);
-        Assert.All(expected, item => Assert.Null(item.HistoricalVerification));
-        var pending = await candidate.ReadWindowAsync(query, null, 20, default);
-        Assert.Equal(expected.ToArray(), pending.Select(item => item with { HistoricalVerification = null }).ToArray());
-        Assert.All(pending, item => Assert.Equal(HistoricalVerificationStatus.Pending, item.HistoricalVerification));
-        var selected = pending[0];
+        Assert.All(expected, item =>
+        {
+            Assert.Null(item.HistoricalVerification);
+            Assert.Null(item.HistoricalVerificationContract);
+        });
         var contract = SqlServerHistoricalVerificationExecutor.VerificationContract;
+        var pending = await candidate.ReadWindowAsync(query, null, 20, default);
+        Assert.Equal(expected.ToArray(), pending.Select(item => item with
+        {
+            HistoricalVerification = null,
+            HistoricalVerificationContract = null
+        }).ToArray());
+        Assert.All(pending, item =>
+        {
+            Assert.Equal(HistoricalVerificationStatus.Pending, item.HistoricalVerification);
+            Assert.Equal(contract, item.HistoricalVerificationContract);
+        });
+        var selected = pending[0];
         var identity = new HistoricalVerificationIdentity(batch.Processor, selected.SourceRevision, selected.PublicationMetadata!, contract);
         var executor = new SqlServerHistoricalVerificationExecutor(fixture.ConnectionString);
         Assert.Equal(HistoricalVerificationOutcome.Verified, (await executor.ExecuteAsync(identity)).Outcome);
         var verified = await candidate.ReadWindowAsync(query, null, 20, default);
-        Assert.Equal(expected.ToArray(), verified.Select(item => item with { HistoricalVerification = null }).ToArray());
-        Assert.All(verified, item => Assert.Equal(item.Key == selected.Key
-            ? HistoricalVerificationStatus.Verified : HistoricalVerificationStatus.Pending, item.HistoricalVerification));
+        Assert.Equal(expected.ToArray(), verified.Select(item => item with
+        {
+            HistoricalVerification = null,
+            HistoricalVerificationContract = null
+        }).ToArray());
+        Assert.All(verified, item =>
+        {
+            Assert.Equal(item.Key == selected.Key
+                ? HistoricalVerificationStatus.Verified : HistoricalVerificationStatus.Pending, item.HistoricalVerification);
+            Assert.Equal(contract, item.HistoricalVerificationContract);
+        });
         var page = await candidate.ReadWindowAsync(query, null, 2, default);
         Assert.Equal(verified.Take(2).ToArray(), page.ToArray());
         Assert.Equal(verified.Skip(2).ToArray(), (await candidate.ReadWindowAsync(query, page[^1].Key, 20, default)).ToArray());
@@ -1041,6 +1061,7 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
             var identity = new HistoricalVerificationIdentity(prior.Processor, item.SourceRevision, item.PublicationMetadata!, contract);
             Assert.Equal(verifiedIdentities.Contains(identity) ? HistoricalVerificationStatus.Verified : HistoricalVerificationStatus.Pending,
                 item.HistoricalVerification);
+            Assert.Equal(contract, item.HistoricalVerificationContract);
         }
         Assert.Contains(expected.Values, result => result.Document.SourceRevision == prior.Cut);
         Assert.Contains(expected.Values, result => result.Document.SourceRevision == proposed.Cut);

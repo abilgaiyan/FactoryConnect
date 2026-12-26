@@ -646,7 +646,11 @@ internal static class SqlContainmentVerifiedRead
             var status = statuses[identities[index]];
             if (status == HistoricalVerificationStatus.Invalid)
                 throw Integrity("Reporting window contains an invalid historical verification result.");
-            output.Add(summaries[index] with { HistoricalVerification = status });
+            output.Add(summaries[index] with
+            {
+                HistoricalVerification = status,
+                HistoricalVerificationContract = identities[index].VerificationContract
+            });
         }
         return output.AsReadOnly();
     }

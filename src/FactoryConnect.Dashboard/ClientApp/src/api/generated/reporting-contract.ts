@@ -282,6 +282,7 @@ export interface components {
             resultId?: null | string;
             conflictWitnessId?: null | string;
             historicalVerificationStatus?: null | string;
+            historicalVerificationContract?: null | string;
         };
         OperationalMetricPageResponse: {
             items: components["schemas"]["OperationalMetricItemResponse"][];

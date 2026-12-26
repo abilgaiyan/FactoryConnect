@@ -66,10 +66,12 @@ public sealed class ContainmentReportingHttpContractTests
         {
             item = item.GetProperty("metrics")[0];
             Assert.False(item.TryGetProperty("historicalVerificationStatus", out _));
+            Assert.False(item.TryGetProperty("historicalVerificationContract", out _));
         }
         else
         {
             Assert.Equal(JsonValueKind.Null, item.GetProperty("historicalVerificationStatus").ValueKind);
+            Assert.Equal(JsonValueKind.Null, item.GetProperty("historicalVerificationContract").ValueKind);
         }
         Assert.Equal(kind == 2 ? (int?)null : kind == 0 ? 1 : 2, item.GetProperty("publicationFormatVersion").GetInt32OrNull());
         Assert.Equal(metadata?.EvaluationPolicyId, item.GetProperty("evaluationPolicyId").GetString());
@@ -78,21 +80,24 @@ public sealed class ContainmentReportingHttpContractTests
     }
 
     [Theory]
-    [InlineData(HistoricalVerificationStatus.Pending, 0, "Pending")]
-    [InlineData(HistoricalVerificationStatus.Pending, 1, "Pending")]
-    [InlineData(HistoricalVerificationStatus.Verified, 0, "Verified")]
-    [InlineData(HistoricalVerificationStatus.Verified, 1, "Verified")]
+    [InlineData(HistoricalVerificationStatus.Pending, 0, "Pending", SqlServerHistoricalVerificationExecutor.VerificationContract)]
+    [InlineData(HistoricalVerificationStatus.Pending, 1, "Pending", SqlServerHistoricalVerificationExecutor.VerificationContract)]
+    [InlineData(HistoricalVerificationStatus.Verified, 0, "Verified", SqlServerHistoricalVerificationExecutor.VerificationContract)]
+    [InlineData(HistoricalVerificationStatus.Verified, 1, "Verified", SqlServerHistoricalVerificationExecutor.VerificationContract)]
+    [InlineData(HistoricalVerificationStatus.Verified, 0, "Verified", "historical/test-contract/2")]
+    [InlineData(HistoricalVerificationStatus.Pending, 1, "Pending", null)]
     public async Task HistoricalVerificationSerializesWithoutChangingCalculatedResult(
-        HistoricalVerificationStatus verification, int scope, string expected)
+        HistoricalVerificationStatus verification, int scope, string expected, string? contract)
     {
         var metadata = new OperationalMetricPublicationMetadata(
             2, AvailabilityContainmentV1.PolicyId, new string('A', 64), new string('B', 64));
-        await using var app = await App(new Reader(null, metadata, verification));
+        await using var app = await App(new Reader(null, metadata, verification, contract));
         using var response = await Send(app, scope);
         Assert.Equal(200, (int)response.StatusCode);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var item = json.RootElement.GetProperty("items")[0];
         Assert.Equal(expected, item.GetProperty("historicalVerificationStatus").GetString());
+        Assert.Equal(contract, item.GetProperty("historicalVerificationContract").GetString());
         Assert.Equal("calculated", item.GetProperty("status").GetString());
         Assert.Equal(0.875m, item.GetProperty("value").GetDecimal());
         Assert.Equal(metadata.ResultId, item.GetProperty("resultId").GetString());
@@ -101,7 +106,7 @@ public sealed class ContainmentReportingHttpContractTests
     }
 
     private sealed class Reader(Exception? error, OperationalMetricPublicationMetadata? metadata = null,
-        HistoricalVerificationStatus? verification = null)
+        HistoricalVerificationStatus? verification = null, string? contract = null)
         : IOperationalMetricQueryReader, IProductionDayShiftOperationalMetricQueryReader
     {
         private OperationalMetricProjectionSummary Summary(OperationalMetricPeriodId period) => new(Processor,
@@ -111,7 +116,7 @@ public sealed class ContainmentReportingHttpContractTests
             verification is null ? OperationalMetricEvaluationReasonCode.MissingOperand : null,
             verification is null ? "ActualProductionTime" : null,
             new(new("aggregation"), MetricInputStreamId.ForMachine(Machine), new(1)), metadata)
-            { HistoricalVerification = verification };
+            { HistoricalVerification = verification, HistoricalVerificationContract = contract };
         public ValueTask<ReportingPage<OperationalMetricQueryItem>> ReadAsync(OperationalMetricReportQuery query, CancellationToken cancellationToken)
         {
             if (error is not null) throw error;

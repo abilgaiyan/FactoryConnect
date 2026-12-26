@@ -266,7 +266,13 @@ function isOperationalMetricItem(value: unknown): boolean {
     || !(value.historicalVerificationStatus === undefined
       || value.historicalVerificationStatus === null
       || value.historicalVerificationStatus === "Pending"
-      || value.historicalVerificationStatus === "Verified")) {
+      || value.historicalVerificationStatus === "Verified")
+    || !(value.historicalVerificationContract === undefined
+      || value.historicalVerificationContract === null
+      || (typeof value.historicalVerificationContract === "string"
+        && value.historicalVerificationContract.trim().length > 0
+        && (value.historicalVerificationStatus === "Pending"
+          || value.historicalVerificationStatus === "Verified")))) {
     return false;
   }
 
