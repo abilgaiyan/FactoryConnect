@@ -105,3 +105,7 @@ do not apply fixed-state response equality to advancing source cuts. Verify
 durable checkpoint progress, reporting correctness, contention and recovery
 independently. This runner does not qualify production, automatically verify
 database identity, or reproduce the Gajra-sized workload in CI.
+
+Latency summaries include minimum, median and maximum successful measured
+request latency (excluding warmups and failures). P95 is null until at least
+20 measured requests succeed. Successful samples include responseBytes.

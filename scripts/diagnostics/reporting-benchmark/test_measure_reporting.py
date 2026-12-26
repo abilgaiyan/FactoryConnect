@@ -54,6 +54,19 @@ class BenchmarkTests(unittest.TestCase):
         samples[-1] = {"warmup": False, "error": "non-200", "elapsedMs": 1}
         self.assertFalse(bench.summarize(samples, 20)["allSucceeded"])
 
+    def test_latency_summary_excludes_warmups_and_failures(self):
+        samples = [{"warmup": True, "elapsedMs": 999, "semanticSha256": "x"},
+                   {"warmup": False, "elapsedMs": 10, "semanticSha256": "x"},
+                   {"warmup": False, "elapsedMs": 30, "semanticSha256": "x"},
+                   {"warmup": False, "elapsedMs": 100, "error": "non-200"}]
+        result = bench.summarize(samples, 50)
+        self.assertEqual((10, 20, 30), (result["minMs"], result["medianMs"], result["maxMs"]))
+        self.assertIsNone(result["p95Ms"])
+        self.assertIsNone(result["latencyPassed"])
+        empty = bench.summarize([], 50)
+        for key in ("minMs", "medianMs", "maxMs", "p95Ms"):
+            self.assertIsNone(empty[key])
+
     def test_baseline_requires_exact_payload_and_stable_responses(self):
         baseline = {"scenario": "factory-oee", "requestSha256": "req",
                     "summary": {"stable": True, "allSucceeded": True, "semanticSha256": "A"}}
@@ -137,6 +150,7 @@ class BenchmarkTests(unittest.TestCase):
                 summary = json.loads(evidence)
                 self.assertIn(summary["samples"][0]["traceId"], calls[0][2])
                 self.assertFalse(summary["summary"]["allSucceeded"])
+                self.assertEqual(len(b'[ {"oee":null}]'.replace(b" ", b"")), summary["samples"][0]["responseBytes"])
                 self.assertEqual(302, summary["samples"][1]["status"])
                 self.assertEqual(b'[{"oee":null}]', (output / "response-001.json").read_bytes())
                 self.assertFalse((output / "response-002.json").exists())

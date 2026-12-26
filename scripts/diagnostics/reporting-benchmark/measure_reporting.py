@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import secrets
+import statistics
 import sys
 import time
 from urllib.parse import urlsplit
@@ -110,6 +111,7 @@ def measure(host, port, endpoint, request, cookie, timeout, destination, index, 
                 # Never follow redirects or persist authorization/error payloads.
                 sample["error"] = "non-200"
             else:
+                sample["responseBytes"] = len(raw)
                 sample["responseSha256"] = digest(raw)
                 sample["semanticSha256"] = semantic_digest(raw)
                 filename = f"response-{index:03d}.json"
@@ -129,10 +131,14 @@ def summarize(samples, target_ms):
     all_ok = bool(measured) and all(s.get("semanticSha256") and not s.get("error") for s in samples)
     hashes = {s["semanticSha256"] for s in samples if s.get("semanticSha256") and not s.get("error")}
     stable = all_ok and len(hashes) == 1
-    p95 = percentile95([s["elapsedMs"] for s in successful])
+    elapsed = [s["elapsedMs"] for s in successful]
+    p95 = percentile95(elapsed) if len(elapsed) >= 20 else None
     return {"measuredCount": len(measured), "successfulCount": len(successful),
             "allSucceeded": all_ok, "stable": stable,
             "semanticSha256": next(iter(hashes)) if stable else None,
+            "minMs": min(elapsed) if elapsed else None,
+            "medianMs": statistics.median(elapsed) if elapsed else None,
+            "maxMs": max(elapsed) if elapsed else None,
             "p95Ms": p95, "targetMs": target_ms,
             "latencyPassed": (p95 < target_ms) if stable and len(measured) >= 20 and target_ms is not None else None}
 
