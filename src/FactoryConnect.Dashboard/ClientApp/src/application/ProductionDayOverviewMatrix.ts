@@ -1,7 +1,7 @@
 import { createElement, type ReactElement } from "react";
 
 import { OeeExplanation } from "./OeeExplanation.ts";
-import { formatCalculatedMetric } from "./production-day-metric-formatting.ts";
+import { formatCalculatedMetric, formatCompactMetric, operationalEvidenceMessage } from "./production-day-metric-formatting.ts";
 import type {
   ProductionDayMetricDisplay,
   ProductionDayOverviewModel,
@@ -158,22 +158,14 @@ function stateWithReason(
 }
 
 function compactMetric(metric: Extract<ProductionDayMetricDisplay, { kind: "calculated" }>): string {
-  const exact = formatCalculatedMetric(metric);
-  const match = /^(-?)(\d+)\.(\d{3,})%$/.exec(exact);
-  if (!match) return exact;
-  const fraction = match[3]!;
-  const rounded = BigInt(match[2]! + fraction.slice(0, 2)) + (fraction[2]! >= "5" ? 1n : 0n);
-  // Do not present a nonzero result as zero merely because of display rounding.
-  if (rounded === 0n) return exact;
-  const digits = rounded.toString().padStart(3, "0");
-  const compact = `${digits.slice(0, -2)}.${digits.slice(-2)}`.replace(/\.?0+$/, "");
-  return `${match[1]}${compact}%`;
+  return formatCompactMetric(metric.value, metric.unit, true);
 }
 
 function friendlyReason(code: string | null, operand: string | null): string | null {
-  if (code === "MissingReferenceTime" && operand === "IdealProductionDuration") return "Ideal production time unavailable";
-  if (code === "MissingOperand" && operand === "GoodQuantity") return "Good quantity unavailable";
+  // Preserve the existing production-day wording and translation coverage.
   if (code === "DependencyInsufficientEvidence" && operand === "Performance") return "Performance evidence unavailable";
+  if ((code === "MissingReferenceTime" && operand === "IdealProductionDuration") ||
+      (code === "MissingOperand" && operand === "GoodQuantity")) return operationalEvidenceMessage(code, operand);
   return null;
 }
 

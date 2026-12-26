@@ -62,7 +62,6 @@ test("Daily Report production modules keep the exact approved dependency directi
       "react",
       "./ProductionReportHeader.ts",
       "../application/production-day-metric-formatting.ts",
-      "./shift-performance-view-formatting.ts",
       "./daily-report-csv.ts",
       "./date-formatting.ts",
       "../application/daily-report-lifecycle.ts",

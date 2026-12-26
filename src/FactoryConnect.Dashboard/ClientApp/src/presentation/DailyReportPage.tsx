@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { ProductionReportFilters, ProductionReportActions, productionReportAction, printProductionReport, downloadProductionReportCsv } from "./ProductionReportHeader.ts";
-import { formatRatioAsPercentage } from "../application/production-day-metric-formatting.ts";
-import { compactPercentage, operationalEvidenceMessage } from "./shift-performance-view-formatting.ts";
+import { formatCompactMetric, operationalEvidenceMessage } from "../application/production-day-metric-formatting.ts";
 import { dailyReportCsv } from "./daily-report-csv.ts";
 import { formatReportDate, formatReportTimestamp } from "./date-formatting.ts";
 import type { DailyReportLifecycleState } from "../application/daily-report-lifecycle.ts";
@@ -199,7 +198,7 @@ function DailyReportComparison({ model, shiftFiltered }: { readonly model: Daily
         const cell = row.cells.find(item => item.metricKey === "oee");
         const ratio = cell?.state === "calculated" && cell.unit.toLowerCase() === "ratio" ? Number(cell.value) : null;
         const label = cell?.state === "calculated"
-          ? cell.unit.toLowerCase() === "ratio" ? `${compactPercentage(formatRatioAsPercentage(cell.value))}%` : `${String(cell.value)} ${cell.unit}`
+          ? formatCompactMetric(cell.value, cell.unit)
           : cell?.state === "unavailable" ? "Unavailable" : cell?.state === "insufficient-evidence" ? "Insufficient evidence" : "Missing";
         return <div className="daily-report-comparison-row" key={`${row.source}:${index}`}>
           <span title={row.source}>{row.label}</span>
@@ -271,7 +270,7 @@ function MetricTable({ cells, caption, showHistoricalVerification = false }: { r
 function DailyReportCellValue({ cell, provisional }: { readonly cell: DailyReportCell; readonly provisional: boolean }) {
   switch (cell.state) {
     case "calculated":
-      return <><strong>Calculated</strong><br /><span className="daily-report-metric-value" title={`${String(cell.value)} ${cell.unit}`}>{cell.unit.toLowerCase() === "ratio" ? `${compactPercentage(formatRatioAsPercentage(cell.value))}%` : `${String(cell.value)} ${cell.unit}`}</span>{provisional && <><br />Provisional</>}<span className="production-report-print-only" data-production-report-print-appendix hidden>Reported value: {String(cell.value)} {cell.unit}</span></>;
+      return <><strong>Calculated</strong><br /><span className="daily-report-metric-value" title={`${String(cell.value)} ${cell.unit}`}>{formatCompactMetric(cell.value, cell.unit)}</span>{provisional && <><br />Provisional</>}<span className="production-report-print-only" data-production-report-print-appendix hidden>Reported value: {String(cell.value)} {cell.unit}</span></>;
     case "unavailable":
       return <><strong>Unavailable</strong>{renderReason(cell.reasonCode, cell.reasonOperandName)}</>;
     case "insufficient-evidence":
