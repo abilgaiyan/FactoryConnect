@@ -35,13 +35,16 @@ export function ProductionDayOverviewSurface({
     createElement(ProductionReportActions, { className: "production-day-overview-controls", label: "Production day actions" },
     productionReportAction("Refresh", loading || refreshing, handleRefresh),
       productionReportAction("Print", !printReady, printProductionReport),
+      productionReportAction("Print with evidence", !printReady, () => printProductionReport(true)),
       productionReportAction("Export CSV", !printReady, () => {
         if (overview.state.kind === "success") downloadProductionReportCsv(productionDayCsv(overview.state.model, sources), "factoryconnect-production-day.csv");
       })),
     overview.state.kind === "success" ? createElement("div", { className: "production-report-print-only", hidden: true },
+      createElement("p", { className: "production-report-brand" }, "FactoryConnect"),
+      createElement("h2", null, "Production Day"),
       createElement("p", null, "Production day: " + formatReportDate(overview.state.model.productionDay)),
       createElement("p", null, printScope ?? "Scope: reporting sources in the current selection."),
-      createElement("p", null, "Printed overview and evidence only. Independently queried shift qualification is not included. Daily OEE remains provisional.")) : null,
+      createElement("p", null, "Printed overview; technical evidence is optional. Independently queried shift qualification is not included. Daily OEE remains provisional.")) : null,
     overview.lastSuccessfulRetrieval === null
       ? null
       : createElement(
@@ -94,6 +97,6 @@ function ProductionDaySections({ state, qualification }: { readonly state: Produ
     createElement("section", { className: "report-section-panel", "aria-label": "Production day overview", hidden: section !== "Overview" },
       createElement(ProductionDayOverviewStateView, { state, includeDetails: false })),
     createElement("section", { className: "report-section-panel", "aria-label": "Production day qualification", "data-production-report-print-exclude": true, hidden: section !== "Qualification" }, qualification),
-    createElement("section", { className: "report-section-panel", "aria-label": "Production day evidence", hidden: section !== "Evidence" },
+    createElement("section", { className: "report-section-panel", "aria-label": "Production day evidence", "data-production-report-print-appendix": true, hidden: section !== "Evidence" },
       model === null ? createElement("p", null, "No loaded production-day evidence available.") : createElement(ProductionDayEvidence, { model })));
 }

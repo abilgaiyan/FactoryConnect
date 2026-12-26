@@ -386,7 +386,7 @@ test("production line filter isolates site-qualified lines and resets dependent 
     assert.deepEqual(visibleMachineNames(), ["Machine Alpha"]);
     harness.window.dispatchEvent(new harness.window.Event("afterprint"));
   };
-  printProductionReport();
+  printProductionReport(true);
   assert.equal(printCalls, 1);
   assert.equal(disclosure.open, false);
 

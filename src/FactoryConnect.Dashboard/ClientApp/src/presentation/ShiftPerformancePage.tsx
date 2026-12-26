@@ -15,6 +15,7 @@ export function ShiftPerformancePage({ state, refresh }: ShiftPerformancePagePro
       <>
         {productionReportAction("Refresh", refreshDisabled, () => invokeShiftPerformanceRefresh(refresh))}
         {productionReportAction("Print", state.kind !== "success" || refreshDisabled, printProductionReport)}
+        {productionReportAction("Print with evidence", state.kind !== "success" || refreshDisabled, () => printProductionReport(true))}
       </>
     } />
   );

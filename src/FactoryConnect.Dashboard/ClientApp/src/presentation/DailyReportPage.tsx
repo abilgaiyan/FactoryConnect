@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ProductionReportFilters, ProductionReportActions, productionReportAction, downloadProductionReportCsv } from "./ProductionReportHeader.ts";
+import { ProductionReportFilters, ProductionReportActions, productionReportAction, printProductionReport, downloadProductionReportCsv } from "./ProductionReportHeader.ts";
 import { formatRatioAsPercentage } from "../application/production-day-metric-formatting.ts";
 import { compactPercentage, operationalEvidenceMessage } from "./shift-performance-view-formatting.ts";
 import { dailyReportCsv } from "./daily-report-csv.ts";
@@ -60,7 +60,7 @@ export function DailyReportPage({
   }
 
   return (
-    <div className="daily-report-page">
+    <div className="daily-report-page" data-production-report-print-ready={canPrintDailyReportState(state) && filteredModel !== null}>
         <ProductionReportFilters className="daily-report-filters" label="Daily report filters">
           <label>
             Production line
@@ -87,7 +87,8 @@ export function DailyReportPage({
 
       <ProductionReportActions className="daily-report-controls" label="Daily report actions">
         {productionReportAction("Refresh", state.kind === "loading" || state.kind === "refreshing", refresh)}
-        {productionReportAction("Print", !canPrintDailyReportState(state) || filteredModel === null, print)}
+        {productionReportAction("Print", !canPrintDailyReportState(state) || filteredModel === null, () => printProductionReport(false, print))}
+        {productionReportAction("Print with evidence", !canPrintDailyReportState(state) || filteredModel === null, () => printProductionReport(true, print))}
         {productionReportAction("Export CSV", !canPrintDailyReportState(state) || filteredModel === null, exportCsv)}
       </ProductionReportActions>
 
@@ -95,7 +96,7 @@ export function DailyReportPage({
 
       {filteredModel === null
         ? null
-        : <DailyReportDocument model={filteredModel} productionDay={productionDay} shiftFiltered={shift !== ""} />}
+        : <DailyReportDocument model={filteredModel} productionDay={productionDay} shiftFiltered={shift !== ""} printScope={`Production line: ${line || "All production lines"} · Machine: ${machines.find(item => item.machineId === machine)?.displayName ?? "All machines"} · Shift: ${shift || "All shifts"}`} />}
     </div>
   );
 }
@@ -127,17 +128,20 @@ function DailyReportDocument({
   model,
   productionDay,
   shiftFiltered,
+  printScope,
 }: {
   readonly model: DailyReportModel;
   readonly productionDay: string;
   readonly shiftFiltered: boolean;
+  readonly printScope: string;
 }) {
   return (
     <article className="daily-report-document" aria-labelledby="daily-report-document-title">
       <header className="daily-report-document-header">
-        <p>FactoryConnect</p>
+        <p className="production-report-brand">FactoryConnect</p>
         <h2 id="daily-report-document-title">Daily Report</h2>
         <p>Production day: <time dateTime={productionDay}>{formatReportDate(productionDay)}</time></p>
+        <p className="production-report-print-only" hidden>{printScope}</p>
       </header>
 
       <DailyReportOeeSummary model={model} shiftFiltered={shiftFiltered} />
@@ -214,6 +218,7 @@ function DailyReportMachineSection({ machine, shiftFiltered }: { readonly machin
     <section className="daily-report-machine" aria-labelledby={`daily-report-machine-${machine.processorId}-${machine.machineId}`}>
       <h4 id={`daily-report-machine-${machine.processorId}-${machine.machineId}`}>{machine.displayName}</h4>
       <p>Production line: <span title={machine.productionLineId}>{machine.groupName ?? machine.productionLineId}</span></p>
+      <p className="production-report-print-only" data-production-report-print-appendix hidden>Machine: {machine.machineId} · Processor: {machine.processorId} · Site: {machine.siteId} · Production line: {machine.productionLineId}</p>
 
       {!shiftFiltered && <><h5>Production day</h5>
       <MetricTable showHistoricalVerification cells={machine.productionDayCells} caption={`${machine.displayName} production-day metrics`} /></>}
@@ -266,7 +271,7 @@ function MetricTable({ cells, caption, showHistoricalVerification = false }: { r
 function DailyReportCellValue({ cell, provisional }: { readonly cell: DailyReportCell; readonly provisional: boolean }) {
   switch (cell.state) {
     case "calculated":
-      return <><strong>Calculated</strong><br /><span className="daily-report-metric-value" title={`${String(cell.value)} ${cell.unit}`}>{cell.unit.toLowerCase() === "ratio" ? `${compactPercentage(formatRatioAsPercentage(cell.value))}%` : `${String(cell.value)} ${cell.unit}`}</span>{provisional && <><br />Provisional</>}</>;
+      return <><strong>Calculated</strong><br /><span className="daily-report-metric-value" title={`${String(cell.value)} ${cell.unit}`}>{cell.unit.toLowerCase() === "ratio" ? `${compactPercentage(formatRatioAsPercentage(cell.value))}%` : `${String(cell.value)} ${cell.unit}`}</span>{provisional && <><br />Provisional</>}<span className="production-report-print-only" data-production-report-print-appendix hidden>Reported value: {String(cell.value)} {cell.unit}</span></>;
     case "unavailable":
       return <><strong>Unavailable</strong>{renderReason(cell.reasonCode, cell.reasonOperandName)}</>;
     case "insufficient-evidence":
@@ -282,5 +287,5 @@ function renderReason(reasonCode: string | null, reasonOperandName: string | nul
   }
 
   const reason = [reasonCode, reasonOperandName].filter(value => value !== null).join(" · ");
-  return <><br /><span title={reason}>Reason: {operationalEvidenceMessage(reasonCode, reasonOperandName) ?? reason}</span></>;
+  return <><br /><span title={reason}>Reason: {operationalEvidenceMessage(reasonCode, reasonOperandName) ?? reason}</span><span className="production-report-print-only" data-production-report-print-appendix hidden>Reason code: {reason}</span></>;
 }

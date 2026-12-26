@@ -101,3 +101,12 @@
   #main-content .daily-report-summary { padding: .5rem; }
   #main-content .daily-report-shift { margin-block: .5rem; }
 }
+
+/* Management printing is the default, including browser-initiated printing. */
+@media print {
+  #main-content section:has(.production-day-sections) > #route-title { display: none !important; }
+  #main-content .production-report-brand { font-weight: 600; margin: 0 0 .25rem; }
+  #main-content [data-production-report-print-ready]:not([data-production-report-print-mode="detailed"]) [data-production-report-print-appendix] { display: none !important; }
+  #main-content [data-production-report-print-mode="detailed"] .report-section-panel[data-production-report-print-appendix] { break-before: page; }
+  #main-content .daily-report-shift p { margin-block: .25rem; }
+}

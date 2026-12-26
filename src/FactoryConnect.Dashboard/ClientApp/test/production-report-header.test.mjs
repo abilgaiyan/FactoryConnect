@@ -35,7 +35,7 @@ test("shared date selector accepts only changed valid dates and recovers invalid
 
 test("shared actions guard disabled callbacks and preserve button semantics", () => {
   const calls = [];
-  for (const label of ["Refresh", "Print", "Export CSV"]) {
+  for (const label of ["Refresh", "Print", "Print with evidence", "Export CSV"]) {
     const disabled = productionReportAction(label, true, () => calls.push(label));
     assert.equal(disabled.props.type, "button");
     assert.equal(disabled.props.disabled, true);
@@ -44,5 +44,5 @@ test("shared actions guard disabled callbacks and preserve button semantics", ()
     assert.equal(enabled.props.disabled, false);
     enabled.props.onClick();
   }
-  assert.deepEqual(calls, ["Refresh", "Print", "Export CSV"]);
+  assert.deepEqual(calls, ["Refresh", "Print", "Print with evidence", "Export CSV"]);
 });

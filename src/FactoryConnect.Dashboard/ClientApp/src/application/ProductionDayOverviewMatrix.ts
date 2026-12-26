@@ -110,7 +110,7 @@ export function ProductionDayOverviewMatrix({ model, includeDetails = true }: Pr
                 metricCell(machine.metrics.quality),
                 metricCell(machine.metrics.oee),
               ),
-              ...(includeDetails ? [createElement("tr", { key: `${key}:details`, className: "oee-explanation-row" },
+              ...(includeDetails ? [createElement("tr", { key: `${key}:details`, className: "oee-explanation-row", "data-production-report-print-appendix": true },
                 createElement("td", { colSpan: 6, style: { padding: "0.75rem 1rem" } },
                   createElement(OeeExplanation, { machine, productionDay: model.productionDay })))] : []),
             ];

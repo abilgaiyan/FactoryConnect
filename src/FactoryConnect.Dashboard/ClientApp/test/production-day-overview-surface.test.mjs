@@ -196,21 +196,32 @@ test("production day prints its loaded scope and evidence without touching quali
     qualification: React.createElement("details", null, React.createElement("summary", null, "Independent qualification")),
   }));
   try {
-    const print = [...h.container.querySelectorAll("button")].find(button => button.textContent === "Print");
+    const print = [...h.container.querySelectorAll("button")].find(button => button.textContent === "Print with evidence");
     const evidence = h.container.querySelector('[aria-label="Production day evidence"] details');
     const qualification = h.container.querySelector('[data-production-report-print-exclude] details');
     const scope = h.container.querySelector(".production-report-print-only");
     assert.match(scope.textContent, /01\/09\/2026/);
     assert.match(scope.textContent, /Production line: Line 1 · Machine: Machine 1/);
+    const management = [...h.container.querySelectorAll("button")].find(button => button.textContent === "Print");
+    const report = h.container.querySelector('[data-production-report-print-ready="true"]');
+    h.window.print = () => {
+      assert.equal(report.getAttribute("data-production-report-print-mode"), "management");
+      assert.equal(evidence.open, false);
+      h.window.dispatchEvent(new h.window.Event("afterprint"));
+    };
+    await h.click(management);
+    assert.equal(report.hasAttribute("data-production-report-print-mode"), false);
     let calls = 0;
     h.window.print = () => {
       calls++;
+      assert.equal(report.getAttribute("data-production-report-print-mode"), "detailed");
       assert.equal(evidence.open, true);
       assert.equal(qualification.open, false);
       h.window.dispatchEvent(new h.window.Event("afterprint"));
     };
     await h.click(print);
     assert.equal(calls, 1);
+    assert.equal(report.hasAttribute("data-production-report-print-mode"), false);
     assert.equal(evidence.open, false);
     assert.equal(refreshes, 0);
     assert.equal(h.container.querySelector('[aria-label="Production day evidence"]').hidden, true);

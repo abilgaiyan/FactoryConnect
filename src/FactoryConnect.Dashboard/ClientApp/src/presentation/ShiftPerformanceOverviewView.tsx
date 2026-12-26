@@ -80,12 +80,14 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true, ref
     <section className={showFilters ? "equipment-performance shift-report-management" : "equipment-performance"} aria-labelledby="shift-performance-title" data-production-report-print-ready={showFilters ? !refreshing : undefined}>
       <h2 id="shift-performance-title">{showFilters && !filters ? "Report filters" : "Shift performance"}</h2>
       {showFilters && !refreshing && <div className="production-report-print-only" hidden>
+        <p className="production-report-brand">FactoryConnect</p>
+        <h2>Shift Performance</h2>
         <p>Production day: {formatReportDate(overview.productionDay)}</p>
         <p>Production line: {lineFilter ? (() => {
           const line = machines.find(machine => lineKey(machine) === lineFilter);
           return line ? `${line.productionLineId} · ${line.siteId}` : "Selected line (not available)";
         })() : "All production lines"} · Machine: {machineFilter ? machines.find(machine => machineKey(machine) === machineFilter)?.displayName ?? "Selected machine (not available)" : "All machines"} · Shift: {shiftFilter || "All shifts"}</p>
-        <p>Printed overview and evidence only. Independently queried production, aggregate OEE and demonstration metrics are not included.</p>
+        <p>Printed overview; technical evidence is optional. Independently queried production, aggregate OEE and demonstration metrics are not included.</p>
       </div>}
       {!showFilters && <p className="report-eyebrow">Equipment performance · Production day: {formatReportDate(overview.productionDay)}</p>}
       {showFilters && !filters && <ShiftPerformanceFilters overview={overview} filters={localFilters} />}
@@ -205,7 +207,7 @@ export function ShiftPerformanceOverviewView({ overview, showFilters = true, ref
           <ShiftPerformanceGroupView key={`${group.groupName ?? "ungrouped"}-${index}`} group={group} compactEvidence={showFilters} showHeading={overview.groups.length > 1} />
         ))}
       </div>
-      <div className="report-section-panel" data-report-section="evidence" hidden={showFilters && activeSection !== "evidence"}>
+      <div className="report-section-panel" data-report-section="evidence" data-production-report-print-appendix hidden={showFilters && activeSection !== "evidence"}>
       {selected.length > 0 && <details className={showFilters ? "performance-evidence evidence-summary-card" : "performance-evidence"} aria-label="OEE reporting coverage">
         <summary>OEE reporting coverage</summary>
         <p className="report-scope-note">Counts of exact shift occurrences in the current filters, not a factory-wide OEE average or production total.</p>
