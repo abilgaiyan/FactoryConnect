@@ -22,6 +22,10 @@ TARGETS = {
     "machine-shift": ("shifts/query", 1000),
     "machine-day": ("production-days/query", 1000),
     "machine-downtime": ("historical-machines-downtime/query", 1000),
+    "production-day-shifts": ("production-day-shifts/query", 2000),
+    "historical-machines": ("historical-machines/query", 5000),
+    "completion-qualified-machines": ("completion-qualified-machines/query", 5000),
+    "production-line-oee": ("production-lines/query", 5000),
 }
 MAX_RESPONSE = 32 * 1024 * 1024
 

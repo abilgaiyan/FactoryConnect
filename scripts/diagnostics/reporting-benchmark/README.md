@@ -44,6 +44,35 @@ target. Do not run against a gateway forwarding to Gajra or any production datab
    variable FC_REPORT_BENCH_SESSION. Do not put it on the command line, in
    request JSON, or share it. Close/unset it after the local runs.
 
+## FC-PERF-03E.8C.1 reporting scenarios
+
+Use the exact JSON POST body captured for each matching route. All routes below
+are relative to /api/reporting/v1/operational-metrics/. These contracts were
+inspected at application commit 8dee05d0. The runner does not generate, validate
+domain-specific fields, replay continuation tokens automatically, or combine
+pages; a sample measures only the captured request. Preserve the exact
+selection, context, filters, page size and continuation token where applicable.
+
+| Scenario | Route | Request scope | P95 target (ms) |
+| --- | --- | --- | ---: |
+| machine-day | production-days/query | Sources (machine/processor), date range, order, filters and page | < 1000 (existing) |
+| production-day-shifts | production-day-shifts/query | Exact machine/processor/site/business-date sources, filters and page | < 2000 |
+| historical-machines | historical-machines/query | Exact sources, up to 100 machines and 31 business dates (3100 sources) | < 5000 |
+| completion-qualified-machines | completion-qualified-machines/query | Exact sources, one business date, up to 100 sources | < 5000 |
+| factory-oee | factories/query | Exact sources, one business date, up to 100 sources | < 5000 (existing) |
+| production-line-oee | production-lines/query | Exact sources, one business date, up to 100 sources | < 5000 |
+
+New targets are provisional engineering thresholds; existing scenario targets
+and strict less-than acceptance semantics are unchanged. The two paginated
+routes return a page object; the other four return arrays. Do not substitute
+requests from the shift-only or historical-production routes for these routes.
+For fixed-state qualification, ensure the verification worker is not changing
+the results and keep all response fields, including historical verification
+status where present, in strict semantic comparison. A stable fingerprint is
+not proof that a report is complete or correct; validate captured scope,
+membership and pagination independently. No verification-aware mode is added
+by this extension.
+
 ## Run on the developer machine (PowerShell)
 
 From repository root, use actual local port, commit, and disposable clone label

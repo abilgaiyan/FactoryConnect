@@ -110,6 +110,76 @@ class BenchmarkTests(unittest.TestCase):
                 self.assertEqual(before, measure.call_count)
                 self.assertFalse(refused.exists())
 
+    def test_reporting_scenario_routes_preserve_captured_request_bytes(self):
+        # Independent route/target expectations, not derived from TARGETS.
+        cases = {
+            "factory-oee": ("factories/query", 5000),
+            "historical-production": ("historical-production/query", 5000),
+            "factory-downtime": ("historical-factories-downtime/query", None),
+            "machine-shift": ("shifts/query", 1000),
+            "machine-day": ("production-days/query", 1000),
+            "machine-downtime": ("historical-machines-downtime/query", 1000),
+            "production-day-shifts": ("production-day-shifts/query", 2000),
+            "historical-machines": ("historical-machines/query", 5000),
+            "completion-qualified-machines": ("completion-qualified-machines/query", 5000),
+            "production-line-oee": ("production-lines/query", 5000),
+        }
+        self.assertEqual(cases, bench.TARGETS)
+        calls = []
+        response = b'{"items":[],"continuationToken":null}'
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                calls.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(response)
+
+        with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory() as folder:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                parent = Path(folder)
+                request = parent / "input.json"
+                # Synthetic transport fixture, not a valid commissioned API request.
+                raw = b'{ "sources": [], "pageSize": 17, "continuationToken": "opaque" }'
+                request.write_bytes(raw)
+                common = [
+                    "--origin", f"http://127.0.0.1:{server.server_port}",
+                    "--request", str(request), "--samples", "1", "--warmups", "0",
+                    "--commit", "test", "--database-label", "disposable-test", "--confirm-disposable",
+                ]
+                with patch.dict(os.environ, {"FC_REPORT_BENCH_SESSION": ""}), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    for scenario, (route, target) in cases.items():
+                        with self.subTest(scenario=scenario):
+                            output = parent / scenario
+                            before = len(calls)
+                            self.assertEqual(0, bench.main(common + [
+                                "--scenario", scenario, "--output", str(output)]))
+                            self.assertEqual([(bench.PREFIX + route, raw)], calls[before:])
+                            record = json.loads((output / "summary.json").read_text())
+                            self.assertEqual(scenario, record["scenario"])
+                            self.assertEqual(bench.digest(raw), record["requestSha256"])
+                            self.assertEqual(raw, (output / "request.json").read_bytes())
+                            self.assertEqual(bench.digest(response), record["samples"][0]["responseSha256"])
+                            self.assertEqual(bench.semantic_digest(response), record["summary"]["semanticSha256"])
+                            self.assertEqual(target, record["summary"]["targetMs"])
+                            self.assertIsNone(record["summary"]["latencyPassed"])
+                    before = len(calls)
+                    refused = parent / "refused"
+                    with self.assertRaises(SystemExit) as failure:
+                        bench.main(common + ["--scenario", "arbitrary/query", "--output", str(refused)])
+                    self.assertEqual(2, failure.exception.code)
+                    self.assertEqual(before, len(calls))
+                    self.assertFalse(refused.exists())
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_loopback_http_capture_and_no_redirect_or_secret_persistence(self):
         calls = []
         responses = [(200, b'[{"oee":null}]'), (302, b"cookie-sample")]
