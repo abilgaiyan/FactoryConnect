@@ -80,3 +80,24 @@
   #main-content .daily-report-document-header { border-bottom: 1px solid #526579; }
   #main-content .daily-report-machine { overflow: visible; }
 }
+
+@media print {
+  #main-content :is(.production-day-summary-card,.report-summary-cards > div) {
+    display: inline-flex; flex-direction: column; gap: .25rem; vertical-align: top;
+  }
+  #main-content .unified-shift-results table { table-layout: fixed; width: 100%; font-size: 9pt; }
+  #main-content .unified-shift-results th:nth-child(1) { width: 12%; }
+  #main-content .unified-shift-results th:nth-child(2) { width: 9%; }
+  #main-content .unified-shift-results th:nth-child(3) { width: 17%; }
+  #main-content .unified-shift-results th:nth-child(4),
+  #main-content .unified-shift-results th:nth-child(5) { width: 12%; }
+  #main-content .unified-shift-results :is(th,td):is(:nth-child(1),:nth-child(2),:nth-child(4),:nth-child(5)) {
+    overflow-wrap: normal; word-break: normal;
+  }
+  #main-content .unified-shift-results td:is(:nth-child(4),:nth-child(5)) { white-space: nowrap; }
+  #main-content .daily-report-metrics { table-layout: fixed; width: 100%; }
+  #main-content .daily-report-metrics th { overflow-wrap: normal; word-break: normal; }
+  #main-content .daily-report-metric-value { white-space: nowrap; }
+  #main-content .daily-report-summary { padding: .5rem; }
+  #main-content .daily-report-shift { margin-block: .5rem; }
+}

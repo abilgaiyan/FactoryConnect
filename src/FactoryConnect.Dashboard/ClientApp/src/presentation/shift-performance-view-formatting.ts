@@ -36,7 +36,7 @@ function formatReasonEvidence(reasonCode: string | null, reasonOperandName: stri
 }
 
 // Round display text only; avoid binary floating-point conversion of decimal evidence.
-function compactPercentage(value: string): string {
+export function compactPercentage(value: string): string {
   const match = /^(-?)(\d+)\.(\d{3,})$/.exec(value);
   if (!match) return value;
   const fraction = match[3]!;

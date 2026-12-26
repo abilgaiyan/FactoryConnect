@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ProductionReportFilters, ProductionReportActions, productionReportAction, downloadProductionReportCsv } from "./ProductionReportHeader.ts";
 import { formatRatioAsPercentage } from "../application/production-day-metric-formatting.ts";
+import { compactPercentage, operationalEvidenceMessage } from "./shift-performance-view-formatting.ts";
 import { dailyReportCsv } from "./daily-report-csv.ts";
 import { formatReportDate, formatReportTimestamp } from "./date-formatting.ts";
 import type { DailyReportLifecycleState } from "../application/daily-report-lifecycle.ts";
@@ -173,6 +174,7 @@ function DailyReportOeeSummary({ model, shiftFiltered }: { readonly model: Daily
         <div><dt>Missing</dt><dd>{summary.missing}</dd></div>
       </dl>
       <p>Coverage counts only. No combined or average OEE is inferred from these results.</p>
+      {!shiftFiltered && <p>Daily OEE remains provisional until required shift evidence is qualified.</p>}
     </section>
   );
 }
@@ -193,7 +195,7 @@ function DailyReportComparison({ model, shiftFiltered }: { readonly model: Daily
         const cell = row.cells.find(item => item.metricKey === "oee");
         const ratio = cell?.state === "calculated" && cell.unit.toLowerCase() === "ratio" ? Number(cell.value) : null;
         const label = cell?.state === "calculated"
-          ? cell.unit.toLowerCase() === "ratio" ? `${formatRatioAsPercentage(cell.value)}%` : `${String(cell.value)} ${cell.unit}`
+          ? cell.unit.toLowerCase() === "ratio" ? `${compactPercentage(formatRatioAsPercentage(cell.value))}%` : `${String(cell.value)} ${cell.unit}`
           : cell?.state === "unavailable" ? "Unavailable" : cell?.state === "insufficient-evidence" ? "Insufficient evidence" : "Missing";
         return <div className="daily-report-comparison-row" key={`${row.source}:${index}`}>
           <span title={row.source}>{row.label}</span>
@@ -211,7 +213,7 @@ function DailyReportMachineSection({ machine, shiftFiltered }: { readonly machin
   return (
     <section className="daily-report-machine" aria-labelledby={`daily-report-machine-${machine.processorId}-${machine.machineId}`}>
       <h4 id={`daily-report-machine-${machine.processorId}-${machine.machineId}`}>{machine.displayName}</h4>
-      <p>Production line: {machine.productionLineId}</p>
+      <p>Production line: <span title={machine.productionLineId}>{machine.groupName ?? machine.productionLineId}</span></p>
 
       {!shiftFiltered && <><h5>Production day</h5>
       <MetricTable showHistoricalVerification cells={machine.productionDayCells} caption={`${machine.displayName} production-day metrics`} /></>}
@@ -254,17 +256,17 @@ function MetricTable({ cells, caption, showHistoricalVerification = false }: { r
       </thead>
       <tbody>
         <tr>
-          {cells.map(cell => <td key={cell.metricKey}><DailyReportCellValue cell={cell} />{showHistoricalVerification && cell.state !== "missing" && <><br /><span>Historical verification: {cell.historicalVerificationStatus === "Verified" ? "Verified" : cell.historicalVerificationStatus === "Pending" ? "Pending" : "Not assessed"}</span></>}</td>)}
+          {cells.map(cell => <td key={cell.metricKey}><DailyReportCellValue cell={cell} provisional={showHistoricalVerification && cell.metricKey === "oee"} />{showHistoricalVerification && cell.state !== "missing" && <><br /><span>Historical verification: {cell.historicalVerificationStatus === "Verified" ? "Verified" : cell.historicalVerificationStatus === "Pending" ? "Pending" : "Not assessed"}</span></>}</td>)}
         </tr>
       </tbody>
     </table>
   );
 }
 
-function DailyReportCellValue({ cell }: { readonly cell: DailyReportCell }) {
+function DailyReportCellValue({ cell, provisional }: { readonly cell: DailyReportCell; readonly provisional: boolean }) {
   switch (cell.state) {
     case "calculated":
-      return <><strong>Calculated</strong><br />{String(cell.value)} {cell.unit}</>;
+      return <><strong>Calculated</strong><br /><span className="daily-report-metric-value" title={`${String(cell.value)} ${cell.unit}`}>{cell.unit.toLowerCase() === "ratio" ? `${compactPercentage(formatRatioAsPercentage(cell.value))}%` : `${String(cell.value)} ${cell.unit}`}</span>{provisional && <><br />Provisional</>}</>;
     case "unavailable":
       return <><strong>Unavailable</strong>{renderReason(cell.reasonCode, cell.reasonOperandName)}</>;
     case "insufficient-evidence":
@@ -280,5 +282,5 @@ function renderReason(reasonCode: string | null, reasonOperandName: string | nul
   }
 
   const reason = [reasonCode, reasonOperandName].filter(value => value !== null).join(" · ");
-  return <><br /><span>Reason: {reason}</span></>;
+  return <><br /><span title={reason}>Reason: {operationalEvidenceMessage(reasonCode, reasonOperandName) ?? reason}</span></>;
 }
