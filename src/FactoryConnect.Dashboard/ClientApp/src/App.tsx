@@ -352,14 +352,18 @@ function ProductionDayOverviewVertical({
 
 function ScopedProductionDayOverview({ productionDay, runtime, printScope }: ProductionDayOverviewVerticalProps & { readonly printScope: string }) {
   const overview = useProductionDayOverview(productionDay, runtime);
+  const [qualificationVersion, setQualificationVersion] = useState(0);
 
   return (
     <>
       <ProductionDayOverviewSurface
-        overview={overview}
+        overview={{ ...overview, refresh: () => {
+          setQualificationVersion(previous => previous + 1);
+          return overview.refresh();
+        } }}
         printScope={printScope}
         sources={runtime.configuration.sources}
-        qualification={<ProductionDayShiftQualification productionDay={productionDay} sources={runtime.configuration.sources} />}
+        qualification={active => <ProductionDayShiftQualification key={qualificationVersion} productionDay={productionDay} sources={runtime.configuration.sources} autoLoad={active} />}
       />
     </>
   );

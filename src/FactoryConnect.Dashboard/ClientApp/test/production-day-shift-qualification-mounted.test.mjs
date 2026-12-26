@@ -109,3 +109,71 @@ test('completion-qualified action is separate and rejects roster-only responses'
   await h.click(panel.querySelector('button'));
   assert.match(panel.querySelector('thead').textContent,/Roster-qualified OEE/);
 });
+
+test('automatic qualification is lazy, sequential and reused on tab revisit',async t=>{
+  const calls=[];
+  let resolveRoster;
+  let setVisible;
+  const fetchImplementation=(url,options)=>{
+    calls.push({url,body:JSON.parse(options.body)});
+    if(url.includes('historical-machines')) return new Promise(resolve=>{resolveRoster=resolve;});
+    return Promise.resolve({ok:true,json:async()=>[{...partial,scope:'selected-completed-machines'}]});
+  };
+  function Host(){
+    const [visible,set]=React.useState(false);
+    setVisible=set;
+    return React.createElement(ProductionDayShiftQualification,{productionDay:day,sources:[source],autoLoad:visible,fetchImplementation});
+  }
+  const h=await mountInDom(React.createElement(Host));
+  t.after(()=>h.dispose());
+  assert.equal(calls.length,0);
+  await act(async()=>setVisible(true));
+  assert.equal(calls.length,1);
+  assert.match(calls[0].url,/historical-machines/);
+  await act(async()=>resolveRoster({ok:true,json:async()=>[partial]}));
+  assert.equal(calls.length,2);
+  assert.match(calls[1].url,/completion-qualified-machines/);
+  assert.deepEqual(calls[0].body,calls[1].body);
+  assert.match(h.container.querySelector('tbody').textContent,/1 \/ 3.*Unavailable/);
+  await act(async()=>setVisible(false));
+  await act(async()=>setVisible(true));
+  assert.equal(calls.length,2);
+});
+
+test('automatic qualification stops on roster failure and retries only on user action',async t=>{
+  const calls=[];
+  let fail=true;
+  const fetchImplementation=async url=>{
+    calls.push(url);
+    if(fail) return {ok:false,status:409};
+    return {ok:true,json:async()=>[url.includes('historical-machines')?complete:{...complete,scope:'selected-completed-machines'}]};
+  };
+  const h=await mountInDom(React.createElement(ProductionDayShiftQualification,{productionDay:day,sources:[source],autoLoad:true,fetchImplementation}));
+  t.after(()=>h.dispose());
+  assert.equal(calls.length,1);
+  assert.match(h.container.querySelector('[role=alert]').textContent,/roster coverage/);
+  fail=false;
+  await h.click(h.container.querySelector('button'));
+  assert.equal(calls.length,3);
+  assert.match(h.container.querySelector('tbody').textContent,/36\.00%/);
+});
+
+test('automatic qualification rejects a late response after scope changes',async t=>{
+  const calls=[];
+  let selectDay;
+  const fetchImplementation=(url,options)=>new Promise(resolve=>calls.push({url,signal:options.signal,resolve}));
+  function Host(){
+    const [productionDay,setDay]=React.useState(day);
+    selectDay=setDay;
+    return React.createElement(ProductionDayShiftQualification,{productionDay,sources:[source],autoLoad:true,fetchImplementation});
+  }
+  const h=await mountInDom(React.createElement(Host));
+  t.after(()=>h.dispose());
+  assert.equal(calls.length,1);
+  await act(async()=>selectDay('2026-11-18'));
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].signal.aborted,true);
+  await act(async()=>calls[0].resolve({ok:true,json:async()=>[complete]}));
+  assert.equal(calls.length,2);
+  assert.equal(h.container.querySelector('tbody'),null);
+});

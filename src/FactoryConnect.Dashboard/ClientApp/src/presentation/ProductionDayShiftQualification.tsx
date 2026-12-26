@@ -68,9 +68,10 @@ export function validateQualifiedDays(value: unknown, day: string, sources: read
 }
 
 /** Uses the existing roster-based machine aggregate, not the raw day projection. */
-export function ProductionDayShiftQualification({ productionDay, sources, fetchImplementation = globalThis.fetch }: {
+export function ProductionDayShiftQualification({ productionDay, sources, autoLoad = false, fetchImplementation = globalThis.fetch }: {
   productionDay: string;
   sources: readonly DashboardRuntimeSource[];
+  autoLoad?: boolean;
   fetchImplementation?: typeof globalThis.fetch;
 }) {
   const selection = sources.map(s => ({ machineId: s.machineId, processorId: s.processorId,
@@ -79,9 +80,13 @@ export function ProductionDayShiftQualification({ productionDay, sources, fetchI
   const eligible = isProductionDaySelection(productionDay) && sources.length > 0 && sources.length <= 100 &&
     sources.every(s => !!s.siteId && !!s.machineId && !!s.processorId) &&
     new Set(sources.map(s => identity(s.siteId, s.machineId))).size === sources.length;
-  const [request, setRequest] = useState<{key: string; attempt: number; completion: boolean}>();
+  const [request, setRequest] = useState<{key: string; attempt: number; completion: boolean; automatic?: boolean}>();
   const [result, setResult] = useState<{request: object; rows?: QualifiedDay[]; error?: string}>();
   useEffect(() => { setRequest(undefined); setResult(undefined); }, [key]);
+  useEffect(() => {
+    if (autoLoad && eligible && request?.key !== key)
+      setRequest({key, attempt: 1, completion: false, automatic: true});
+  }, [autoLoad, eligible, key, request]);
   const active = eligible && request?.key === key ? request : undefined;
   const current = active && result?.request === active ? result : undefined;
   useEffect(() => {
@@ -108,11 +113,20 @@ export function ProductionDayShiftQualification({ productionDay, sources, fetchI
     })();
     return () => controller.abort();
   }, [active, key, fetchImplementation]);
+  useEffect(() => {
+    if (autoLoad && active?.automatic && !active.completion && current?.rows) {
+      // Completion qualification is independently authoritative, including blocker details.
+      // Never start it after a failed or mismatched roster response.
+      setRequest(previous => previous === active
+        ? {key, attempt: active.attempt + 1, completion: true, automatic: true}
+        : previous);
+    }
+  }, [autoLoad, active, current, key]);
   return <section aria-label="Production-day shift qualification">
     <h2>Production-day OEE — required shift evidence</h2>
-    <p>Daily projections above are provisional. This check uses weighted, qualified shift evidence for the selected day, not an average of shift percentages. Choose completion-qualified OEE to additionally require the current supervisor completion and matching canonical quantity and reference-time evidence.</p>
+    <p>Daily projections above are provisional. This check uses weighted, qualified shift evidence for the selected day, not an average of shift percentages. Completion-qualified OEE additionally requires the current supervisor completion and matching canonical quantity and reference-time evidence.</p>
     <button disabled={!eligible || (!!active && !current)} onClick={() =>
-      setRequest(previous => ({key, attempt: (previous?.attempt ?? 0) + 1, completion: false}))}>
+      setRequest(previous => ({key, attempt: (previous?.attempt ?? 0) + 1, completion: false, automatic: autoLoad && !!current?.error}))}>
       {current && !active?.completion ? "Refresh shift qualification" : "Check required shift evidence"}
     </button>
     <button disabled={!eligible || (!!active && !current)} onClick={() =>
@@ -120,7 +134,7 @@ export function ProductionDayShiftQualification({ productionDay, sources, fetchI
       {current && active?.completion ? "Refresh completion-qualified OEE" : "Check completion-qualified OEE"}
     </button>
     {!eligible && <p>Select 1–100 uniquely identified machines with site configuration.</p>}
-    {active && !current && <p role="status">Checking required shift evidence…</p>}
+    {active && !current && <p role="status">{active.completion ? "Checking completion-qualified OEE…" : "Checking required shift evidence…"}</p>}
     {current?.error && <p role="alert">OEE unavailable: {current.error}</p>}
     {current?.rows && <table>
       <caption>{active?.completion ? "Completion qualification" : "Shift qualification"} for {productionDay}</caption>

@@ -10,7 +10,7 @@ import type { ProductionDayOverviewBinding } from "./use-production-day-overview
 
 export interface ProductionDayOverviewSurfaceProps {
   readonly overview: ProductionDayOverviewBinding;
-  readonly qualification?: ReactNode;
+  readonly qualification?: ReactNode | ((active: boolean) => ReactNode);
   readonly printScope?: string;
   readonly sources?: readonly DashboardRuntimeSource[];
 }
@@ -87,7 +87,7 @@ export function ProductionDayOverviewStateView({
   }
 }
 
-function ProductionDaySections({ state, qualification }: { readonly state: ProductionDayOverviewViewState; readonly qualification: ReactNode }): ReactElement {
+function ProductionDaySections({ state, qualification }: { readonly state: ProductionDayOverviewViewState; readonly qualification: ReactNode | ((active: boolean) => ReactNode) }): ReactElement {
   const sections = ["Overview", "Qualification", "Evidence"] as const;
   const [section, setSection] = useState<typeof sections[number]>("Overview");
   const model = state.kind === "success" || state.kind === "refreshing" ? state.model : null;
@@ -96,7 +96,7 @@ function ProductionDaySections({ state, qualification }: { readonly state: Produ
       ...sections.map(name => createElement("button", { key: name, type: "button", "aria-pressed": section === name, onClick: () => setSection(name) }, name))),
     createElement("section", { className: "report-section-panel", "aria-label": "Production day overview", hidden: section !== "Overview" },
       createElement(ProductionDayOverviewStateView, { state, includeDetails: false })),
-    createElement("section", { className: "report-section-panel", "aria-label": "Production day qualification", "data-production-report-print-exclude": true, hidden: section !== "Qualification" }, qualification),
+    createElement("section", { className: "report-section-panel", "aria-label": "Production day qualification", "data-production-report-print-exclude": true, hidden: section !== "Qualification" }, typeof qualification === "function" ? qualification(section === "Qualification" && state.kind === "success") : qualification),
     createElement("section", { className: "report-section-panel", "aria-label": "Production day evidence", "data-production-report-print-appendix": true, hidden: section !== "Evidence" },
       model === null ? createElement("p", null, "No loaded production-day evidence available.") : createElement(ProductionDayEvidence, { model })));
 }
