@@ -11,12 +11,12 @@ function csvCell(value: string): string {
   return '"' + safe.replace(/"/g, '""') + '"';
 }
 
-function serialize(rows: string[][]): string {
+export function serializeProductionReportCsv(rows: string[][]): string {
   return "\uFEFF" + [columns, ...rows].map(row => row.map(csvCell).join(",")).join("\r\n");
 }
 
 export function productionDayCsv(model: ProductionDayOverviewModel, sources: readonly DashboardRuntimeSource[] = []): string {
-  return serialize(model.groups.flatMap(group => group.machines.flatMap(machine => keys.map(key => {
+  return serializeProductionReportCsv(model.groups.flatMap(group => group.machines.flatMap(machine => keys.map(key => {
     const metric = machine.metrics[key];
     const item = metric.kind === "missing" ? undefined : metric.reportItem;
     return [model.productionDay, machine.displayName, machine.machineId, machine.processorId, sources.find(source => source.machineId === machine.machineId && source.processorId === machine.processorId)?.productionLineId ?? "", "Production day", "", "", "", metric.metricKey, metric.kind,
@@ -28,7 +28,7 @@ export function productionDayCsv(model: ProductionDayOverviewModel, sources: rea
 }
 
 export function shiftPerformanceCsv(model: ShiftPerformanceOverview): string {
-  return serialize(model.groups.flatMap(group => group.machines.flatMap(machine => machine.shifts.flatMap(shift => keys.map(key => {
+  return serializeProductionReportCsv(model.groups.flatMap(group => group.machines.flatMap(machine => machine.shifts.flatMap(shift => keys.map(key => {
     const metric = shift[key];
     return [model.productionDay, machine.displayName, machine.machineId, machine.processorId, shift.productionLineId, "Shift", shift.shift.shiftId, shift.shift.startsAtUtc, shift.shift.endsAtUtc, metric.metricKey, metric.state,
       metric.state === "calculated" ? String(metric.value) : "", metric.state === "calculated" ? metric.unit : "",
