@@ -10,11 +10,12 @@ const formulas = {
 } as const;
 
 /** Explains the displayed response only. No requests or metric evaluation. */
-export function OeeExplanation({ machine, productionDay }: {
+export function OeeExplanation({ machine, productionDay, initiallyOpen = false }: {
   readonly machine: ProductionDayMachineOverview;
   readonly productionDay: string;
+  readonly initiallyOpen?: boolean;
 }): ReactElement {
-  return h("details", { className: "oee-explanation" },
+  return h("details", { className: "oee-explanation", open: initiallyOpen },
     h("summary", { "aria-label": `OEE calculation details for ${machine.displayName}` }, "ⓘ OEE details"),
     h("section", { "aria-label": "OEE calculation details", style: { width: "100%", whiteSpace: "normal", overflowWrap: "anywhere" } },
       h("h3", null, "OEE Calculation Details"),

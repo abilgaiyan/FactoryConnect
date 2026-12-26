@@ -177,11 +177,11 @@ function friendlyReason(code: string | null, operand: string | null): string | n
   return null;
 }
 
-export function ProductionDayEvidence({ model }: { readonly model: ProductionDayOverviewModel }): ReactElement {
+export function ProductionDayEvidence({ model, initiallyOpen = false }: { readonly model: ProductionDayOverviewModel; readonly initiallyOpen?: boolean }): ReactElement {
   return createElement("div", null,
     createElement("h2", null, "Calculation details and evidence"),
     ...model.groups.flatMap(group => group.machines.map(machine =>
       createElement("section", { key: JSON.stringify([machine.processorId, machine.machineId]) },
         createElement("h3", null, machine.displayName),
-        createElement(OeeExplanation, { machine, productionDay: model.productionDay })))));
+        createElement(OeeExplanation, { machine, productionDay: model.productionDay, initiallyOpen })))));
 }

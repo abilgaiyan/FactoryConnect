@@ -227,3 +227,28 @@ test("production day prints its loaded scope and evidence without touching quali
     assert.equal(h.container.querySelector('[aria-label="Production day evidence"]').hidden, true);
   } finally { await h.dispose(); }
 });
+
+test("first Evidence visit expands calculation explanations without opening technical provenance or refreshing", async () => {
+  const { mountInDom } = await import("./dom-test-harness.mjs");
+  let refreshes = 0;
+  const h = await mountInDom(React.createElement(ProductionDayOverviewSurface, {
+    overview: binding({ kind: "success", model: successModel() }, { refresh: async () => { refreshes++; } }),
+    qualification: React.createElement("p", null, "Qualification"),
+  }));
+  try {
+    const panel = h.container.querySelector('[aria-label="Production day evidence"]');
+    const outer = panel.querySelector("details");
+    const technical = outer.querySelector("details");
+    const button = name => [...h.container.querySelectorAll("button")].find(b => b.textContent === name);
+    assert.equal(outer.open, false);
+    await h.click(button("Evidence"));
+    assert.equal(panel.hidden, false);
+    assert.equal(outer.open, true);
+    assert.equal(technical.open, false);
+    outer.open = false;
+    await h.click(button("Overview"));
+    await h.click(button("Evidence"));
+    assert.equal(outer.open, false);
+    assert.equal(refreshes, 0);
+  } finally { await h.dispose(); }
+});
