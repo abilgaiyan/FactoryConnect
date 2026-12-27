@@ -1,0 +1,126 @@
+using System.Data;
+using FactoryConnect.Abstractions;
+using Microsoft.Data.SqlClient;
+
+namespace FactoryConnect.Persistence.SqlServer;
+
+/// <summary>
+/// Persists one complete, server-resolved submission. Authorization and scope selection
+/// belong to the caller. The archive owns the full identity behind each immutable result ID.
+/// No verification is executed and no eligibility decision is made here.
+/// </summary>
+public sealed class SqlServerHistoricalVerificationRequestStore(string connectionString)
+{
+    /// <returns>True for creation, false for an exact replay of the immutable submission.</returns>
+    public async Task<bool> SubmitAsync(IReadOnlyList<HistoricalVerificationRequestBatch> batches,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(batches);
+        cancellationToken.ThrowIfCancellationRequested();
+        var work = batches.ToArray();
+        if (work.Length == 0) throw new ArgumentException("A request requires targets.", nameof(batches));
+        var request = work[0];
+        ArgumentNullException.ThrowIfNull(request);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var batch in work)
+        {
+            ArgumentNullException.ThrowIfNull(batch);
+            if (batch.RequestId != request.RequestId || batch.RequestedByUserId != request.RequestedByUserId ||
+                batch.RequestedAtUtc != request.RequestedAtUtc || batch.Mode != request.Mode ||
+                batch.Identities.Any(target => !ids.Add(target.Publication.ResultId!)))
+                throw new ArgumentException("Inconsistent submission or duplicate target.", nameof(batches));
+        }
+
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = request.RequestId;
+        var contract = SqlServerHistoricalVerificationAttemptStore.EncodeContract(
+            HistoricalVerificationBatch.VerificationContract);
+        // Serialize submissions for this key, including when the key does not yet exist.
+        command.CommandText = """
+            SELECT RequestedByUserId, RequestedAtUtc, RequestMode, VerificationContractKey, TargetCount
+            FROM dbo.HistoricalVerificationRequest WITH (UPDLOCK, HOLDLOCK) WHERE RequestId=@id;
+            """;
+        bool exists;
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            exists = await reader.ReadAsync(cancellationToken);
+            if (exists && (reader.GetGuid(0) != request.RequestedByUserId ||
+                reader.GetDateTimeOffset(1) != request.RequestedAtUtc || reader.GetByte(2) != (byte)request.Mode ||
+                !contract.SequenceEqual((byte[])reader[3]) || reader.GetInt32(4) != ids.Count))
+                throw Conflict();
+        }
+
+        if (exists)
+        {
+            command.CommandText = """
+                SELECT TargetOrdinal, BatchOrdinal, ResultId FROM dbo.HistoricalVerificationTarget
+                WHERE RequestId=@id ORDER BY TargetOrdinal;
+                """;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            var ordinal = 0;
+            for (var i = 0; i < work.Length; i++)
+            {
+                foreach (var identity in work[i].Identities)
+                {
+                    if (!await reader.ReadAsync(cancellationToken) || reader.GetInt32(0) != ordinal++ ||
+                        reader.GetInt32(1) != i || Convert.ToHexString((byte[])reader[2]) != identity.Publication.ResultId)
+                        throw Conflict();
+                }
+            }
+            if (await reader.ReadAsync(cancellationToken)) throw Conflict();
+        }
+        else
+        {
+            command.CommandText = """
+                INSERT dbo.HistoricalVerificationRequest
+                    (RequestId, RequestedByUserId, RequestedAtUtc, RequestMode, VerificationContractKey, TargetCount)
+                VALUES (@id, @user, @at, @mode, @key, @count);
+                """;
+            command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = request.RequestedByUserId;
+            command.Parameters.Add("@at", SqlDbType.DateTimeOffset).Value = request.RequestedAtUtc;
+            command.Parameters["@at"].Scale = 7;
+            command.Parameters.Add("@mode", SqlDbType.TinyInt).Value = (byte)request.Mode;
+            command.Parameters.Add("@key", SqlDbType.VarBinary, 512).Value = contract;
+            command.Parameters.Add("@count", SqlDbType.Int).Value = ids.Count;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var offset = 0;
+        for (var i = 0; i < work.Length; i++)
+        {
+            var targets = work[i].Identities;
+            // Validate the complete archive binding even on replay. Status may have changed.
+            _ = await SqlServerHistoricalVerificationAttemptStore.ReadBoundStatusesAsync(
+                connection, transaction, targets, HistoricalVerificationBatch.VerificationContract, cancellationToken);
+            if (exists) continue;
+            await using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = request.RequestId;
+            insert.Parameters.Add("@count", SqlDbType.Int).Value = ids.Count;
+            insert.Parameters.Add("@batch", SqlDbType.Int).Value = i;
+            var values = new string[targets.Count];
+            for (var j = 0; j < targets.Count; j++)
+            {
+                var name = FormattableString.Invariant($"@r{j}");
+                insert.Parameters.Add(name, SqlDbType.Binary, 32).Value =
+                    Convert.FromHexString(targets[j].Publication.ResultId!);
+                values[j] = FormattableString.Invariant($"(@id,@count,{offset + j},@batch,{name})");
+            }
+            insert.CommandText = "INSERT dbo.HistoricalVerificationTarget " +
+                "(RequestId,TargetCount,TargetOrdinal,BatchOrdinal,ResultId) VALUES " + string.Join(",", values) + ";";
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+            offset += targets.Count;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        await transaction.CommitAsync(cancellationToken);
+        return !exists;
+    }
+
+    private static InvalidOperationException Conflict() =>
+        new("Verification request ID is already bound to a different or incomplete submission.");
+}

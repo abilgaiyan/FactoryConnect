@@ -33,6 +33,23 @@ internal static class SqlMigrationExecutionBatches
             foreach (var batch in domainBatches) SqlMigrationLexicalPolicy.Validate(batch, migration.TransactionPolicy);
             return domainBatches;
         }
+        if (migration.MigrationId == 70)
+        {
+            if (migration.Name != "HistoricalVerificationRequests" ||
+                migration.ResourceName != SqlMigrationCatalog.ResourcePrefix + "070_HistoricalVerificationRequests.sql" ||
+                migration.TransactionPolicy != SqlMigrationTransactionPolicy.EngineOwned)
+                throw new InvalidDataException("Unexpected migration 070 identity.");
+            var sql = migration.CanonicalSql.ReplaceLineEndings("\n");
+            var parts = sql.Split("\n" + Marker + "\n", StringSplitOptions.None);
+            if (parts.Length != 3 || string.IsNullOrWhiteSpace(parts[0]) ||
+                !parts[1].StartsWith("CREATE TRIGGER dbo.TR_HVR_Immutable\n", StringComparison.Ordinal) ||
+                !parts[2].StartsWith("CREATE TRIGGER dbo.TR_HVT_Immutable\n", StringComparison.Ordinal))
+                throw new InvalidDataException("Migration 070 requires both reviewed trigger batches.");
+            SqlMigrationLexicalPolicy.Validate(migration.CanonicalSql, migration.TransactionPolicy);
+            foreach (var part in parts)
+                SqlMigrationLexicalPolicy.Validate(part, migration.TransactionPolicy);
+            return parts;
+        }
         if (migration.MigrationId == 68)
         {
             if (migration.Name != "HistoricalVerificationAttempts" ||

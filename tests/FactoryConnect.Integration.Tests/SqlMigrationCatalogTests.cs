@@ -84,7 +84,23 @@ public sealed class SqlMigrationCatalogTests
             migration => AssertMigration(migration, 66, "SupervisorReplacementPreparation", SqlMigrationTransactionPolicy.EngineOwned),
             migration => AssertMigration(migration, 67, "ReadHistoricalShiftEvidence", SqlMigrationTransactionPolicy.EngineOwned),
             migration => AssertMigration(migration, 68, "HistoricalVerificationAttempts", SqlMigrationTransactionPolicy.EngineOwned),
-            migration => AssertMigration(migration, 69, "HistoricalVerificationDiscoveryIndex", SqlMigrationTransactionPolicy.EngineOwned));
+            migration => AssertMigration(migration, 69, "HistoricalVerificationDiscoveryIndex", SqlMigrationTransactionPolicy.EngineOwned),
+            migration => AssertMigration(migration, 70, "HistoricalVerificationRequests", SqlMigrationTransactionPolicy.EngineOwned));
+    }
+
+    [Fact]
+    public void Migration070RequiresBothImmutableTriggerBatchesInOrder()
+    {
+        var migration = SqlMigrationCatalog.Load().Migrations.Single(m => m.MigrationId == 70);
+        var parts = SqlMigrationExecutionBatches.For(migration);
+        Assert.Equal(3, parts.Length);
+        Assert.StartsWith("CREATE TRIGGER dbo.TR_HVR_Immutable", parts[1]);
+        Assert.StartsWith("CREATE TRIGGER dbo.TR_HVT_Immutable", parts[2]);
+        Assert.Throws<InvalidDataException>(() => SqlMigrationExecutionBatches.For(migration with { Name = "Other" }));
+        Assert.Throws<InvalidDataException>(() => SqlMigrationExecutionBatches.For(migration with
+        {
+            CanonicalSql = migration.CanonicalSql.Replace(SqlMigrationExecutionBatches.Marker, "", StringComparison.Ordinal)
+        }));
     }
 
     [Fact]

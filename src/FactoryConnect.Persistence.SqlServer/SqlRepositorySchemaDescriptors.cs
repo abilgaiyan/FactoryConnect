@@ -103,12 +103,60 @@ internal static class SqlRepositorySchemaDescriptors
 
     private static SqlSchemaDescriptor Post068 { get; } = new([.. Post063.Tables, AdministrationUserAudit(), SupervisorPublicationReplacement(), SupervisorReplacementPreparation(), OperationalMetricVerificationAttempt()]);
 
-    public static SqlSchemaDescriptor Current { get; } = new(
+    private static SqlSchemaDescriptor Post069 { get; } = new(
         Post068.Tables.Select(table => table.Name == new SqlObjectName("dbo", "OperationalMetricPublicationResultArchive")
             ? table with { Indexes = [.. table.Indexes,
                 Index("IX_OMPRA_VerificationDiscovery",
                     ["OperationalMetricProjectionProcessorRowId", "SourceRevisionPosition", "ResultId"], [])] }
             : table).ToImmutableArray());
+
+    public static SqlSchemaDescriptor Current { get; } = new(
+        [.. Post069.Tables, HistoricalVerificationRequest(), HistoricalVerificationTarget()]);
+
+    private static SqlTableDescriptor HistoricalVerificationRequest() => new(
+        new SqlObjectName("dbo", "HistoricalVerificationRequest"),
+        [Column("RequestId", "uniqueidentifier"), Column("RequestedByUserId", "uniqueidentifier"),
+            DateTimeOffset("RequestedAtUtc", 7), Column("RequestMode", "tinyint"),
+            Column("VerificationContractKey", "varbinary", 512), Column("TargetCount", "int")],
+        PrimaryKey("PK_HVR", "RequestId"), [Unique("UQ_HVR_Count", "RequestId", "TargetCount")],
+        [ForeignKey("FK_HVR_User", ["RequestedByUserId"], "LocalUser", ["UserId"])],
+        [Check("CK_HVR_Id", "([RequestId]<>'00000000-0000-0000-0000-000000000000')"),
+            Check("CK_HVR_Time", "(datepart(tzoffset,[RequestedAtUtc])=(0))"),
+            Check("CK_HVR_Mode", "([RequestMode]=(2) OR [RequestMode]=(1))"),
+            Check("CK_HVR_Contract", "(datalength([VerificationContractKey])>=(2) AND datalength([VerificationContractKey])<=(512) AND datalength([VerificationContractKey])%(2)=(0))"),
+            Check("CK_HVR_Count", "([TargetCount]>(0))")], [],
+        [new SqlTriggerDescriptor("TR_HVR_Immutable", """
+            CREATE TRIGGER dbo.TR_HVR_Immutable
+            ON dbo.HistoricalVerificationRequest
+            AFTER UPDATE, DELETE
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+                IF EXISTS (SELECT 1 FROM deleted)
+                    THROW 51022, 'Verification requests cannot be updated or deleted.', 1;
+            END;
+            """, true, false, false)]);
+
+    private static SqlTableDescriptor HistoricalVerificationTarget() => new(
+        new SqlObjectName("dbo", "HistoricalVerificationTarget"),
+        [Column("RequestId", "uniqueidentifier"), Column("TargetCount", "int"), Column("TargetOrdinal", "int"),
+            Column("BatchOrdinal", "int"), Column("ResultId", "binary", 32)],
+        PrimaryKey("PK_HVT", "RequestId", "TargetOrdinal"), [Unique("UQ_HVT_Result", "RequestId", "ResultId")],
+        [ForeignKey("FK_HVT_Request", ["RequestId", "TargetCount"], "HistoricalVerificationRequest", ["RequestId", "TargetCount"]),
+            ForeignKey("FK_HVT_Result", ["ResultId"], "OperationalMetricPublicationResultArchive", ["ResultId"])],
+        [Check("CK_HVT_Target", "([TargetOrdinal]>=(0) AND [TargetOrdinal]<[TargetCount])"),
+            Check("CK_HVT_Batch", "([BatchOrdinal]>=(0) AND [BatchOrdinal]<=[TargetOrdinal])")], [],
+        [new SqlTriggerDescriptor("TR_HVT_Immutable", """
+            CREATE TRIGGER dbo.TR_HVT_Immutable
+            ON dbo.HistoricalVerificationTarget
+            AFTER UPDATE, DELETE
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+                IF EXISTS (SELECT 1 FROM deleted)
+                    THROW 51023, 'Verification targets cannot be updated or deleted.', 1;
+            END;
+            """, true, false, false)]);
 
     private static SqlTableDescriptor OperationalMetricVerificationAttempt() => new(
         new SqlObjectName("dbo", "OperationalMetricVerificationAttempt"),

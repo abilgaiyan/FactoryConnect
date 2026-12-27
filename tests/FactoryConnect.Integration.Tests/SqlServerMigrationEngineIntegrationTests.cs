@@ -307,6 +307,46 @@ public sealed class SqlServerMigrationEngineIntegrationTests
     }
 
     [Fact]
+    public async Task Migration070PreservesExact069HistoryAndReruns()
+    {
+        await using var database = await IsolatedMigrationDatabase.CreateAsync();
+        await using var connection = database.CreateConnection();
+        await connection.OpenAsync();
+        await CreateExactPrefixAsync(connection, SqlMigrationCatalog.Load(), 69);
+        var prefix = await ReadHistoryIdentityAsync(connection);
+        Assert.Equal(69, prefix.Length);
+        Assert.False(await ObjectExistsAsync(connection, "dbo.HistoricalVerificationRequest"));
+        Assert.False(await ObjectExistsAsync(connection, "dbo.HistoricalVerificationTarget"));
+        var engine = CreateEngine();
+        await engine.ApplyAsync(connection, TimeSpan.FromSeconds(10), CancellationToken.None);
+        await AssertCurrentStateAsync(connection);
+        Assert.True(await ObjectExistsAsync(connection, "dbo.HistoricalVerificationRequest"));
+        Assert.True(await ObjectExistsAsync(connection, "dbo.HistoricalVerificationTarget"));
+        var history = await ReadHistoryIdentityAsync(connection);
+        Assert.Equal(prefix, history.Take(69).ToArray());
+        await engine.ApplyAsync(connection, TimeSpan.FromSeconds(10), CancellationToken.None);
+        Assert.Equal(history, await ReadHistoryIdentityAsync(connection));
+        await AssertCurrentStateAsync(connection);
+
+        // Exercise the real metadata reader against both disabled triggers in this isolated database.
+        await ExecuteAsync(connection, """
+            DISABLE TRIGGER dbo.TR_HVR_Immutable ON dbo.HistoricalVerificationRequest;
+            DISABLE TRIGGER dbo.TR_HVT_Immutable ON dbo.HistoricalVerificationTarget;
+            """);
+        var failure = await Assert.ThrowsAsync<FinalSchemaValidationException>(() =>
+            engine.ApplyAsync(connection, TimeSpan.FromSeconds(10), CancellationToken.None));
+        Assert.Contains("TR_HVR_Immutable", failure.Message);
+        Assert.Contains("TR_HVT_Immutable", failure.Message);
+        Assert.Equal(history, await ReadHistoryIdentityAsync(connection));
+        await ExecuteAsync(connection, """
+            ENABLE TRIGGER dbo.TR_HVR_Immutable ON dbo.HistoricalVerificationRequest;
+            ENABLE TRIGGER dbo.TR_HVT_Immutable ON dbo.HistoricalVerificationTarget;
+            """);
+        await engine.ApplyAsync(connection, TimeSpan.FromSeconds(10), CancellationToken.None);
+        Assert.Equal(history, await ReadHistoryIdentityAsync(connection));
+    }
+
+    [Fact]
     public async Task Migration069UpgradesExact068PrefixAndReruns()
     {
         await using var database = await IsolatedMigrationDatabase.CreateAsync();

@@ -24,6 +24,8 @@ public sealed class SqlRepositorySchemaAuthorityTests
         "AssumedBreakConfigurationSnapshot",
         "ContextualizedActivityOutput",
         "DerivedOeeAssessment",
+        "HistoricalVerificationRequest",
+        "HistoricalVerificationTarget",
         "LocalUser",
         "MachineActivityPeriodHistory",
         "MachineObservation",
