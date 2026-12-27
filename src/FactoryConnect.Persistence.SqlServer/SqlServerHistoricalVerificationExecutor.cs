@@ -7,7 +7,7 @@ namespace FactoryConnect.Persistence.SqlServer;
 /// <summary>Verifies one immutable archived result, not current publication membership.</summary>
 public sealed class SqlServerHistoricalVerificationExecutor(string connectionString)
 {
-    public const string VerificationContract = "historical/archive-result/1";
+    public const string VerificationContract = HistoricalVerificationBatch.VerificationContract;
 
     public async Task<HistoricalVerificationAttempt> ExecuteAsync(HistoricalVerificationIdentity identity,
         CancellationToken cancellationToken = default) =>
@@ -37,7 +37,7 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
     public async Task<IReadOnlyList<HistoricalVerificationAttempt>> ExecutePendingBatchAsync(
         IReadOnlyList<HistoricalVerificationIdentity> identities, CancellationToken cancellationToken = default)
     {
-        var work = ValidateBatch(identities);
+        var work = HistoricalVerificationBatch.Snapshot(identities);
         cancellationToken.ThrowIfCancellationRequested();
         // Session ownership survives individual attempt commits. Never reconnect a lost owner.
         var settings = new SqlConnectionStringBuilder(connectionString) { Pooling = false, ConnectRetryCount = 0 };
@@ -67,7 +67,7 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
         if (result == -1) throw new TimeoutException("Verification ownership timed out.");
         if (result < 0) throw new InvalidOperationException($"Verification ownership failed: {result}.");
         var store = new SqlServerHistoricalVerificationAttemptStore(connectionString);
-        var pending = new List<HistoricalVerificationIdentity>(work.Length);
+        var pending = new List<HistoricalVerificationIdentity>(work.Count);
         foreach (var identity in work)
         {
             if (await store.ReadStatusAsync(identity, cancellationToken) == HistoricalVerificationStatus.Pending)
@@ -84,7 +84,7 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
     public async Task<IReadOnlyList<HistoricalVerificationAttempt>> ExecuteBatchAsync(
         IReadOnlyList<HistoricalVerificationIdentity> identities, CancellationToken cancellationToken = default)
     {
-        return await ExecuteBatchCoreAsync(ValidateBatch(identities), null, cancellationToken);
+        return await ExecuteBatchCoreAsync(HistoricalVerificationBatch.Snapshot(identities), null, cancellationToken);
     }
 
     private async Task<IReadOnlyList<HistoricalVerificationAttempt>> ExecuteBatchCoreAsync(
@@ -136,25 +136,6 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
         owner is null
             ? new SqlServerHistoricalVerificationAttemptStore(connectionString).RecordAsync(attempt, token)
             : SqlServerHistoricalVerificationAttemptStore.RecordOnConnectionAsync(owner, attempt, token);
-
-    private static HistoricalVerificationIdentity[] ValidateBatch(IReadOnlyList<HistoricalVerificationIdentity> identities)
-    {
-        ArgumentNullException.ThrowIfNull(identities);
-        var work = identities.ToArray();
-        if (work.Length is < 1 or > 128)
-            throw new ArgumentOutOfRangeException(nameof(identities));
-        var first = work[0];
-        ArgumentNullException.ThrowIfNull(first);
-        var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var identity in work)
-        {
-            ArgumentNullException.ThrowIfNull(identity);
-            if (identity.ProcessorId != first.ProcessorId || identity.SourceCut != first.SourceCut ||
-                identity.VerificationContract != VerificationContract || !ids.Add(identity.Publication.ResultId!))
-                throw new ArgumentException("Batch requires distinct results at one exact cut and contract.", nameof(identities));
-        }
-        return work;
-    }
 
     private async Task VerifyBatchAsync(HistoricalVerificationIdentity[] work, CancellationToken token)
     {
