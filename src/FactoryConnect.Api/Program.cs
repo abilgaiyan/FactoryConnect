@@ -89,6 +89,7 @@ app.Use(async (context, next) =>
 });
 app.MapLocalAuthentication();
 app.MapAdministrationRoles();
+app.MapHistoricalVerificationMonitor();
 app.MapPlanningScheduleEndpoints();
 app.MapAcquisitionMasterEndpoints();
 app.MapMachineSignalMasterEndpoints();

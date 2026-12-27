@@ -147,6 +147,7 @@ public sealed class DashboardGatewayRouteTests
     [Theory]
     [InlineData("GET", "/api/admin/v1/roles")]
     [InlineData("GET", "/api/admin/v1/permissions")]
+    [InlineData("GET", "/api/admin/v1/verification/attempts")]
     [InlineData("POST", "/api/admin/v1/roles")]
     [InlineData("PUT", "/api/admin/v1/roles/11111111-1111-1111-1111-111111111111")]
     [InlineData("PUT", "/api/admin/v1/roles/11111111-1111-1111-1111-111111111111/permissions")]
@@ -275,6 +276,7 @@ public sealed class DashboardGatewayRouteTests
     [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/quantity-master/extra")]
     [InlineData("GET", "/api/admin/v1/bootstrap/machines/import")]
     [InlineData("POST", "/api/admin/v1/bootstrap/unknown/import")]
+    [InlineData("POST", "/api/admin/v1/verification/attempts/run")]
     public async Task UnlistedAdministrationRequestsNeverReachUpstream(string method, string path)
     {
         using var upstream = new StubHttpClientFactory((_, _) =>
