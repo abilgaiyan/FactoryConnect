@@ -44,6 +44,7 @@ public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContai
             await Assert.ThrowsAsync<InvalidOperationException>(() => old.AcknowledgeCancellationAsync());
             Assert.Null(await _store.TryClaimAsync(id));
         }
+        await ConfirmOwnerReleasedAsync(id);
         await using var recovered = await _store.TryClaimAsync(id);
         Assert.NotNull(recovered);
         Assert.Equal(new VerificationProgress(2, State.Running, null), await recovered.ReadAsync());
@@ -70,6 +71,7 @@ public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContai
             Assert.Null(await _store.TryClaimAsync(id));
             if (!interrupt) Assert.Equal(State.Cancelled, (await owner.CompleteAsync()).State);
         }
+        await ConfirmOwnerReleasedAsync(id);
         Assert.Null(await _store.TryClaimAsync(id));
         Assert.Equal(new VerificationProgress(3, State.Cancelled, actor), await _store.ReadAsync(id));
     }
@@ -94,6 +96,28 @@ public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContai
             JOIN dbo.HistoricalVerificationTarget t ON a.ResultId=t.ResultId WHERE t.RequestId=@id;
             """;
         Assert.Equal(0L, (long)(await command.ExecuteScalarAsync())!);
+    }
+
+    // Client disposal can precede SQL Server releasing the session lock. Synchronize
+    // without polling TryClaimAsync, which itself changes durable lifecycle state.
+    private async Task ConfirmOwnerReleasedAsync(Guid id)
+    {
+        await using var connection = fixture.CreateConnection();
+        await connection.OpenAsync();
+        await using var transaction = connection.BeginTransaction();
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            DECLARE @rc int;
+            EXEC @rc=sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive',
+                @LockOwner='Transaction', @LockTimeout=5000, @DbPrincipal='public';
+            SELECT @rc;
+            """;
+        command.Parameters.Add("@resource", SqlDbType.NVarChar, 255).Value =
+            $"FactoryConnect:VerificationRequest:{id:N}";
+        var result = (int)(await command.ExecuteScalarAsync())!;
+        await transaction.RollbackAsync();
+        Assert.True(result is 0 or 1, $"SQL Server did not release the prior request lock (result {result}).");
     }
 
     private async Task<(Guid Id, Guid Actor)> SubmitAsync()

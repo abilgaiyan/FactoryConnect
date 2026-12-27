@@ -197,6 +197,46 @@ public sealed class SqlServerHistoricalVerificationAttemptStore(string connectio
             JOIN dbo.MetricInputStream s ON s.MetricInputStreamRowId = r.MetricInputStreamRowId
             """;
 
+    // Use the same archive joins and binary-key checks as attempt persistence.
+    // The ordinal range is fixed by the request reader in the same transaction.
+    internal static async Task<IReadOnlyList<HistoricalVerificationIdentity>> ResolveTargetsAsync(
+        SqlConnection connection, SqlTransaction transaction, Guid requestId, int first, int count,
+        CancellationToken token)
+    {
+        SqlContainmentHistoricalContributionReader.RequireStableTransaction(connection, transaction);
+        if (count is < 1 or > HistoricalVerificationBatch.MaximumCount)
+            throw new ArgumentOutOfRangeException(nameof(count));
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = AuthorityColumns + ", r.ResultId, t.TargetOrdinal" + AuthorityJoins + " " + """
+            JOIN dbo.HistoricalVerificationTarget t ON t.ResultId=r.ResultId
+            WHERE t.RequestId=@id AND t.TargetOrdinal>=@first AND t.TargetOrdinal<@end
+            ORDER BY t.TargetOrdinal;
+            """;
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = requestId;
+        command.Parameters.Add("@first", SqlDbType.Int).Value = first;
+        command.Parameters.Add("@end", SqlDbType.Int).Value = checked(first + count);
+        var targets = new List<HistoricalVerificationIdentity>(count);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        while (await reader.ReadAsync(token))
+        {
+            if (reader.GetInt32(14) != first + targets.Count)
+                throw new MissingContainmentHistoricalAuthorityException("Missing ordered verification target.");
+            var identity = new HistoricalVerificationIdentity(new(reader.GetString(0)),
+                new(new MetricAggregationProcessorId(reader.GetString(4)),
+                    new MetricInputStreamId(new MachineId(reader.GetGuid(6)), reader.GetString(7)),
+                    new MetricInputPosition(SqlServerUInt64.Materialize(reader.GetDecimal(9)))),
+                new(reader.GetInt16(10), reader.GetString(11), Convert.ToHexString((byte[])reader[13]),
+                    reader.IsDBNull(12) ? null : Convert.ToHexString((byte[])reader[12])),
+                HistoricalVerificationBatch.VerificationContract);
+            MatchAuthority(reader, identity);
+            targets.Add(identity);
+        }
+        if (targets.Count != count)
+            throw new MissingContainmentHistoricalAuthorityException("Incomplete archived verification targets.");
+        return targets;
+    }
+
     private static void MatchAuthority(SqlDataReader reader, HistoricalVerificationIdentity identity)
     {
         var cut = identity.SourceCut;

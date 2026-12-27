@@ -9,20 +9,16 @@ namespace FactoryConnect.Integration.Tests;
 public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlContainmentAuthorityDatabaseFixture fixture)
     : IClassFixture<SqlContainmentAuthorityDatabaseFixture>
 {
-    [Fact]
-    public async Task SubmissionIsAtomicExactAndImmutable()
+    private async Task<(Guid Actor, List<HistoricalVerificationIdentity> Targets)> SeedAsync()
     {
         var (envelopes, _) = await new SqlContainmentHistoricalResultIntegrationTests(fixture)
             .CreateArchiveTestEvidenceAsync();
         await new SqlContainmentPublicationTransaction(fixture.ConnectionString).PublishAsync(envelopes, null, default);
         var archive = ContainmentArchiveBatch.Preflight(envelopes);
-        var request = Guid.NewGuid();
         var actor = Guid.NewGuid();
-        var at = DateTimeOffset.UnixEpoch.AddTicks(1234567);
         await using var connection = fixture.CreateConnection();
         await connection.OpenAsync();
         await using var probe = connection.CreateCommand();
-        probe.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = request;
         probe.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actor;
         probe.CommandText = """
             INSERT dbo.LocalUser (UserId, Username, PasswordSalt, PasswordHash, Iterations,
@@ -45,12 +41,25 @@ public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlCon
                 HistoricalVerificationBatch.VerificationContract));
         }
         Assert.Equal(2, targets.Count);
+        return (actor, targets);
+    }
+
+    [Fact]
+    public async Task SubmissionIsAtomicExactAndImmutable()
+    {
+        var (actor, targets) = await SeedAsync();
+        var request = Guid.NewGuid();
+        var at = DateTimeOffset.UnixEpoch.AddTicks(1234567);
+        await using var connection = fixture.CreateConnection();
+        await connection.OpenAsync();
+        await using var probe = connection.CreateCommand();
+        probe.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = request;
         var store = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
         HistoricalVerificationRequestBatch Batch(HistoricalVerificationIdentity target) =>
             new(request, actor, at, HistoricalVerificationRequestMode.PendingOnly, [target]);
         var first = Batch(targets[0]);
         var last = Batch(targets[1]);
-        var missing = Batch(new(archive.Processor, archive.Cut,
+        var missing = Batch(new(targets[0].ProcessorId, targets[0].SourceCut,
             new(2, AvailabilityContainmentV1.PolicyId, new string('0', 64), null),
             HistoricalVerificationBatch.VerificationContract));
         await Assert.ThrowsAsync<ArgumentException>(() => store.SubmitAsync([first, first]));
@@ -77,8 +86,8 @@ public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlCon
             new(request, Guid.NewGuid(), at, HistoricalVerificationRequestMode.PendingOnly, targets)]));
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.SubmitAsync([
             new(request, actor, at, HistoricalVerificationRequestMode.PendingOnly, targets)]));
-        var cut = archive.Cut;
-        var wrong = Batch(new(archive.Processor,
+        var cut = targets[0].SourceCut;
+        var wrong = Batch(new(targets[0].ProcessorId,
             new(cut.ProcessorId, cut.StreamId, new MetricInputPosition(cut.Position.Value == 1 ? 2UL : 1UL)),
             targets[0].Publication, HistoricalVerificationBatch.VerificationContract));
         await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => store.SubmitAsync([wrong, last]));
@@ -88,5 +97,89 @@ public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlCon
         probe.CommandText = "DELETE dbo.HistoricalVerificationTarget WHERE RequestId=@id;";
         Assert.Equal(51023, (await Assert.ThrowsAsync<SqlException>(() => probe.ExecuteNonQueryAsync())).Number);
         Assert.False(await store.SubmitAsync([first, last]));
+    }
+
+    [Fact]
+    public async Task ReadsExactPersistedBoundariesAndOrderWithoutClaimingOrFiltering()
+    {
+        var (actor, targets) = await SeedAsync();
+        var id = Guid.NewGuid();
+        var at = DateTimeOffset.UnixEpoch.AddTicks(1234567);
+        var store = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        var reader = new SqlServerHistoricalVerificationRequestReader(fixture.ConnectionString);
+        var attempts = new SqlServerHistoricalVerificationAttemptStore(fixture.ConnectionString);
+        HistoricalVerificationRequestBatch Single(HistoricalVerificationIdentity target) =>
+            new(id, actor, at, HistoricalVerificationRequestMode.PendingOnly, [target]);
+        Assert.True(await store.SubmitAsync([Single(targets[1]), Single(targets[0])]));
+        await attempts.RecordAsync(new(Guid.NewGuid(), targets[1], at, at.AddTicks(1),
+            HistoricalVerificationOutcome.IntegrityDiscrepancy));
+        var first = await reader.ReadBatchAsync(id, 0);
+        Assert.Equal(id, first.Batch.RequestId);
+        Assert.Equal(actor, first.Batch.RequestedByUserId);
+        Assert.Equal(at, first.Batch.RequestedAtUtc);
+        Assert.Equal(HistoricalVerificationRequestMode.PendingOnly, first.Batch.Mode);
+        Assert.Equal(0, first.BatchOrdinal);
+        Assert.Equal(0, first.FirstTargetOrdinal);
+        Assert.Equal(1, first.NextTargetOrdinal);
+        Assert.Equal(targets[1], Assert.Single(first.Batch.Identities));
+        var last = await reader.ReadBatchAsync(id, first.NextTargetOrdinal.GetValueOrDefault());
+        Assert.Equal(1, last.BatchOrdinal);
+        Assert.Equal(1, last.FirstTargetOrdinal);
+        Assert.Null(last.NextTargetOrdinal);
+        Assert.Equal(targets[0], Assert.Single(last.Batch.Identities));
+        Assert.Equal(HistoricalVerificationStatus.Invalid, await attempts.ReadStatusAsync(targets[1]));
+        var lifecycle = new SqlServerHistoricalVerificationLifecycle(fixture.ConnectionString);
+        Assert.Equal(VerificationExecutionState.Queued, (await lifecycle.ReadAsync(id)).State);
+
+        var other = Guid.NewGuid();
+        Assert.True(await store.SubmitAsync([
+            new(other, actor, at, HistoricalVerificationRequestMode.Reverify, [targets[1], targets[0]])]));
+        var together = await reader.ReadBatchAsync(other, 0);
+        Assert.Equal(HistoricalVerificationRequestMode.Reverify, together.Batch.Mode);
+        Assert.Equal<HistoricalVerificationIdentity>([targets[1], targets[0]], together.Batch.Identities);
+        Assert.Null(together.NextTargetOrdinal);
+        await Assert.ThrowsAsync<InvalidDataException>(() => reader.ReadBatchAsync(other, 1));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => reader.ReadBatchAsync(other, 2));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => reader.ReadBatchAsync(Guid.NewGuid(), 0));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RejectsUnsupportedContractOrMissingTail(bool unsupported)
+    {
+        var (actor, targets) = await SeedAsync();
+        var id = Guid.NewGuid();
+        await using var connection = fixture.CreateConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT dbo.HistoricalVerificationRequest
+                (RequestId, RequestedByUserId, RequestedAtUtc, RequestMode, VerificationContractKey, TargetCount)
+            VALUES (@id, @actor, SYSUTCDATETIME(), 1, @key, @count);
+            INSERT dbo.HistoricalVerificationTarget (RequestId, TargetCount, TargetOrdinal, BatchOrdinal, ResultId)
+            VALUES (@id, @count, 0, 0, @result);
+            """;
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
+        command.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actor;
+        command.Parameters.Add("@count", SqlDbType.Int).Value = unsupported ? 1 : 2;
+        command.Parameters.Add("@key", SqlDbType.VarBinary, 512).Value =
+            SqlServerHistoricalVerificationAttemptStore.EncodeContract(
+                HistoricalVerificationBatch.VerificationContract + (unsupported ? "\0" : ""));
+        command.Parameters.Add("@result", SqlDbType.Binary, 32).Value =
+            Convert.FromHexString(targets[0].Publication.ResultId!);
+        await command.ExecuteNonQueryAsync();
+        var reader = new SqlServerHistoricalVerificationRequestReader(fixture.ConnectionString);
+        await Assert.ThrowsAsync<InvalidDataException>(() => reader.ReadBatchAsync(id, 0));
+    }
+
+    [Fact]
+    public async Task RejectsInvalidCoordinatesAndCancellationBeforeOpeningSql()
+    {
+        var reader = new SqlServerHistoricalVerificationRequestReader("invalid");
+        await Assert.ThrowsAsync<ArgumentException>(() => reader.ReadBatchAsync(Guid.Empty, 0));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => reader.ReadBatchAsync(Guid.NewGuid(), -1));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            reader.ReadBatchAsync(Guid.NewGuid(), 0, new CancellationToken(true)));
     }
 }
