@@ -3,6 +3,7 @@ using FactoryConnect.Core.Metrics;
 using FactoryConnect.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace FactoryConnect.Persistence.SqlServer;
 
@@ -59,6 +60,23 @@ public static class SqlServerPersistenceServiceCollectionExtensions
                 downtimeCandidates: new SqlServerDowntimePublishedCandidateReader(snapshot.ConnectionString));
             return new DowntimeReportReader(new ProductionDayShiftOperationalMetricReader(
                 provider.GetRequiredService<IMachineShiftOccurrenceRosterStore>(), reader), evidence);
+        });
+
+        // Keep the shared roster and metric readers authoritative for all other consumers.
+        services.TryAddSingleton<IProductionDayShiftOperationalMetricQueryReader>(provider =>
+        {
+            var shifts = provider.GetRequiredService<IProductionDayShiftOperationalMetricReader>();
+            if (provider.GetService<PersistenceOptions>()?.Provider == PersistenceProviderKey.Normalize(ProviderKey) &&
+                configurationSnapshot.Value.ReportingPublishedCandidate)
+            {
+                var snapshot = configurationSnapshot.Value;
+                if (snapshot.ReportingShadowVerification)
+                    throw new InvalidOperationException("Published candidate and shadow verification modes are mutually exclusive.");
+                shifts = new SqlServerPublishedShiftReportReader(shifts,
+                    provider.GetRequiredService<IMachineShiftOccurrenceRosterStore>(),
+                    provider.GetRequiredService<IOperationalMetricProjectionQueryReader>(), snapshot.ConnectionString);
+            }
+            return new ProductionDayShiftOperationalMetricQueryReader(shifts);
         });
 
         // Scope candidate claims to aggregate OEE; other reporting and correction readers stay authoritative.

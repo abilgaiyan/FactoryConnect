@@ -276,6 +276,88 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
             fast.ReadAsync(query, DowntimeReportLevel.Machine, cancelled.Token).AsTask());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublishedShiftPageMatchesStrictRosterAndSkipsReconstruction(bool unavailable)
+    {
+        var (selection, roster) = await CreateCombinedDowntimeSelectionAsync(unavailable);
+        var strict = new ProductionDayShiftOperationalMetricReader(roster, new OperationalMetricReportReader(Reader));
+        var candidate = new SqlServerPublishedShiftReportReader(strict, roster, Reader, fixture.ConnectionString);
+        var query = new ProductionDayShiftOperationalMetricQuery(selection.Sources, selection.ContextKey,
+            new OperationalMetricDefinitionSelection([
+                BuiltInOperationalMetricDefinitions.AvailabilityId, BuiltInOperationalMetricDefinitions.UtilizationId,
+                BuiltInOperationalMetricDefinitions.PerformanceId, BuiltInOperationalMetricDefinitions.QualityId,
+                BuiltInOperationalMetricDefinitions.OeeId]));
+        var expected = await strict.ReadAsync(query, default);
+        Assert.Equal(2, expected.Count);
+
+        using var activity = new System.Diagnostics.Activity("published-shift-test")
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        var verification = 0;
+        var published = 0;
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "FactoryConnect.Reporting",
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                System.Diagnostics.ActivitySamplingResult.AllData,
+            ActivityStarted = span =>
+            {
+                if (span.TraceId != activity.TraceId) return;
+                if (span.OperationName == "containment.publication.verify") Interlocked.Increment(ref verification);
+                if (span.OperationName == "reporting.shift.candidate.summaries") Interlocked.Increment(ref published);
+            }
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+
+        var actual = await candidate.ReadAsync(query, default);
+        Assert.Equal(expected.Count, actual.Count);
+        for (var index = 0; index < expected.Count; index++)
+        {
+            Assert.Equal(expected[index].Source, actual[index].Source);
+            Assert.Equal(expected[index].ProductionDayId, actual[index].ProductionDayId);
+            Assert.Equal(expected[index].ProductionLineId, actual[index].ProductionLineId);
+            Assert.Equal(expected[index].ShiftOccurrenceId, actual[index].ShiftOccurrenceId);
+            Assert.Equal(expected[index].ContextKey, actual[index].ContextKey);
+            Assert.Equal(expected[index].SourceRevision, actual[index].SourceRevision);
+            Assert.Equal(expected[index].Metrics.ToArray(), actual[index].Metrics.ToArray());
+        }
+        Assert.Single(actual, row => row.Metrics.Count == 0);
+        Assert.Equal(0, verification);
+        Assert.Equal(1, published);
+
+        // An unrestricted request must retain any additional definitions.
+        await candidate.ReadAsync(selection, default);
+        Assert.True(verification > 0);
+        Assert.Equal(1, published);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => candidate.ReadAsync(query, cancelled.Token).AsTask());
+    }
+
+    [Fact]
+    public async Task PublishedShiftPageRejectsInvalidBoundEvidenceWithoutStrictRetry()
+    {
+        var (selection, roster) = await CreateCombinedDowntimeSelectionAsync(false);
+        var strict = new ProductionDayShiftOperationalMetricReader(roster, new OperationalMetricReportReader(Reader));
+        var candidate = new SqlServerPublishedShiftReportReader(strict, roster, Reader, fixture.ConnectionString);
+        var query = new ProductionDayShiftOperationalMetricQuery(selection.Sources, selection.ContextKey,
+            new OperationalMetricDefinitionSelection([BuiltInOperationalMetricDefinitions.AvailabilityId]));
+        var pending = Assert.Single(await candidate.ReadAsync(query, default), row => row.Metrics.Count != 0);
+        var identity = new HistoricalVerificationIdentity(pending.Source.ProcessorId,
+            pending.SourceRevision ?? throw new InvalidOperationException("Missing revision."),
+            Assert.Single(pending.Metrics).PublicationMetadata!, SqlServerHistoricalVerificationExecutor.VerificationContract);
+        var attempt = await new SqlServerHistoricalVerificationExecutor(fixture.ConnectionString).ExecuteAsync(identity);
+        Assert.Equal(HistoricalVerificationOutcome.Verified, attempt.Outcome);
+        var verified = Assert.Single(await candidate.ReadAsync(query, default), row => row.Metrics.Count != 0);
+        Assert.Equal(pending.Metrics.ToArray(), verified.Metrics.ToArray());
+
+        var now = DateTimeOffset.UtcNow;
+        await new SqlServerHistoricalVerificationAttemptStore(fixture.ConnectionString).RecordAsync(
+            new HistoricalVerificationAttempt(Guid.NewGuid(), identity, now, now, HistoricalVerificationOutcome.IntegrityDiscrepancy));
+        await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => candidate.ReadAsync(query, default).AsTask());
+    }
+
     [Fact]
     public async Task CombinedDowntimeFailsClosedOnDamagedPublication()
     {
@@ -289,6 +371,10 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         var before = await SqlContainmentPublicationIntegrationTests.Snapshot(c, null);
         var metricReader = new OperationalMetricReportReader(Reader);
         var shifts = new ProductionDayShiftOperationalMetricReader(roster, metricReader);
+        var published = new SqlServerPublishedShiftReportReader(shifts, roster, Reader, fixture.ConnectionString);
+        var filtered = new ProductionDayShiftOperationalMetricQuery(query.Sources, query.ContextKey,
+            new OperationalMetricDefinitionSelection([BuiltInOperationalMetricDefinitions.AvailabilityId]));
+        await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => published.ReadAsync(filtered, default).AsTask());
         var sql = new SqlServerHistoricalShiftDowntimeReader(fixture.ConnectionString,
             new AvailabilityLossEvidenceReader(metricReader));
         await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => new DowntimeReportReader(shifts, sql)
