@@ -8,6 +8,7 @@ import AdditionalAdministrationAudit from "./AdditionalAdministrationAudit.tsx";
 import AdministrationAudit from "./AdministrationAudit.tsx";
 import { MasterContent } from "./MastersPage.tsx";
 import RolePermissions from "./RolePermissions.tsx";
+import VerificationMonitor from "./VerificationMonitor.tsx";
 
 interface Role {
   roleId: string;
@@ -24,6 +25,7 @@ const groups = [
   { title: "Organization", items: [["companies", "Companies"], ["sites", "Sites"], ["departments", "Departments"], ["production-lines", "Production lines"], ["machines", "Machines"]] },
   { title: "Production & planning", items: [["parts", "Parts"], ["operations", "Operations"], ["schedule", "Shifts & breaks"], ["downtime", "Downtime reasons"]] },
   { title: "Users & security", items: [["users", "Users & machine access"], ["roles", "Roles & permissions"], ["audit", "Audit history"]] },
+  { title: "Monitoring", items: [["verification", "Historical verification"]] },
   { title: "System configuration", items: [["general", "General configuration"]] },
 ] as const;
 
@@ -49,7 +51,7 @@ export default function AdministrationPage({ sources, initialSection = "companie
         })}
       </nav>
       <div className="administration-content" ref={contentRef}>
-        {section === "users" ? <UserAdministration /> : section === "roles" ? <Roles /> : section === "audit" ? <><h2>Audit history</h2><AdministrationAudit /><AdditionalAdministrationAudit /></> : ["parts", "operations", "schedule", "downtime", "general"].includes(section) ? <MasterContent key={section} section={section} /> : <OrganizationMasters key={section} level={section} sources={sources} />}
+        {section === "verification" ? <VerificationMonitor /> : section === "users" ? <UserAdministration /> : section === "roles" ? <Roles /> : section === "audit" ? <><h2>Audit history</h2><AdministrationAudit /><AdditionalAdministrationAudit /></> : ["parts", "operations", "schedule", "downtime", "general"].includes(section) ? <MasterContent key={section} section={section} /> : <OrganizationMasters key={section} level={section} sources={sources} />}
       </div>
     </div>
   </section>;
