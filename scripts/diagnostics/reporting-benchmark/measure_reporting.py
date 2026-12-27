@@ -87,6 +87,79 @@ def semantic_digest(raw):
     return digest(json.dumps(typed(value), ensure_ascii=True, separators=(",", ":")).encode())
 
 
+def verification_evidence(raw):
+    """Only top-level metric page items may advance; every other field stays exact."""
+    page = parse_json(raw)
+    if not isinstance(page, dict) or not isinstance(page.get("items"), list) or "continuationToken" not in page:
+        raise ValueError("Expected operational metric page")
+    states = []
+    for item in page["items"]:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid metric item")
+        status = item.get("historicalVerificationStatus")
+        contract = item.get("historicalVerificationContract")
+        if status is None and contract is None:
+            states.append(None)
+            continue
+        if status not in ("Pending", "Verified"):
+            raise ValueError("Invalid verification status")
+        revision = item.get("sourceRevision")
+        def nonblank(value):
+            return isinstance(value, str) and bool(value.strip())
+        if (not all(nonblank(item.get(key)) for key in
+                    ("processorId", "machineId", "evaluationPolicyId", "resultId", "historicalVerificationContract"))
+                or not isinstance(item.get("publicationFormatVersion"), decimal.Decimal)
+                or item["publicationFormatVersion"] != 2
+                or not isinstance(revision, dict)
+                or not all(nonblank(revision.get(key)) for key in ("processorId", "machineId", "streamKey"))
+                or revision["machineId"] != item["machineId"]
+                or not isinstance(revision.get("position"), decimal.Decimal)
+                or not 0 <= revision["position"] <= 18446744073709551615
+                or revision["position"] != revision["position"].to_integral_value()
+                or "conflictWitnessId" not in item):
+            raise ValueError("Incomplete verification identity")
+        states.append(status)
+        item["historicalVerificationStatus"] = "Pending"
+    return {"sha256": digest(json.dumps(typed(page), ensure_ascii=True, separators=(",", ":")).encode()),
+            "states": states}
+
+
+def advances(previous, current):
+    return (previous["sha256"] == current["sha256"]
+            and len(previous["states"]) == len(current["states"])
+            and all(a == b or (a == "Pending" and b == "Verified")
+                    for a, b in zip(previous["states"], current["states"])))
+
+
+def read_verification_run(record, directory):
+    """Recompute evidence from original files, never trust normalized summary alone."""
+    count, warmups = record["requestedSamples"], record["requestedWarmups"]
+    if (type(count) is not int or not 1 <= count <= 100
+            or type(warmups) is not int or not 0 <= warmups <= 10
+            or not isinstance(record["samples"], list)
+            or len(record["samples"]) != count + warmups):
+        raise ValueError("Incomplete sample sequence")
+    evidence = []
+    for index, sample in enumerate(record["samples"], 1):
+        name = f"response-{index:03d}.json"
+        if (not isinstance(sample, dict) or sample.get("index") != index
+                or sample.get("warmup") is not (index <= warmups)
+                or sample.get("responseFile") != name or sample.get("error") or sample.get("status") != 200):
+            raise ValueError("Incomplete verification evidence")
+        with (directory / name).open("rb") as response:
+            raw = response.read(MAX_RESPONSE + 1)
+        if len(raw) > MAX_RESPONSE or digest(raw) != sample.get("responseSha256") or semantic_digest(raw) != sample.get("semanticSha256"):
+            raise ValueError("Response fingerprint mismatch")
+        current = verification_evidence(raw)
+        if "verificationEvidence" in record["summary"] and sample.get("normalizedSha256") != current["sha256"]:
+            raise ValueError("Normalized fingerprint mismatch")
+        sample["normalizedSha256"] = current["sha256"]
+        evidence.append(current)
+    if not evidence or not all(advances(a, b) for a, b in zip(evidence, evidence[1:])):
+        raise ValueError("Verification regression or changed response")
+    return evidence[0], evidence[-1]
+
+
 def percentile95(values):
     if not values:
         return None
@@ -170,6 +243,7 @@ def main(argv=None):
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=180, help="Socket timeout in seconds")
     parser.add_argument("--baseline", type=Path, help="Prior summary.json for fixed-state equivalence")
+    parser.add_argument("--verification-aware", action="store_true", help="Allow bound Pending to Verified transitions on metric pages")
     args = parser.parse_args(argv)
     try:
         host, port = loopback_origin(args.origin)
@@ -182,10 +256,34 @@ def main(argv=None):
         if cookie and (not cookie.isascii() or any(ord(c) < 33 or ord(c) > 126 or c in ";," for c in cookie)):
             raise ValueError("Invalid session cookie value")
         endpoint, target = TARGETS[args.scenario]
+        if args.verification_aware and args.scenario not in ("machine-day", "machine-shift"):
+            raise ValueError("Verification-aware comparison is unsupported for this scenario")
         record = {"scenario": args.scenario, "requestSha256": digest(request), "origin": args.origin,
                   "commit": args.commit, "databaseLabel": args.database_label, "socketTimeoutSeconds": args.timeout}
-        baseline = json.loads(args.baseline.read_text(encoding="utf-8")) if args.baseline else None
+        baseline = None
+        if args.baseline:
+            baseline = json.loads(args.baseline.read_text(encoding="utf-8"),
+                                  object_pairs_hook=unique_object, parse_constant=reject_constant)
+            if (not isinstance(baseline, dict) or not isinstance(baseline.get("summary"), dict)
+                    or baseline.get("baselineEquivalent", True) is not True
+                    or baseline["summary"].get("stable") is not True
+                    or baseline["summary"].get("allSucceeded") is not True):
+                raise ValueError("Invalid or unsuccessful baseline")
+        if args.verification_aware:
+            record.update(comparisonMode="verification-aware", requestedSamples=args.samples,
+                          requestedWarmups=args.warmups)
+        prior = None
         if baseline is not None:
+            if baseline.get("comparisonMode", "strict") != record.get("comparisonMode", "strict"):
+                raise ValueError("Baseline comparison mode differs")
+            if args.verification_aware:
+                if (baseline.get("databaseLabel") != args.database_label
+                        or (args.baseline.parent / "request.json").read_bytes() != request
+                        or "verificationEvidence" not in baseline["summary"]):
+                    raise ValueError("Baseline evidence or database differs")
+                _, prior = read_verification_run(baseline, args.baseline.parent)
+                if prior != baseline["summary"]["verificationEvidence"]:
+                    raise ValueError("Baseline final verification evidence differs")
             # Fail before making HTTP requests when inputs or baseline are invalid.
             compare_baseline({**record, "summary": {"stable": False}}, baseline)
         args.output.mkdir(mode=0o700, parents=False, exist_ok=False)
@@ -201,7 +299,23 @@ def main(argv=None):
                 break
         record["samples"] = samples
         record["summary"] = summarize(samples, target)
-        if baseline is not None:
+        if args.verification_aware:
+            summary = record["summary"]
+            summary["strictStable"] = summary["stable"]
+            try:
+                first, last = read_verification_run(record, args.output)
+                summary["stable"] = summary["allSucceeded"] and len(samples) == args.samples + args.warmups
+                summary["verificationEvidence"] = last
+                if summary["stable"] and summary["p95Ms"] is not None and target is not None:
+                    summary["latencyPassed"] = summary["p95Ms"] < target
+                if prior is not None:
+                    record["baselineEquivalent"] = summary["stable"] and advances(prior, first)
+            except (ValueError, OSError, KeyError, TypeError, RecursionError):
+                summary["stable"] = False
+                summary["latencyPassed"] = None
+                if prior is not None:
+                    record["baselineEquivalent"] = False
+        elif baseline is not None:
             record["baselineEquivalent"] = compare_baseline(record, baseline)
         (args.output / "summary.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(record["summary"], indent=2))

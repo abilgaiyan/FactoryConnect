@@ -13,6 +13,86 @@ import measure_reporting as bench
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_verification_cli_replays_complete_history(self):
+        machine = "6e0229e1-9fa9-439b-8b3e-09af20e028ce"
+        item = {"scope": "production-day", "machineId": machine, "processorId": "projection",
+                "evaluationPolicyId": "availability-scope-containment/1", "resultId": "A" * 64,
+                "publicationFormatVersion": 2, "conflictWitnessId": None,
+                "sourceRevision": {"processorId": "aggregation", "machineId": machine,
+                                   "streamKey": "stream", "position": 18446744073709551615},
+                "historicalVerificationContract": "historical/archive-result/1",
+                "historicalVerificationStatus": "Pending", "value": 12345}
+        pending = json.dumps({"items": [item], "continuationToken": None}).encode().replace(
+            b"12345", b"0.12345678901234567891")
+        verified = pending.replace(b"Pending", b"Verified")
+        with tempfile.TemporaryDirectory() as folder, patch.object(bench.http.client, "HTTPConnection") as http, \
+                patch.dict(os.environ, {"FC_REPORT_BENCH_SESSION": ""}), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            root = Path(folder)
+            request = root / "input.json"
+            request.write_bytes(b"{}")
+            baseline = root / "base" / "summary.json"
+            response = http.return_value.getresponse.return_value.__enter__.return_value
+            response.status = 200
+
+            def run(name, bodies, expected, prior=False, aware=True, scenario="machine-day"):
+                args = ["--origin", "http://127.0.0.1:5001", "--scenario", scenario,
+                        "--request", str(request), "--samples", "2", "--warmups", "1",
+                        "--commit", "test", "--database-label", "clone", "--confirm-disposable",
+                        "--output", str(root / name)]
+                if aware:
+                    args.append("--verification-aware")
+                if prior:
+                    args.extend(["--baseline", str(baseline)])
+                before = http.call_count
+                response.read.side_effect = bodies
+                self.assertEqual(expected, bench.main(args), name)
+                if expected == 2:
+                    self.assertEqual(before, http.call_count)
+                    self.assertFalse((root / name).exists())
+
+            run("base", [pending, pending, verified], 0)
+            record = json.loads(baseline.read_text())
+            self.assertFalse(record["summary"]["strictStable"])
+            self.assertEqual(1, len({s["normalizedSha256"] for s in record["samples"]}))
+            self.assertEqual(2, len({s["responseSha256"] for s in record["samples"]}))
+            run("strict", [pending, pending, verified], 1, aware=False)
+            run("ok", [verified] * 3, 0, prior=True)
+            run("rollback", [pending, verified, verified], 1, prior=True)
+            run("warmup", [verified, pending, verified], 1)
+            run("decimal", [pending, verified, verified.replace(b"7891", b"7892")], 1)
+            run("missing", [pending, verified, b'{"items":[],"continuationToken":null}'], 1)
+            run("aggregate", [], 2, scenario="factory-oee")
+            run("mixed", [], 2, prior=True, aware=False)
+            for i, invalid in enumerate([None, [], dict(record, samples=record["samples"][:-1]),
+                                         dict(record, baselineEquivalent=False),
+                                         dict(record, databaseLabel="other"),
+                                         dict(record, samples=[dict(record["samples"][0], warmup=False),
+                                                               *record["samples"][1:]])]):
+                baseline.write_text(json.dumps(invalid))
+                run(f"bad{i}", [], 2, prior=True)
+            baseline.write_text(json.dumps(record))
+            (baseline.parent / "response-003.json").write_bytes(pending)
+            run("tampered", [], 2, prior=True)
+
+    def test_verification_transitions(self):
+        item = {"processorId": "projection", "machineId": "machine", "evaluationPolicyId": "policy",
+                "resultId": "result", "publicationFormatVersion": 2, "conflictWitnessId": None,
+                "sourceRevision": {"processorId": "aggregation", "machineId": "machine", "streamKey": "stream", "position": 18446744073709551615},
+                "historicalVerificationContract": "historical/archive-result/1", "historicalVerificationStatus": "Pending"}
+        def evidence(**changes):
+            return bench.verification_evidence(json.dumps({"items": [{**item, **changes}], "continuationToken": None}).encode())
+        pending = evidence()
+        verified = evidence(historicalVerificationStatus="Verified")
+        self.assertTrue(bench.advances(pending, verified))
+        self.assertTrue(bench.advances(verified, verified))
+        self.assertFalse(bench.advances(verified, pending))
+        for changes in ({"resultId": "other"}, {"historicalVerificationContract": "other"}, {"value": 1}, {"sourceRevision": {**item["sourceRevision"], "position": 1}}):
+            self.assertFalse(bench.advances(pending, evidence(**changes)))
+        for changes in ({"historicalVerificationStatus": "Invalid"}, {"historicalVerificationStatus": "unknown"}, {"historicalVerificationContract": None}, {"sourceRevision": None}):
+            with self.assertRaises(ValueError):
+                evidence(**changes)
+
     def test_loopback_rejects_remote_or_ambiguous_targets(self):
         self.assertEqual(("127.0.0.1", 5001), bench.loopback_origin("http://127.0.0.1:5001"))
         self.assertEqual(("::1", 5001), bench.loopback_origin("http://[::1]:5001/"))

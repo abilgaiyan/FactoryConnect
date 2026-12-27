@@ -138,3 +138,22 @@ database identity, or reproduce the Gajra-sized workload in CI.
 Latency summaries include minimum, median and maximum successful measured
 request latency (excluding warmups and failures). P95 is null until at least
 20 measured requests succeed. Successful samples include responseBytes.
+
+## Opt-in verification-aware comparison
+
+Use `--verification-aware` only for `machine-day` or `machine-shift` metric
+pages. Strict comparison remains the default. The mode preserves original
+response files and fingerprints, and checks chronological Pending to Verified
+transitions across warmups, measured samples and the previous run's final
+response. All other fields, item order and continuation tokens remain exact.
+Invalid or unknown status, incomplete bound identity and regressions fail.
+Strict and verification-aware baselines cannot be mixed. Keep all original
+baseline response files alongside summary.json. Independently verify the
+same disposable database and chronological run order before comparing runs.
+Aggregate reports remain strict. This is not an independent integrity audit.
+
+Use strict mode for fixed-state runs. For worker runs, capture a fresh
+verification-aware baseline with this version. Replay requires the original
+request.json, matching database label, complete ordered warmup and sample
+files, and per-sample normalizedSha256 alongside the original fingerprints.
+A prior comparison that failed equivalence cannot seed another comparison.
