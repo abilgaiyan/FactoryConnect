@@ -10,6 +10,17 @@ public sealed class SqlHistoricalVerificationAttemptStoreIntegrationTests(SqlCon
     : IClassFixture<SqlContainmentAuthorityDatabaseFixture>
 {
     [Fact]
+    public async Task MonitorRejectsInvalidWindowsAndHonorsCancellationBeforeConnecting()
+    {
+        var monitor = new SqlServerHistoricalVerificationMonitor("invalid");
+        var start = DateTimeOffset.UnixEpoch;
+        foreach (var end in new[] { start.AddTicks(-1), start, start.AddDays(1).AddTicks(1) })
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => monitor.ReadAsync(start, end));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            monitor.ReadAsync(start, start.AddDays(1), new CancellationToken(true)));
+    }
+
+    [Fact]
     public async Task CompletedAttemptsAreExactIdempotentAndSticky()
     {
         var (envelopes, _) = await new SqlContainmentHistoricalResultIntegrationTests(fixture).CreateArchiveTestEvidenceAsync();
@@ -59,6 +70,18 @@ public sealed class SqlHistoricalVerificationAttemptStoreIntegrationTests(SqlCon
         await store.RecordAsync(Attempt(identity, HistoricalVerificationOutcome.Verified));
         Assert.Equal(HistoricalVerificationStatus.Invalid, await store.ReadStatusAsync(identity));
         Assert.Equal(HistoricalVerificationStatus.Verified, await store.ReadStatusAsync(Contract("historical/1 ")));
+
+        // The seven verified attempts include distinct contracts and a retry
+        // after a discrepancy. The original identity must remain invalid.
+        var monitor = new SqlServerHistoricalVerificationMonitor(fixture.ConnectionString);
+        var completed = verified.CompletedAt;
+        Assert.Empty(await monitor.ReadAsync(now, completed));
+        var counts = await monitor.ReadAsync(completed, completed.AddTicks(1));
+        Assert.Equal(3, counts.Count);
+        Assert.Equal(new VerificationAttemptSummary(HistoricalVerificationOutcome.Verified, 7, completed), counts[0]);
+        Assert.Equal(new VerificationAttemptSummary(HistoricalVerificationOutcome.IntegrityDiscrepancy, 1, completed), counts[1]);
+        Assert.Equal(new VerificationAttemptSummary(HistoricalVerificationOutcome.OperationalFailure, 1, completed), counts[2]);
+        Assert.Equal(HistoricalVerificationStatus.Invalid, await store.ReadStatusAsync(identity));
 
         var cut = identity.SourceCut;
         var wrongCut = new HistoricalVerificationIdentity(identity.ProcessorId,
