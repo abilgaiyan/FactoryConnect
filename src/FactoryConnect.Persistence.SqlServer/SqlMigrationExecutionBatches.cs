@@ -33,6 +33,21 @@ internal static class SqlMigrationExecutionBatches
             foreach (var batch in domainBatches) SqlMigrationLexicalPolicy.Validate(batch, migration.TransactionPolicy);
             return domainBatches;
         }
+        if (migration.MigrationId == 71)
+        {
+            if (migration.Name != "HistoricalVerificationLifecycle" ||
+                migration.ResourceName != SqlMigrationCatalog.ResourcePrefix + "071_HistoricalVerificationLifecycle.sql" ||
+                migration.TransactionPolicy != SqlMigrationTransactionPolicy.EngineOwned)
+                throw new InvalidDataException("Unexpected migration 071 identity.");
+            var parts = migration.CanonicalSql.ReplaceLineEndings("\n").Split("\n" + Marker + "\n", StringSplitOptions.None);
+            if (parts.Length != 2 || string.IsNullOrWhiteSpace(parts[0]) ||
+                !parts[1].StartsWith("CREATE TRIGGER dbo.TR_HVL_Immutable\n", StringComparison.Ordinal))
+                throw new InvalidDataException("Migration 071 requires the reviewed lifecycle trigger batch.");
+            SqlMigrationLexicalPolicy.Validate(migration.CanonicalSql, migration.TransactionPolicy);
+            foreach (var part in parts)
+                SqlMigrationLexicalPolicy.Validate(part, migration.TransactionPolicy);
+            return parts;
+        }
         if (migration.MigrationId == 70)
         {
             if (migration.Name != "HistoricalVerificationRequests" ||

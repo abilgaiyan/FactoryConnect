@@ -85,7 +85,22 @@ public sealed class SqlMigrationCatalogTests
             migration => AssertMigration(migration, 67, "ReadHistoricalShiftEvidence", SqlMigrationTransactionPolicy.EngineOwned),
             migration => AssertMigration(migration, 68, "HistoricalVerificationAttempts", SqlMigrationTransactionPolicy.EngineOwned),
             migration => AssertMigration(migration, 69, "HistoricalVerificationDiscoveryIndex", SqlMigrationTransactionPolicy.EngineOwned),
-            migration => AssertMigration(migration, 70, "HistoricalVerificationRequests", SqlMigrationTransactionPolicy.EngineOwned));
+            migration => AssertMigration(migration, 70, "HistoricalVerificationRequests", SqlMigrationTransactionPolicy.EngineOwned),
+            migration => AssertMigration(migration, 71, "HistoricalVerificationLifecycle", SqlMigrationTransactionPolicy.EngineOwned));
+    }
+
+    [Fact]
+    public void Migration071RequiresReviewedLifecycleTrigger()
+    {
+        var migration = SqlMigrationCatalog.Load().Migrations.Single(m => m.MigrationId == 71);
+        var parts = SqlMigrationExecutionBatches.For(migration);
+        Assert.Equal(2, parts.Length);
+        Assert.StartsWith("CREATE TRIGGER dbo.TR_HVL_Immutable", parts[1]);
+        Assert.Throws<InvalidDataException>(() => SqlMigrationExecutionBatches.For(migration with { Name = "Other" }));
+        Assert.Throws<InvalidDataException>(() => SqlMigrationExecutionBatches.For(migration with
+        {
+            CanonicalSql = migration.CanonicalSql.Replace(SqlMigrationExecutionBatches.Marker, "", StringComparison.Ordinal)
+        }));
     }
 
     [Fact]

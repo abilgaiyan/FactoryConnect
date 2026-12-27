@@ -307,6 +307,30 @@ public sealed class SqlServerMigrationEngineIntegrationTests
     }
 
     [Fact]
+    public async Task Migration071Preserves070AndDetectsDisabledLifecycleTrigger()
+    {
+        await using var database = await IsolatedMigrationDatabase.CreateAsync();
+        await using var connection = database.CreateConnection();
+        await connection.OpenAsync();
+        await CreateExactPrefixAsync(connection, SqlMigrationCatalog.Load(), 70);
+        var prefix = await ReadHistoryIdentityAsync(connection);
+        Assert.Equal(70, prefix.Length);
+        Assert.False(await ObjectExistsAsync(connection, "dbo.HistoricalVerificationLifecycle"));
+        var engine = CreateEngine();
+        await engine.ApplyAsync(connection, TimeSpan.FromSeconds(10), CancellationToken.None);
+        await AssertCurrentStateAsync(connection);
+        var history = await ReadHistoryIdentityAsync(connection);
+        Assert.Equal(prefix, history.Take(70).ToArray());
+        await ExecuteAsync(connection, "DISABLE TRIGGER dbo.TR_HVL_Immutable ON dbo.HistoricalVerificationLifecycle;");
+        var failure = await Assert.ThrowsAsync<FinalSchemaValidationException>(() =>
+            engine.ApplyAsync(connection, TimeSpan.FromSeconds(10), CancellationToken.None));
+        Assert.Contains("TR_HVL_Immutable", failure.Message);
+        await ExecuteAsync(connection, "ENABLE TRIGGER dbo.TR_HVL_Immutable ON dbo.HistoricalVerificationLifecycle;");
+        await engine.ApplyAsync(connection, TimeSpan.FromSeconds(10), CancellationToken.None);
+        Assert.Equal(history, await ReadHistoryIdentityAsync(connection));
+    }
+
+    [Fact]
     public async Task Migration070PreservesExact069HistoryAndReruns()
     {
         await using var database = await IsolatedMigrationDatabase.CreateAsync();

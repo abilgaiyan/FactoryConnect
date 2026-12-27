@@ -96,7 +96,8 @@ public sealed class SqlRepositorySchemaDescriptorTests
                 "SupervisorReplacementPreparation",
                 "OperationalMetricVerificationAttempt",
                 "HistoricalVerificationRequest",
-                "HistoricalVerificationTarget"
+                "HistoricalVerificationTarget",
+                "HistoricalVerificationLifecycle"
             ],
             current.Tables.Skip(legacy.Tables.Length).Select(static table => table.Name.ObjectName));
     }

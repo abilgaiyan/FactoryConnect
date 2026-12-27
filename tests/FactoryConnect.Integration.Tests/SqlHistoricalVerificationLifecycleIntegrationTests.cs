@@ -1,0 +1,129 @@
+using System.Data;
+using FactoryConnect.Abstractions;
+using FactoryConnect.Persistence.SqlServer;
+using Microsoft.Data.SqlClient;
+using State = FactoryConnect.Persistence.SqlServer.VerificationExecutionState;
+
+namespace FactoryConnect.Integration.Tests;
+
+[Trait("Category", "SqlServerIntegration")]
+public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContainmentAuthorityDatabaseFixture fixture)
+    : IClassFixture<SqlContainmentAuthorityDatabaseFixture>
+{
+    private readonly SqlServerHistoricalVerificationLifecycle _store = new(fixture.ConnectionString);
+
+    [Fact]
+    public async Task QueuedCancellationIsAttributedImmutableAndTerminal()
+    {
+        var (id, actor) = await SubmitAsync();
+        Assert.Equal(State.Queued, (await _store.ReadAsync(id)).State);
+        await Assert.ThrowsAsync<ArgumentException>(() => _store.CancelAsync(id, Guid.Empty));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _store.CancelAsync(Guid.NewGuid(), actor));
+        var cancelled = await _store.CancelAsync(id, actor);
+        Assert.Equal(new VerificationProgress(1, State.Cancelled, actor), cancelled);
+        Assert.Equal(cancelled, await _store.CancelAsync(id, actor));
+        Assert.Null(await _store.TryClaimAsync(id));
+        await using var connection = fixture.CreateConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
+        command.CommandText = "DELETE dbo.HistoricalVerificationLifecycle WHERE RequestId=@id;";
+        Assert.Equal(51024, (await Assert.ThrowsAsync<SqlException>(() => command.ExecuteNonQueryAsync())).Number);
+        Assert.Equal(cancelled, await _store.ReadAsync(id));
+    }
+
+    [Fact]
+    public async Task ExactlyOneSessionOwnsWorkAndLostOwnerCannotFinalize()
+    {
+        var (id, actor) = await SubmitAsync();
+        var contenders = await Task.WhenAll(_store.TryClaimAsync(id), _store.TryClaimAsync(id));
+        var old = Assert.Single(contenders.OfType<SqlServerHistoricalVerificationLifecycle.Ownership>());
+        await using (old)
+        {
+            Assert.Equal(new VerificationProgress(1, State.Running, null), await old.ReadAsync());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => old.AcknowledgeCancellationAsync());
+            Assert.Null(await _store.TryClaimAsync(id));
+        }
+        await using var recovered = await _store.TryClaimAsync(id);
+        Assert.NotNull(recovered);
+        Assert.Equal(new VerificationProgress(2, State.Running, null), await recovered.ReadAsync());
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => old.CompleteAsync());
+        var completed = await recovered.CompleteAsync();
+        Assert.Equal(new VerificationProgress(3, State.Completed, null), completed);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => recovered.FailAsync());
+        Assert.Equal(completed, await _store.CancelAsync(id, actor));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RecordedCancellationWinsEvenWhenSessionIsInterrupted(bool interrupt)
+    {
+        var (id, actor) = await SubmitAsync();
+        await using (var owner = await _store.TryClaimAsync(id))
+        {
+            Assert.NotNull(owner);
+            var pending = await _store.CancelAsync(id, actor);
+            Assert.Equal(new VerificationProgress(2, State.CancellationRequested, actor), pending);
+            Assert.Equal(pending, await owner.ReadAsync());
+            Assert.Equal(pending, await _store.CancelAsync(id, actor));
+            Assert.Null(await _store.TryClaimAsync(id));
+            if (!interrupt) Assert.Equal(State.Cancelled, (await owner.CompleteAsync()).State);
+        }
+        Assert.Null(await _store.TryClaimAsync(id));
+        Assert.Equal(new VerificationProgress(3, State.Cancelled, actor), await _store.ReadAsync(id));
+    }
+
+    [Fact]
+    public async Task FailureIsTerminalAndDoesNotRecordAnEvidenceOutcome()
+    {
+        var (id, _) = await SubmitAsync();
+        await using (var owner = await _store.TryClaimAsync(id))
+        {
+            Assert.NotNull(owner);
+            Assert.Equal(State.Failed, (await owner.FailAsync()).State);
+        }
+        Assert.Null(await _store.TryClaimAsync(id));
+        Assert.Equal(State.Failed, (await _store.ReadAsync(id)).State);
+        await using var connection = fixture.CreateConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
+        command.CommandText = """
+            SELECT COUNT_BIG(*) FROM dbo.OperationalMetricVerificationAttempt a
+            JOIN dbo.HistoricalVerificationTarget t ON a.ResultId=t.ResultId WHERE t.RequestId=@id;
+            """;
+        Assert.Equal(0L, (long)(await command.ExecuteScalarAsync())!);
+    }
+
+    private async Task<(Guid Id, Guid Actor)> SubmitAsync()
+    {
+        var (envelopes, _) = await new SqlContainmentHistoricalResultIntegrationTests(fixture)
+            .CreateArchiveTestEvidenceAsync();
+        await new SqlContainmentPublicationTransaction(fixture.ConnectionString).PublishAsync(envelopes, null, default);
+        var archive = ContainmentArchiveBatch.Preflight(envelopes);
+        var id = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        await using var connection = fixture.CreateConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.Parameters.Add("@actor", SqlDbType.UniqueIdentifier).Value = actor;
+        command.Parameters.Add("@result", SqlDbType.Binary, 32).Value = archive.Results[0].Id;
+        command.CommandText = """
+            INSERT dbo.LocalUser (UserId, Username, PasswordSalt, PasswordHash, Iterations,
+                RoleName, IsActive, SessionVersion, FailedAttempts)
+            VALUES (@actor, CONVERT(nvarchar(36), @actor), CRYPT_GEN_RANDOM(32), CRYPT_GEN_RANDOM(32),
+                100000, N'Administrator', 1, NEWID(), 0);
+            SELECT ConflictWitnessId FROM dbo.OperationalMetricPublicationResultArchive WHERE ResultId=@result;
+            """;
+        var value = await command.ExecuteScalarAsync();
+        Assert.NotNull(value);
+        var identity = new HistoricalVerificationIdentity(archive.Processor, archive.Cut,
+            new(2, AvailabilityContainmentV1.PolicyId, Convert.ToHexString(archive.Results[0].Id),
+                value is byte[] bytes ? Convert.ToHexString(bytes) : null), HistoricalVerificationBatch.VerificationContract);
+        var submissions = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        Assert.True(await submissions.SubmitAsync([
+            new(id, actor, DateTimeOffset.UtcNow, HistoricalVerificationRequestMode.PendingOnly, [identity])]));
+        return (id, actor);
+    }
+}

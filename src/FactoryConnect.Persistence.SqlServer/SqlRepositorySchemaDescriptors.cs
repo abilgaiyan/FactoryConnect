@@ -111,7 +111,31 @@ internal static class SqlRepositorySchemaDescriptors
             : table).ToImmutableArray());
 
     public static SqlSchemaDescriptor Current { get; } = new(
-        [.. Post069.Tables, HistoricalVerificationRequest(), HistoricalVerificationTarget()]);
+        [.. Post069.Tables, HistoricalVerificationRequest(), HistoricalVerificationTarget(),
+            HistoricalVerificationLifecycle()]);
+
+    private static SqlTableDescriptor HistoricalVerificationLifecycle() => new(
+        new SqlObjectName("dbo", "HistoricalVerificationLifecycle"),
+        [Column("RequestId", "uniqueidentifier"), Column("EventNumber", "int"),
+            Column("ExecutionState", "tinyint"), DateTimeOffset("RecordedAtUtc", 7),
+            Column("CancellationUserId", "uniqueidentifier", isNullable: true)],
+        PrimaryKey("PK_HVL", "RequestId", "EventNumber"), [],
+        [ForeignKey("FK_HVL_Request", ["RequestId"], "HistoricalVerificationRequest", ["RequestId"]),
+            ForeignKey("FK_HVL_User", ["CancellationUserId"], "LocalUser", ["UserId"])],
+        [Check("CK_HVL_Number", "([EventNumber]>(0))"),
+            Check("CK_HVL_State", "([ExecutionState]=(5) OR [ExecutionState]=(4) OR [ExecutionState]=(3) OR [ExecutionState]=(2) OR [ExecutionState]=(1))"),
+            Check("CK_HVL_Time", "(datepart(tzoffset,[RecordedAtUtc])=(0))")], [],
+        [new SqlTriggerDescriptor("TR_HVL_Immutable", """
+            CREATE TRIGGER dbo.TR_HVL_Immutable
+            ON dbo.HistoricalVerificationLifecycle
+            AFTER UPDATE, DELETE
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+                IF EXISTS (SELECT 1 FROM deleted)
+                    THROW 51024, 'Verification lifecycle events cannot be updated or deleted.', 1;
+            END;
+            """, true, false, false)]);
 
     private static SqlTableDescriptor HistoricalVerificationRequest() => new(
         new SqlObjectName("dbo", "HistoricalVerificationRequest"),

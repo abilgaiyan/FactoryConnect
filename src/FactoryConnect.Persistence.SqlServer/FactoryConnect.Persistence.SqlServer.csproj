@@ -13,6 +13,7 @@
     <EmbeddedResource Include="Sql\068_HistoricalVerificationAttempts.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.068_HistoricalVerificationAttempts.sql" />
     <EmbeddedResource Include="Sql\069_HistoricalVerificationDiscoveryIndex.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.069_HistoricalVerificationDiscoveryIndex.sql" />
     <EmbeddedResource Include="Sql\070_HistoricalVerificationRequests.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.070_HistoricalVerificationRequests.sql" />
+    <EmbeddedResource Include="Sql\071_HistoricalVerificationLifecycle.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.071_HistoricalVerificationLifecycle.sql" />
     <EmbeddedResource Include="Sql\056_AdministrationAuthorizationCatalog.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.056_AdministrationAuthorizationCatalog.sql" />
     <EmbeddedResource Include="Sql\057_AdministrationAudit.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.057_AdministrationAudit.sql" />
     <EmbeddedResource Include="Sql\058_AdministrationMachineAccess.sql" LogicalName="FactoryConnect.Persistence.SqlServer.Sql.058_AdministrationMachineAccess.sql" />
