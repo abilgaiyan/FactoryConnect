@@ -11,6 +11,27 @@ namespace FactoryConnect.Persistence.SqlServer;
 /// </summary>
 public sealed class SqlServerHistoricalVerificationRequestStore(string connectionString)
 {
+    // The HTTP contract covers exactly one archived result. Never authorize a whole
+    // request from its first target when more batches or identities are present.
+    public async Task<(string State, int EventNumber)?> ReadOrCancelExactAsync(
+        Guid requestId, Guid? cancellationActor, Func<Guid, Task<bool>> authorizeMachine,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(authorizeMachine);
+        var selection = await new SqlServerHistoricalVerificationRequestReader(connectionString)
+            .ReadBatchAsync(requestId, 0, token);
+        if (selection.NextTargetOrdinal.HasValue || selection.Batch.Identities.Count != 1)
+            return null;
+        var machine = selection.Batch.Identities[0].SourceCut.StreamId.MachineId.Value;
+        if (!await authorizeMachine(machine)) return null;
+        token.ThrowIfCancellationRequested();
+        var lifecycle = new SqlServerHistoricalVerificationLifecycle(connectionString);
+        var progress = cancellationActor is Guid actor
+            ? await lifecycle.CancelAsync(requestId, actor, token)
+            : await lifecycle.ReadAsync(requestId, token);
+        return (progress.State.ToString(), progress.EventNumber);
+    }
+
     /// <returns>True for creation, false for an exact replay of the immutable submission.</returns>
     public Task<bool> SubmitAsync(IReadOnlyList<HistoricalVerificationRequestBatch> batches,
         CancellationToken cancellationToken = default) =>

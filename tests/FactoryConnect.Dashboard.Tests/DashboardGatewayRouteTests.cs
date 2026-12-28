@@ -147,6 +147,8 @@ public sealed class DashboardGatewayRouteTests
     [Theory]
     [InlineData("GET", "/api/admin/v1/roles")]
     [InlineData("GET", "/api/admin/v1/permissions")]
+    [InlineData("GET", "/api/admin/v1/verification/requests/11111111-1111-1111-1111-111111111111")]
+    [InlineData("POST", "/api/admin/v1/verification/requests/11111111-1111-1111-1111-111111111111/cancel")]
     [InlineData("POST", "/api/admin/v1/verification/requests")]
     [InlineData("GET", "/api/admin/v1/verification/attempts")]
     [InlineData("POST", "/api/admin/v1/roles")]
@@ -277,6 +279,7 @@ public sealed class DashboardGatewayRouteTests
     [InlineData("POST", "/api/admin/v1/machines/11111111-1111-1111-1111-111111111111/quantity-master/extra")]
     [InlineData("GET", "/api/admin/v1/bootstrap/machines/import")]
     [InlineData("POST", "/api/admin/v1/bootstrap/unknown/import")]
+    [InlineData("POST", "/api/admin/v1/verification/requests/not-a-guid/cancel")]
     [InlineData("POST", "/api/admin/v1/verification/requests/run")]
     [InlineData("POST", "/api/admin/v1/verification/attempts/run")]
     public async Task UnlistedAdministrationRequestsNeverReachUpstream(string method, string path)

@@ -11,10 +11,49 @@ internal static class AdministrationVerification
 {
     internal static void MapHistoricalVerificationMonitor(this WebApplication app)
     {
+        const string item = "/api/admin/v1/verification/requests/{requestId:guid}";
+        app.MapGet(item, (Guid requestId, HttpContext http, IConfiguration config) =>
+            ProgressAsync(requestId, http, config, cancel: false))
+            .RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+        app.MapPost(item + "/cancel", (Guid requestId, HttpContext http, IConfiguration config) =>
+            ProgressAsync(requestId, http, config, cancel: true))
+            .RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapPost("/api/admin/v1/verification/requests", SubmitAsync)
             .RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
         app.MapGet("/api/admin/v1/verification/attempts", ReadAttemptsAsync)
             .RequireAuthorization("AdministratorWrite").ExcludeFromDescription();
+    }
+
+    private static async Task<IResult> ProgressAsync(Guid requestId, HttpContext http,
+        IConfiguration config, bool cancel)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (requestId == Guid.Empty || http.Request.QueryString.HasValue)
+            return Results.BadRequest();
+        if (cancel && http.Request.Headers["X-FC-Request"] != "cancel-verification")
+            return Results.BadRequest();
+        if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor) || actor == Guid.Empty ||
+            !Guid.TryParse(http.User.FindFirstValue("fc.session-version"), out var version) || version == Guid.Empty)
+            return Results.Forbid();
+        if (cancel && await http.Request.Body.ReadAsync(new byte[1].AsMemory(), http.RequestAborted) != 0)
+            return Results.BadRequest();
+
+        var connection = LocalUsers.ConnectionString(config);
+        if (string.IsNullOrWhiteSpace(connection)) return Results.Problem(statusCode: 503);
+        try
+        {
+            var progress = await new SqlServerHistoricalVerificationRequestStore(connection)
+                .ReadOrCancelExactAsync(requestId, cancel ? actor : null,
+                    machine => MachineAuthorization.CanAccessAsync(machine, config, http), http.RequestAborted);
+            if (progress is not { } current) return Results.NotFound();
+            return Results.Ok(new { requestId, executionState = current.State, current.EventNumber });
+        }
+        catch (KeyNotFoundException) { return Results.NotFound(); }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            http.RequestAborted.ThrowIfCancellationRequested();
+            return Results.Problem(statusCode: 503);
+        }
     }
 
     private sealed record Submission(Guid RequestId, Guid MachineId, string ResultId,

@@ -80,6 +80,27 @@ public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlCon
         Assert.Equal<int>(expected, ordinals);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExactControlRejectsMultipleTargetsBeforeAuthorizingAnyMachine(bool separate)
+    {
+        var (actor, targets) = await SeedAsync();
+        var id = Guid.NewGuid();
+        var at = DateTimeOffset.UtcNow;
+        var store = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        const HistoricalVerificationRequestMode mode = HistoricalVerificationRequestMode.Reverify;
+        HistoricalVerificationRequestBatch[] batches = separate
+            ? [new(id, actor, at, mode, [targets[0]]), new(id, actor, at, mode, [targets[1]])]
+            : [new(id, actor, at, mode, targets)];
+        Assert.True(await store.SubmitAsync(batches));
+        static Task<bool> Unexpected(Guid _) => throw new InvalidOperationException("Partial scope authorization.");
+        Assert.Null(await store.ReadOrCancelExactAsync(id, null, Unexpected));
+        Assert.Null(await store.ReadOrCancelExactAsync(id, actor, Unexpected));
+        var lifecycle = new SqlServerHistoricalVerificationLifecycle(fixture.ConnectionString);
+        Assert.Equal(VerificationExecutionState.Queued, (await lifecycle.ReadAsync(id)).State);
+    }
+
     [Fact]
     public async Task ForeignSessionCannotPublishOrAdoptAnUnrelatedAttempt()
     {

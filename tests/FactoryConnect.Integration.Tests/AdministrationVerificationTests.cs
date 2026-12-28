@@ -23,6 +23,24 @@ public sealed class AdministrationVerificationTests
     [InlineData("Manager", true, 403)]
     [InlineData("Administrator", false, 403)]
     [InlineData("Administrator", true, 403)]
+    public async Task ProgressAndCancellationRequireAdministratorAndSession(string? role, bool permission, int expected)
+    {
+        await using var app = await StartAsync(role, permission, null);
+        using var client = app.GetTestClient();
+        var path = Requests + "/" + Guid.NewGuid().ToString("D");
+        client.DefaultRequestHeaders.Add("X-FC-Request", "cancel-verification");
+        using var read = await client.GetAsync(path);
+        using var cancel = await client.PostAsync(path + "/cancel", null);
+        Assert.Equal(expected, (int)read.StatusCode);
+        Assert.Equal(expected, (int)cancel.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(null, false, 401)]
+    [InlineData("Supervisor", true, 403)]
+    [InlineData("Manager", true, 403)]
+    [InlineData("Administrator", false, 403)]
+    [InlineData("Administrator", true, 403)]
     public async Task SubmissionRequiresAdministratorPermissionAndSession(string? role, bool permission, int expected)
     {
         await using var app = await StartAsync(role, permission, null);
@@ -192,6 +210,57 @@ public sealed class AdministrationVerificationSubmissionTests(SqlContainmentAuth
         Assert.Equal(actor, saved.RequestedByUserId);
         Assert.Equal(target, Assert.Single(saved.Identities));
         Assert.Equal(HistoricalVerificationRequestMode.PendingOnly, saved.Mode);
+        var path = AdministrationVerificationTests.Requests + "/" + id.ToString("D");
+        async Task CheckProgress(bool cancel, string state, int number)
+        {
+            using var response = cancel ? await client.PostAsync(path + "/cancel", null) : await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var root = json.RootElement;
+            Assert.Equal(id, root.GetProperty("requestId").GetGuid());
+            Assert.Equal(state, root.GetProperty("executionState").GetString());
+            Assert.Equal(number, root.GetProperty("eventNumber").GetInt32());
+            Assert.False(root.TryGetProperty("historicalVerificationStatus", out _));
+        }
+
+        await CheckProgress(false, "Queued", 0);
+        using var wrongIntent = await client.PostAsync(path + "/cancel", null);
+        Assert.Equal(HttpStatusCode.BadRequest, wrongIntent.StatusCode);
+        client.DefaultRequestHeaders.Remove("X-FC-Request");
+        client.DefaultRequestHeaders.Add("X-FC-Request", "cancel-verification");
+        using var forged = await client.PostAsJsonAsync(path + "/cancel", new { actorId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
+        using var query = await client.PostAsync(path + "/cancel?force=true", null);
+        Assert.Equal(HttpStatusCode.BadRequest, query.StatusCode);
+        using var unknown = await client.GetAsync(AdministrationVerificationTests.Requests + "/" + Guid.NewGuid().ToString("D"));
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        await using var stale = await AdministrationVerificationTests.StartAsync(
+            "Administrator", true, fixture.ConnectionString, actor, Guid.NewGuid());
+        using var denied = stale.GetTestClient();
+        denied.DefaultRequestHeaders.Add("X-FC-Request", "cancel-verification");
+        using var deniedRead = await denied.GetAsync(path);
+        using var deniedCancel = await denied.PostAsync(path + "/cancel", null);
+        Assert.Equal(HttpStatusCode.NotFound, deniedRead.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, deniedCancel.StatusCode);
+        await CheckProgress(false, "Queued", 0);
+        await CheckProgress(true, "Cancelled", 1);
+        await CheckProgress(true, "Cancelled", 1);
+        await CheckProgress(false, "Cancelled", 1);
+        var lifecycle = new SqlServerHistoricalVerificationLifecycle(fixture.ConnectionString);
+        Assert.Equal(actor, (await lifecycle.ReadAsync(id)).CancellationUserId);
+
+        // An active claim acknowledges cancellation at a safe boundary.
+        id = original;
+        path = AdministrationVerificationTests.Requests + "/" + id.ToString("D");
+        await using var owner = await lifecycle.TryClaimAsync(id);
+        Assert.NotNull(owner);
+        await CheckProgress(false, "Running", 1);
+        await CheckProgress(true, "CancellationRequested", 2);
+        await CheckProgress(true, "CancellationRequested", 2);
+        await owner.AcknowledgeCancellationAsync();
+        await CheckProgress(false, "Cancelled", 3);
         command.CommandText = "SELECT COUNT(*) FROM dbo.OperationalMetricVerificationAttempt;";
         Assert.Equal(0, (int)(await command.ExecuteScalarAsync())!);
     }
