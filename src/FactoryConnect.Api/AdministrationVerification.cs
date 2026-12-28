@@ -46,7 +46,14 @@ internal static class AdministrationVerification
                 .ReadOrCancelExactAsync(requestId, cancel ? actor : null,
                     machine => MachineAuthorization.CanAccessAsync(machine, config, http), http.RequestAborted);
             if (progress is not { } current) return Results.NotFound();
-            return Results.Ok(new { requestId, executionState = current.State, current.EventNumber });
+            return Results.Ok(new
+            {
+                requestId,
+                executionState = current.State,
+                current.EventNumber,
+                current.AttemptRecorded,
+                current.AttemptOutcome
+            });
         }
         catch (KeyNotFoundException) { return Results.NotFound(); }
         catch (Exception error) when (error is not OperationCanceledException)

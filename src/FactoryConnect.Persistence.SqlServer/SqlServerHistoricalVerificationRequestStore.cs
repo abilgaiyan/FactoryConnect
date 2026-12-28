@@ -13,9 +13,10 @@ public sealed class SqlServerHistoricalVerificationRequestStore(string connectio
 {
     // The HTTP contract covers exactly one archived result. Never authorize a whole
     // request from its first target when more batches or identities are present.
-    public async Task<(string State, int EventNumber)?> ReadOrCancelExactAsync(
-        Guid requestId, Guid? cancellationActor, Func<Guid, Task<bool>> authorizeMachine,
-        CancellationToken token = default)
+    public async Task<(string State, int EventNumber, bool? AttemptRecorded, string? AttemptOutcome)?>
+        ReadOrCancelExactAsync(
+            Guid requestId, Guid? cancellationActor, Func<Guid, Task<bool>> authorizeMachine,
+            CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(authorizeMachine);
         var selection = await new SqlServerHistoricalVerificationRequestReader(connectionString)
@@ -29,7 +30,45 @@ public sealed class SqlServerHistoricalVerificationRequestStore(string connectio
         var progress = cancellationActor is Guid actor
             ? await lifecycle.CancelAsync(requestId, actor, token)
             : await lifecycle.ReadAsync(requestId, token);
-        return (progress.State.ToString(), progress.EventNumber);
+        // Only terminal events close the set of immutable links. A running request
+        // can still persist an in-flight attempt after cancellation is requested.
+        if (progress.State is not (VerificationExecutionState.Completed or VerificationExecutionState.Cancelled
+            or VerificationExecutionState.Failed))
+            return (progress.State.ToString(), progress.EventNumber, null, null);
+
+        var target = selection.Batch.Identities[0];
+        var outcome = await ReadLinkedOutcomeAsync(requestId, target, token);
+        return (progress.State.ToString(), progress.EventNumber, outcome.HasValue, outcome?.ToString());
+    }
+
+    // Never substitute another request's attempt or the current status of the result.
+    private async Task<HistoricalVerificationOutcome?> ReadLinkedOutcomeAsync(
+        Guid requestId, HistoricalVerificationIdentity target, CancellationToken token)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(token);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT TOP (2) a.Outcome
+            FROM dbo.HistoricalVerificationRequestAttempt l
+            LEFT JOIN dbo.OperationalMetricVerificationAttempt a
+              ON a.AttemptId=l.AttemptId AND a.ResultId=l.ResultId AND a.ResultId=@result
+             AND a.VerificationContractKey=@contract
+             AND DATALENGTH(a.VerificationContractKey)=DATALENGTH(@contract)
+            WHERE l.RequestId=@id;
+            """;
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = requestId;
+        command.Parameters.Add("@result", SqlDbType.Binary, 32).Value =
+            Convert.FromHexString(target.Publication.ResultId!);
+        command.Parameters.Add("@contract", SqlDbType.VarBinary, 512).Value =
+            SqlServerHistoricalVerificationAttemptStore.EncodeContract(target.VerificationContract);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        if (!await reader.ReadAsync(token)) return null;
+        if (reader.IsDBNull(0)) throw new InvalidDataException("Invalid request attempt binding.");
+        var outcome = (HistoricalVerificationOutcome)reader.GetByte(0);
+        if (!Enum.IsDefined(outcome) || await reader.ReadAsync(token))
+            throw new InvalidDataException("Invalid or ambiguous request attempt outcome.");
+        return outcome;
     }
 
     /// <returns>True for creation, false for an exact replay of the immutable submission.</returns>

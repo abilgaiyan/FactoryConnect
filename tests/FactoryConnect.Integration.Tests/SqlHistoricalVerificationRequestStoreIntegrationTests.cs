@@ -399,6 +399,33 @@ public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlCon
     }
 
     [Fact]
+    public async Task CancelledRequestRetainsItsCompletedAttemptAfterAcknowledgement()
+    {
+        var (actor, targets) = await SeedAsync();
+        var id = Guid.NewGuid();
+        var store = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        var lifecycle = new SqlServerHistoricalVerificationLifecycle(fixture.ConnectionString);
+        Assert.True(await store.SubmitAsync([
+            new(id, actor, DateTimeOffset.UtcNow, HistoricalVerificationRequestMode.Reverify, [targets[0]])]));
+        await using var owner = await lifecycle.TryClaimAsync(id);
+        Assert.NotNull(owner);
+        Assert.Single((await owner.ExecuteNextBatchAsync()).Attempts);
+        Task<bool> Allow(Guid machine) => Task.FromResult(machine == targets[0].SourceCut.StreamId.MachineId.Value);
+        var active = await store.ReadOrCancelExactAsync(id, actor, Allow);
+        Assert.NotNull(active);
+        Assert.Equal("CancellationRequested", active.Value.State);
+        Assert.Null(active.Value.AttemptRecorded);
+        Assert.Null(active.Value.AttemptOutcome);
+        await owner.AcknowledgeCancellationAsync();
+        Assert.Null(await store.ReadOrCancelExactAsync(id, null, _ => Task.FromResult(false)));
+        var terminal = await store.ReadOrCancelExactAsync(id, null, Allow);
+        Assert.NotNull(terminal);
+        Assert.Equal("Cancelled", terminal.Value.State);
+        Assert.True(terminal.Value.AttemptRecorded);
+        Assert.Equal("Verified", terminal.Value.AttemptOutcome);
+    }
+
+    [Fact]
     public async Task CancellationBeforeNextBatchPreventsFurtherAttempts()
     {
         var (actor, targets) = await SeedAsync();

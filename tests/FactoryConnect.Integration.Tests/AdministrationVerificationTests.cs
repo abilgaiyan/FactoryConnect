@@ -211,7 +211,7 @@ public sealed class AdministrationVerificationSubmissionTests(SqlContainmentAuth
         Assert.Equal(target, Assert.Single(saved.Identities));
         Assert.Equal(HistoricalVerificationRequestMode.PendingOnly, saved.Mode);
         var path = AdministrationVerificationTests.Requests + "/" + id.ToString("D");
-        async Task CheckProgress(bool cancel, string state, int number)
+        async Task CheckProgress(bool cancel, string state, int number, string? outcome = null)
         {
             using var response = cancel ? await client.PostAsync(path + "/cancel", null) : await client.GetAsync(path);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -222,6 +222,11 @@ public sealed class AdministrationVerificationSubmissionTests(SqlContainmentAuth
             Assert.Equal(state, root.GetProperty("executionState").GetString());
             Assert.Equal(number, root.GetProperty("eventNumber").GetInt32());
             Assert.False(root.TryGetProperty("historicalVerificationStatus", out _));
+            if (state is "Completed" or "Cancelled" or "Failed")
+                Assert.Equal(outcome is not null, root.GetProperty("attemptRecorded").GetBoolean());
+            else
+                Assert.Equal(JsonValueKind.Null, root.GetProperty("attemptRecorded").ValueKind);
+            Assert.Equal(outcome, root.GetProperty("attemptOutcome").GetString());
         }
 
         await CheckProgress(false, "Queued", 0);
@@ -263,5 +268,27 @@ public sealed class AdministrationVerificationSubmissionTests(SqlContainmentAuth
         await CheckProgress(false, "Cancelled", 3);
         command.CommandText = "SELECT COUNT(*) FROM dbo.OperationalMetricVerificationAttempt;";
         Assert.Equal(0, (int)(await command.ExecuteScalarAsync())!);
+
+        // Same result, distinct requests. A later attempt must not change the first receipt.
+        client.DefaultRequestHeaders.Remove("X-FC-Request");
+        client.DefaultRequestHeaders.Add("X-FC-Request", "request-verification");
+        var runner = new SqlServerHistoricalVerificationRequestRunner(fixture.ConnectionString);
+        async Task<Guid> Run(string mode, string? expected)
+        {
+            id = Guid.NewGuid();
+            path = AdministrationVerificationTests.Requests + "/" + id.ToString("D");
+            Assert.Equal(HttpStatusCode.Accepted, await Post(machine, key, mode));
+            await CheckProgress(false, "Queued", 0);
+            await runner.RunAsync(id);
+            await CheckProgress(false, "Completed", 2, expected);
+            return id;
+        }
+        await Run("PendingOnly", "Verified");
+        var skipped = await Run("PendingOnly", null);
+        await Run("Reverify", "Verified");
+        id = skipped;
+        path = AdministrationVerificationTests.Requests + "/" + id.ToString("D");
+        await CheckProgress(false, "Completed", 2);
+        Assert.Equal(2, (int)(await command.ExecuteScalarAsync())!);
     }
 }
