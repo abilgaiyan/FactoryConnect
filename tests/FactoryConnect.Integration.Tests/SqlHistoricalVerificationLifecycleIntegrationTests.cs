@@ -13,6 +13,60 @@ public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContai
     private readonly SqlServerHistoricalVerificationLifecycle _store = new(fixture.ConnectionString);
 
     [Fact]
+    public async Task RunnerDoesNotStealOwnershipOrStartCancelledWork()
+    {
+        var runner = new SqlServerHistoricalVerificationRequestRunner(fixture.ConnectionString);
+        var (id, actor) = await SubmitAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            runner.RunAsync(id, new CancellationToken(true)));
+        Assert.Equal(State.Queued, (await _store.ReadAsync(id)).State);
+        await using (var owner = await _store.TryClaimAsync(id))
+        {
+            Assert.NotNull(owner);
+            Assert.Equal(new VerificationProgress(1, State.Running, null), await runner.RunAsync(id));
+            await _store.CancelAsync(id, actor);
+        }
+        await ConfirmOwnerReleasedAsync(id);
+        var cancelled = new VerificationProgress(3, State.Cancelled, actor);
+        Assert.Equal(cancelled, await runner.RunAsync(id));
+        Assert.Equal(cancelled, await runner.RunAsync(id));
+    }
+
+    [Fact]
+    public async Task RunnerFailsClosedForAmbiguousExplicitRecovery()
+    {
+        var (id, _) = await SubmitAsync(HistoricalVerificationRequestMode.Reverify);
+        await using (var owner = await _store.TryClaimAsync(id))
+        {
+            Assert.NotNull(owner);
+        }
+        await ConfirmOwnerReleasedAsync(id);
+        var runner = new SqlServerHistoricalVerificationRequestRunner(fixture.ConnectionString);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(id));
+        Assert.Equal(new VerificationProgress(3, State.Failed, null), await runner.RunAsync(id));
+    }
+
+    [Fact]
+    public async Task RunnerFinishesInterruptedExecutionWithoutReplayingLinkedAttempts()
+    {
+        var (id, _) = await SubmitAsync(HistoricalVerificationRequestMode.Reverify);
+        await using (var owner = await _store.TryClaimAsync(id))
+        {
+            Assert.NotNull(owner);
+            Assert.Single((await owner.ExecuteNextBatchAsync()).Attempts);
+        }
+        await ConfirmOwnerReleasedAsync(id);
+        var runner = new SqlServerHistoricalVerificationRequestRunner(fixture.ConnectionString);
+        Assert.Equal(new VerificationProgress(3, State.Completed, null), await runner.RunAsync(id));
+        await using var connection = fixture.CreateConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
+        command.CommandText = "SELECT COUNT(*) FROM dbo.HistoricalVerificationRequestAttempt WHERE RequestId=@id;";
+        Assert.Equal(1, (int)(await command.ExecuteScalarAsync())!);
+    }
+
+    [Fact]
     public async Task InterruptedExplicitExecutionCannotSilentlyReplayAttempts()
     {
         var (id, _) = await SubmitAsync(HistoricalVerificationRequestMode.Reverify);

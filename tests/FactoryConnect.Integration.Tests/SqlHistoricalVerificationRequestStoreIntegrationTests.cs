@@ -44,6 +44,42 @@ public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlCon
         return (actor, targets);
     }
 
+    [Theory]
+    [InlineData(HistoricalVerificationRequestMode.PendingOnly)]
+    [InlineData(HistoricalVerificationRequestMode.Reverify)]
+    public async Task RunnerProcessesBothBoundariesOnceEvenWhenFirstIsAlreadyVerified(
+        HistoricalVerificationRequestMode mode)
+    {
+        var (actor, targets) = await SeedAsync();
+        var id = Guid.NewGuid();
+        var at = DateTimeOffset.UtcNow;
+        var store = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        await new SqlServerHistoricalVerificationAttemptStore(fixture.ConnectionString)
+            .RecordAsync(new(Guid.NewGuid(), targets[0], at, at, HistoricalVerificationOutcome.Verified));
+        Assert.True(await store.SubmitAsync([
+            new(id, actor, at, mode, [targets[0]]),
+            new(id, actor, at, mode, [targets[1]])]));
+        var runner = new SqlServerHistoricalVerificationRequestRunner(fixture.ConnectionString);
+        var completed = new VerificationProgress(2, VerificationExecutionState.Completed, null);
+        Assert.Equal(completed, await runner.RunAsync(id));
+        Assert.Equal(completed, await runner.RunAsync(id));
+
+        await using var connection = fixture.CreateConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
+        command.CommandText = """
+            SELECT t.TargetOrdinal FROM dbo.HistoricalVerificationRequestAttempt a
+            JOIN dbo.HistoricalVerificationTarget t ON t.RequestId=a.RequestId AND t.ResultId=a.ResultId
+            WHERE a.RequestId=@id ORDER BY t.TargetOrdinal;
+            """;
+        await using var reader = await command.ExecuteReaderAsync();
+        var ordinals = new List<int>();
+        while (await reader.ReadAsync()) ordinals.Add(reader.GetInt32(0));
+        int[] expected = mode == HistoricalVerificationRequestMode.PendingOnly ? [1] : [0, 1];
+        Assert.Equal<int>(expected, ordinals);
+    }
+
     [Fact]
     public async Task ForeignSessionCannotPublishOrAdoptAnUnrelatedAttempt()
     {
