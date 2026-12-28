@@ -43,16 +43,25 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
         var settings = new SqlConnectionStringBuilder(connectionString) { Pooling = false, ConnectRetryCount = 0 };
         await using var connection = new SqlConnection(settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
+        await AcquireProcessorAsync(connection, ProcessorResource(work), cancellationToken);
+        return await ExecutePendingCoreAsync(work, connection, null, cancellationToken);
+    }
+
+    // Both automatic discovery and administrator execution use the same lock namespace.
+    private static string ProcessorResource(IReadOnlyList<HistoricalVerificationIdentity> work) =>
+        "FactoryConnect:HistoricalVerification:archive-result:1:" +
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                StringOrderKeyV2Codec.Encode(work[0].ProcessorId.Value)));
+
+    private static async Task AcquireProcessorAsync(SqlConnection connection, string resource,
+        CancellationToken cancellationToken)
+    {
         await using var command = connection.CreateCommand();
         command.CommandTimeout = 20;
         command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock " +
             "@Resource=@resource, @LockMode='Exclusive', @LockOwner='Session', " +
             "@DbPrincipal='public', @LockTimeout=15000; SELECT @result;";
-        // The resource version binds the single supported verification contract.
-        command.Parameters.Add("@resource", SqlDbType.NVarChar, 255).Value =
-            "FactoryConnect:HistoricalVerification:archive-result:1:" +
-            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-                StringOrderKeyV2Codec.Encode(work[0].ProcessorId.Value)));
+        command.Parameters.Add("@resource", SqlDbType.NVarChar, 255).Value = resource;
         int result;
         try
         {
@@ -66,6 +75,72 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
         if (result == -2) throw new OperationCanceledException("Verification ownership cancelled.", cancellationToken);
         if (result == -1) throw new TimeoutException("Verification ownership timed out.");
         if (result < 0) throw new InvalidOperationException($"Verification ownership failed: {result}.");
+    }
+
+    internal async Task<IReadOnlyList<HistoricalVerificationAttempt>> ExecuteRequestedAsync(
+        HistoricalVerificationRequestBatch batch, SqlConnection owner,
+        Func<CancellationToken, Task> ensureRunning, CancellationToken token)
+    {
+        var resource = ProcessorResource(batch.Identities);
+        await AcquireProcessorAsync(owner, resource, token);
+        IReadOnlyList<HistoricalVerificationAttempt> attempts;
+        try
+        {
+            // Cancellation can be requested while waiting behind automatic verification.
+            await ensureRunning(token);
+            attempts = batch.Mode switch
+            {
+                HistoricalVerificationRequestMode.PendingOnly =>
+                    await ExecutePendingCoreAsync(batch.Identities, owner, ensureRunning, token),
+                HistoricalVerificationRequestMode.Reverify =>
+                    await ExecuteBatchCoreAsync(batch.Identities, owner, token),
+                _ => throw new InvalidDataException("Unknown request mode.")
+            };
+        }
+        catch (Exception failure)
+        {
+            try
+            {
+                await ReleaseProcessorAsync(owner, resource);
+            }
+            catch (Exception cleanup)
+            {
+                // Preserve the original exception, including its cancellation token and stack.
+                failure.Data["ProcessorReleaseFailure"] = cleanup;
+            }
+            throw;
+        }
+
+        await ReleaseProcessorAsync(owner, resource);
+        return attempts;
+    }
+
+    private static async Task ReleaseProcessorAsync(SqlConnection owner, string resource)
+    {
+        try
+        {
+            await using var release = owner.CreateCommand();
+            release.CommandText = """
+                DECLARE @rc int;
+                EXEC @rc=sys.sp_releaseapplock @Resource=@resource, @LockOwner='Session', @DbPrincipal='public';
+                SELECT @rc;
+                """;
+            release.Parameters.Add("@resource", SqlDbType.NVarChar, 255).Value = resource;
+            if (await release.ExecuteScalarAsync(CancellationToken.None) is not 0)
+                throw new InvalidOperationException("Could not release verification processor ownership.");
+        }
+        catch
+        {
+            // Never reuse a non-pooled session with uncertain lock ownership.
+            await owner.CloseAsync();
+            throw;
+        }
+    }
+
+    private async Task<IReadOnlyList<HistoricalVerificationAttempt>> ExecutePendingCoreAsync(
+        IReadOnlyList<HistoricalVerificationIdentity> work, SqlConnection connection,
+        Func<CancellationToken, Task>? ensureRunning, CancellationToken cancellationToken)
+    {
         var store = new SqlServerHistoricalVerificationAttemptStore(connectionString);
         var pending = new List<HistoricalVerificationIdentity>(work.Count);
         foreach (var identity in work)
@@ -74,6 +149,7 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
                 pending.Add(identity);
         }
         cancellationToken.ThrowIfCancellationRequested();
+        if (ensureRunning is not null) await ensureRunning(cancellationToken);
         var attempts = pending.Count == 0
             ? Array.Empty<HistoricalVerificationAttempt>()
             : await ExecuteBatchCoreAsync(pending, connection, cancellationToken);

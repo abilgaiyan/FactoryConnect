@@ -45,6 +45,125 @@ public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlCon
     }
 
     [Fact]
+    public async Task LostSessionDuringCleanupPreservesOriginalCancellation()
+    {
+        var (actor, targets) = await SeedAsync();
+        var batch = new HistoricalVerificationRequestBatch(Guid.NewGuid(), actor, DateTimeOffset.UtcNow,
+            HistoricalVerificationRequestMode.Reverify, targets);
+        var settings = new SqlConnectionStringBuilder(fixture.ConnectionString)
+            { Pooling = false, ConnectRetryCount = 0 };
+        await using var owner = new SqlConnection(settings.ConnectionString);
+        await owner.OpenAsync();
+        var executor = new SqlServerHistoricalVerificationExecutor(fixture.ConnectionString);
+        var cancellation = new OperationCanceledException(new CancellationToken(true));
+        var error = await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            executor.ExecuteRequestedAsync(batch, owner, async _ =>
+            {
+                await owner.CloseAsync();
+                throw cancellation;
+            }, CancellationToken.None));
+        Assert.Same(cancellation, error);
+        Assert.IsAssignableFrom<Exception>(error.Data["ProcessorReleaseFailure"]);
+        Assert.Equal(ConnectionState.Closed, owner.State);
+    }
+
+    [Fact]
+    public async Task ClaimedExecutionStopsAtEachBoundaryAndSkipsResolvedTargets()
+    {
+        var (actor, targets) = await SeedAsync();
+        var id = Guid.NewGuid();
+        var at = DateTimeOffset.UtcNow;
+        var store = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        var lifecycle = new SqlServerHistoricalVerificationLifecycle(fixture.ConnectionString);
+        var attempts = new SqlServerHistoricalVerificationAttemptStore(fixture.ConnectionString);
+        Assert.True(await store.SubmitAsync([
+            new(id, actor, at, HistoricalVerificationRequestMode.PendingOnly, [targets[1]]),
+            new(id, actor, at, HistoricalVerificationRequestMode.PendingOnly, [targets[0]])]));
+        await attempts.RecordAsync(new(Guid.NewGuid(), targets[1], at, at, HistoricalVerificationOutcome.Verified));
+        await using var owner = await lifecycle.TryClaimAsync(id);
+        Assert.NotNull(owner);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            owner.ExecuteNextBatchAsync(new CancellationToken(true)));
+        var first = await owner.ExecuteNextBatchAsync();
+        Assert.Empty(first.Attempts);
+        Assert.Equal(1, first.Selection.NextTargetOrdinal);
+        Assert.Equal(HistoricalVerificationStatus.Pending, await attempts.ReadStatusAsync(targets[0]));
+        var second = await owner.ExecuteNextBatchAsync();
+        Assert.Null(second.Selection.NextTargetOrdinal);
+        var attempt = Assert.Single(second.Attempts);
+        Assert.Equal(targets[0], attempt.Identity);
+        Assert.Equal(HistoricalVerificationOutcome.Verified, attempt.Outcome);
+        Assert.Equal(HistoricalVerificationStatus.Verified, await attempts.ReadStatusAsync(targets[0]));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => owner.ExecuteNextBatchAsync());
+        Assert.Equal(VerificationExecutionState.Running, (await owner.ReadAsync()).State);
+        Assert.Equal(VerificationExecutionState.Completed, (await owner.CompleteAsync()).State);
+    }
+
+    [Fact]
+    public async Task ExplicitBatchRechecksResolvedResultsWithoutClearingAnIntegrityDiscrepancy()
+    {
+        var (actor, targets) = await SeedAsync();
+        var at = DateTimeOffset.UtcNow;
+        var attempts = new SqlServerHistoricalVerificationAttemptStore(fixture.ConnectionString);
+        var store = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        var lifecycle = new SqlServerHistoricalVerificationLifecycle(fixture.ConnectionString);
+        await attempts.RecordAsync(new(Guid.NewGuid(), targets[0], at, at, HistoricalVerificationOutcome.IntegrityDiscrepancy));
+        await attempts.RecordAsync(new(Guid.NewGuid(), targets[1], at, at, HistoricalVerificationOutcome.Verified));
+        var pendingId = Guid.NewGuid();
+        Assert.True(await store.SubmitAsync([
+            new(pendingId, actor, at, HistoricalVerificationRequestMode.PendingOnly, targets)]));
+        await using var pending = await lifecycle.TryClaimAsync(pendingId);
+        Assert.NotNull(pending);
+        Assert.Empty((await pending.ExecuteNextBatchAsync()).Attempts);
+
+        // Retain the first request session. The processor lock must already be available.
+        var id = Guid.NewGuid();
+        Assert.True(await store.SubmitAsync([
+            new(id, actor, at, HistoricalVerificationRequestMode.Reverify, [targets[1], targets[0]])]));
+        await using var owner = await lifecycle.TryClaimAsync(id);
+        Assert.NotNull(owner);
+        var result = await owner.ExecuteNextBatchAsync();
+        Assert.Collection(result.Attempts,
+            item => Assert.Equal(targets[1], item.Identity),
+            item => Assert.Equal(targets[0], item.Identity));
+        Assert.All(result.Attempts, item => Assert.Equal(HistoricalVerificationOutcome.Verified, item.Outcome));
+        Assert.Equal(HistoricalVerificationStatus.Invalid, await attempts.ReadStatusAsync(targets[0]));
+        Assert.Equal(HistoricalVerificationStatus.Verified, await attempts.ReadStatusAsync(targets[1]));
+        await using var connection = fixture.CreateConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT_BIG(*) FROM dbo.OperationalMetricVerificationAttempt
+            WHERE AttemptId IN (@first, @second);
+            """;
+        command.Parameters.Add("@first", SqlDbType.UniqueIdentifier).Value = result.Attempts[0].AttemptId;
+        command.Parameters.Add("@second", SqlDbType.UniqueIdentifier).Value = result.Attempts[1].AttemptId;
+        Assert.Equal(2L, (long)(await command.ExecuteScalarAsync())!);
+    }
+
+    [Fact]
+    public async Task CancellationBeforeNextBatchPreventsFurtherAttempts()
+    {
+        var (actor, targets) = await SeedAsync();
+        var id = Guid.NewGuid();
+        var at = DateTimeOffset.UtcNow;
+        var store = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        var lifecycle = new SqlServerHistoricalVerificationLifecycle(fixture.ConnectionString);
+        var attempts = new SqlServerHistoricalVerificationAttemptStore(fixture.ConnectionString);
+        Assert.True(await store.SubmitAsync([
+            new(id, actor, at, HistoricalVerificationRequestMode.Reverify, [targets[0]]),
+            new(id, actor, at, HistoricalVerificationRequestMode.Reverify, [targets[1]])]));
+        await using var owner = await lifecycle.TryClaimAsync(id);
+        Assert.NotNull(owner);
+        Assert.Single((await owner.ExecuteNextBatchAsync()).Attempts);
+        await lifecycle.CancelAsync(id, actor);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => owner.ExecuteNextBatchAsync());
+        Assert.Equal(VerificationExecutionState.Cancelled, (await owner.AcknowledgeCancellationAsync()).State);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => owner.ExecuteNextBatchAsync());
+        Assert.Equal(HistoricalVerificationStatus.Pending, await attempts.ReadStatusAsync(targets[1]));
+    }
+
+    [Fact]
     public async Task SubmissionIsAtomicExactAndImmutable()
     {
         var (actor, targets) = await SeedAsync();

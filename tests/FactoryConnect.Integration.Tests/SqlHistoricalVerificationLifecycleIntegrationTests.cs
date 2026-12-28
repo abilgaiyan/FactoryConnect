@@ -13,6 +13,22 @@ public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContai
     private readonly SqlServerHistoricalVerificationLifecycle _store = new(fixture.ConnectionString);
 
     [Fact]
+    public async Task InterruptedExplicitExecutionCannotSilentlyReplayAttempts()
+    {
+        var (id, _) = await SubmitAsync(HistoricalVerificationRequestMode.Reverify);
+        await using (var owner = await _store.TryClaimAsync(id))
+        {
+            Assert.NotNull(owner);
+            Assert.Single((await owner.ExecuteNextBatchAsync()).Attempts);
+        }
+        await ConfirmOwnerReleasedAsync(id);
+        await using var recovered = await _store.TryClaimAsync(id);
+        Assert.NotNull(recovered);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => recovered.ExecuteNextBatchAsync());
+        Assert.Equal(State.Running, (await recovered.ReadAsync()).State);
+    }
+
+    [Fact]
     public async Task QueuedCancellationIsAttributedImmutableAndTerminal()
     {
         var (id, actor) = await SubmitAsync();
@@ -120,7 +136,8 @@ public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContai
         Assert.True(result is 0 or 1, $"SQL Server did not release the prior request lock (result {result}).");
     }
 
-    private async Task<(Guid Id, Guid Actor)> SubmitAsync()
+    private async Task<(Guid Id, Guid Actor)> SubmitAsync(
+        HistoricalVerificationRequestMode mode = HistoricalVerificationRequestMode.PendingOnly)
     {
         var (envelopes, _) = await new SqlContainmentHistoricalResultIntegrationTests(fixture)
             .CreateArchiveTestEvidenceAsync();
@@ -147,7 +164,7 @@ public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContai
                 value is byte[] bytes ? Convert.ToHexString(bytes) : null), HistoricalVerificationBatch.VerificationContract);
         var submissions = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
         Assert.True(await submissions.SubmitAsync([
-            new(id, actor, DateTimeOffset.UtcNow, HistoricalVerificationRequestMode.PendingOnly, [identity])]));
+            new(id, actor, DateTimeOffset.UtcNow, mode, [identity])]));
         return (id, actor);
     }
 }

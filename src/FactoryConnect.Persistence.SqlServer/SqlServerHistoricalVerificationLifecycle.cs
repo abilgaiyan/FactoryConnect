@@ -1,4 +1,5 @@
 using System.Data;
+using FactoryConnect.Abstractions;
 using Microsoft.Data.SqlClient;
 
 namespace FactoryConnect.Persistence.SqlServer;
@@ -16,6 +17,9 @@ internal enum VerificationExecutionState : byte
 
 internal readonly record struct VerificationProgress(
     int EventNumber, VerificationExecutionState State, Guid? CancellationUserId);
+
+internal sealed record VerificationBatchExecution(ResolvedVerificationBatch Selection,
+    IReadOnlyList<HistoricalVerificationAttempt> Attempts);
 
 internal sealed class SqlServerHistoricalVerificationLifecycle(string connectionString)
 {
@@ -62,7 +66,7 @@ internal sealed class SqlServerHistoricalVerificationLifecycle(string connection
             if (result < 0) throw new InvalidOperationException("Request ownership could not be established.");
             var progress = await ApplyAsync(connection, requestId, ActionKind.Claim, null, token);
             if (progress.State != VerificationExecutionState.Running) return null;
-            var owner = new Ownership(connection, requestId);
+            var owner = new Ownership(connection, requestId, connectionString, progress.EventNumber);
             transferred = true;
             return owner;
         }
@@ -72,19 +76,72 @@ internal sealed class SqlServerHistoricalVerificationLifecycle(string connection
         }
     }
 
-    internal sealed class Ownership(SqlConnection connection, Guid requestId) : IAsyncDisposable
+    internal sealed class Ownership(SqlConnection connection, Guid requestId, string source, int claimNumber) : IAsyncDisposable
     {
+        private int? _nextOrdinal = 0;
+        private int _busy;
+
+        private async Task EnsureRunningAsync(CancellationToken token)
+        {
+            var progress = await ReadAsync(token);
+            if (progress.State == VerificationExecutionState.CancellationRequested)
+                throw new OperationCanceledException("Administrator requested cancellation.", token);
+            if (progress.State != VerificationExecutionState.Running || progress.EventNumber != claimNumber)
+                throw new InvalidOperationException("Verification request is no longer running under this claim.");
+        }
+
+        // Advance only within this live claim. Do not infer request progress from unrelated
+        // verification attempts or silently replay a partially persisted explicit batch.
+        public async Task<VerificationBatchExecution> ExecuteNextBatchAsync(CancellationToken token = default)
+        {
+            token.ThrowIfCancellationRequested();
+            if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+                throw new InvalidOperationException("The verification claim is busy.");
+            try
+            {
+                var first = _nextOrdinal ?? throw new InvalidOperationException("No further batch on this claim.");
+                await EnsureRunningAsync(token);
+                var selection = await new SqlServerHistoricalVerificationRequestReader(source)
+                    .ReadBatchAsync(requestId, first, token);
+                if (claimNumber != 1 && selection.Batch.Mode == HistoricalVerificationRequestMode.Reverify)
+                    throw new InvalidOperationException("Explicit verification recovery requires durable request progress.");
+                _nextOrdinal = null;
+                var attempts = await new SqlServerHistoricalVerificationExecutor(source)
+                    .ExecuteRequestedAsync(selection.Batch, connection, EnsureRunningAsync, token);
+                _nextOrdinal = selection.NextTargetOrdinal;
+                return new VerificationBatchExecution(selection, attempts);
+            }
+            finally
+            {
+                Volatile.Write(ref _busy, 0);
+            }
+        }
+
         public Task<VerificationProgress> ReadAsync(CancellationToken token = default) =>
             ApplyAsync(connection, requestId, ActionKind.Read, null, token, requireOwner: true);
 
         public Task<VerificationProgress> CompleteAsync(CancellationToken token = default) =>
-            ApplyAsync(connection, requestId, ActionKind.Complete, null, token);
+            FinalizeAsync(ActionKind.Complete, token);
 
         public Task<VerificationProgress> FailAsync(CancellationToken token = default) =>
-            ApplyAsync(connection, requestId, ActionKind.Fail, null, token);
+            FinalizeAsync(ActionKind.Fail, token);
 
         public Task<VerificationProgress> AcknowledgeCancellationAsync(CancellationToken token = default) =>
-            ApplyAsync(connection, requestId, ActionKind.Acknowledge, null, token);
+            FinalizeAsync(ActionKind.Acknowledge, token);
+
+        private async Task<VerificationProgress> FinalizeAsync(ActionKind action, CancellationToken token)
+        {
+            if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+                throw new InvalidOperationException("The verification claim is busy.");
+            try
+            {
+                return await ApplyAsync(connection, requestId, action, null, token);
+            }
+            finally
+            {
+                Volatile.Write(ref _busy, 0);
+            }
+        }
 
         public ValueTask DisposeAsync() => connection.DisposeAsync();
     }
