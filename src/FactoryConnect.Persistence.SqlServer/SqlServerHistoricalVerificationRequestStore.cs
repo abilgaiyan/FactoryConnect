@@ -12,8 +12,41 @@ namespace FactoryConnect.Persistence.SqlServer;
 public sealed class SqlServerHistoricalVerificationRequestStore(string connectionString)
 {
     /// <returns>True for creation, false for an exact replay of the immutable submission.</returns>
-    public async Task<bool> SubmitAsync(IReadOnlyList<HistoricalVerificationRequestBatch> batches,
+    public Task<bool> SubmitAsync(IReadOnlyList<HistoricalVerificationRequestBatch> batches,
+        CancellationToken cancellationToken = default) =>
+        SubmitCoreAsync(batches, serverTimestamp: false, cancellationToken);
+
+    /// <summary>
+    /// Caller must authorize the administrator and machine. Resolve a single exact archived
+    /// result, then revalidate its full identity in the serializable submission transaction.
+    /// Only the original server timestamp survives a retry.
+    /// </summary>
+    public async Task<bool> SubmitArchivedResultAsync(Guid requestId, Guid administratorId, Guid machineId,
+        string resultId, string verificationContract, HistoricalVerificationRequestMode mode,
         CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (requestId == Guid.Empty || administratorId == Guid.Empty || machineId == Guid.Empty)
+            throw new ArgumentException("Request, administrator and machine IDs are required.");
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        if (verificationContract != HistoricalVerificationBatch.VerificationContract)
+            throw new ArgumentException("Unsupported verification contract.", nameof(verificationContract));
+        if (resultId is not { Length: 64 } || !resultId.All(char.IsAsciiHexDigit))
+            throw new ArgumentException("Expected a 32-byte hexadecimal result ID.", nameof(resultId));
+
+        HistoricalVerificationIdentity target;
+        await using (var connection = new SqlConnection(connectionString))
+        {
+            await connection.OpenAsync(cancellationToken);
+            target = await SqlServerHistoricalVerificationAttemptStore.ResolveSubmissionAsync(
+                connection, machineId, Convert.FromHexString(resultId), cancellationToken);
+        }
+        return await SubmitCoreAsync([new(requestId, administratorId, DateTimeOffset.UtcNow, mode, [target])],
+            serverTimestamp: true, cancellationToken);
+    }
+
+    private async Task<bool> SubmitCoreAsync(IReadOnlyList<HistoricalVerificationRequestBatch> batches,
+        bool serverTimestamp, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(batches);
         cancellationToken.ThrowIfCancellationRequested();
@@ -50,7 +83,7 @@ public sealed class SqlServerHistoricalVerificationRequestStore(string connectio
         {
             exists = await reader.ReadAsync(cancellationToken);
             if (exists && (reader.GetGuid(0) != request.RequestedByUserId ||
-                reader.GetDateTimeOffset(1) != request.RequestedAtUtc || reader.GetByte(2) != (byte)request.Mode ||
+                (!serverTimestamp && reader.GetDateTimeOffset(1) != request.RequestedAtUtc) || reader.GetByte(2) != (byte)request.Mode ||
                 !contract.SequenceEqual((byte[])reader[3]) || reader.GetInt32(4) != ids.Count))
                 throw Conflict();
         }

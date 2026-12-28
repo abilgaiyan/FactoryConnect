@@ -270,19 +270,41 @@ public sealed class SqlServerHistoricalVerificationAttemptStore(string connectio
         {
             if (reader.GetInt32(14) != first + targets.Count)
                 throw new MissingContainmentHistoricalAuthorityException("Missing ordered verification target.");
-            var identity = new HistoricalVerificationIdentity(new(reader.GetString(0)),
-                new(new MetricAggregationProcessorId(reader.GetString(4)),
-                    new MetricInputStreamId(new MachineId(reader.GetGuid(6)), reader.GetString(7)),
-                    new MetricInputPosition(SqlServerUInt64.Materialize(reader.GetDecimal(9)))),
-                new(reader.GetInt16(10), reader.GetString(11), Convert.ToHexString((byte[])reader[13]),
-                    reader.IsDBNull(12) ? null : Convert.ToHexString((byte[])reader[12])),
-                HistoricalVerificationBatch.VerificationContract);
-            MatchAuthority(reader, identity);
-            targets.Add(identity);
+            targets.Add(ReadArchiveIdentity(reader));
         }
         if (targets.Count != count)
             throw new MissingContainmentHistoricalAuthorityException("Incomplete archived verification targets.");
         return targets;
+    }
+
+    internal static async Task<HistoricalVerificationIdentity> ResolveSubmissionAsync(
+        SqlConnection connection, Guid machineId, byte[] resultId, CancellationToken token)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = AuthorityColumns + ", r.ResultId" + AuthorityJoins +
+            " WHERE r.ResultId=@result AND s.MachineId=@machine;";
+        command.Parameters.Add("@result", SqlDbType.Binary, 32).Value = resultId;
+        command.Parameters.Add("@machine", SqlDbType.UniqueIdentifier).Value = machineId;
+        await using var reader = await command.ExecuteReaderAsync(token);
+        if (!await reader.ReadAsync(token))
+            throw new KeyNotFoundException("Archived verification target unavailable.");
+        var identity = ReadArchiveIdentity(reader);
+        if (await reader.ReadAsync(token))
+            throw new InvalidDataException("Ambiguous verification target.");
+        return identity;
+    }
+
+    private static HistoricalVerificationIdentity ReadArchiveIdentity(SqlDataReader reader)
+    {
+        var identity = new HistoricalVerificationIdentity(new(reader.GetString(0)),
+            new(new MetricAggregationProcessorId(reader.GetString(4)),
+                new MetricInputStreamId(new MachineId(reader.GetGuid(6)), reader.GetString(7)),
+                new MetricInputPosition(SqlServerUInt64.Materialize(reader.GetDecimal(9)))),
+            new(reader.GetInt16(10), reader.GetString(11), Convert.ToHexString((byte[])reader[13]),
+                reader.IsDBNull(12) ? null : Convert.ToHexString((byte[])reader[12])),
+            HistoricalVerificationBatch.VerificationContract);
+        MatchAuthority(reader, identity);
+        return identity;
     }
 
     private static void MatchAuthority(SqlDataReader reader, HistoricalVerificationIdentity identity)

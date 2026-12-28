@@ -13,6 +13,58 @@ public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContai
     private readonly SqlServerHistoricalVerificationLifecycle _store = new(fixture.ConnectionString);
 
     [Fact]
+    public async Task ArchivedSubmissionResolvesExactIdentityAndSerializesConcurrentRetries()
+    {
+        var (seed, actor) = await SubmitAsync();
+        var reader = new SqlServerHistoricalVerificationRequestReader(fixture.ConnectionString);
+        var target = Assert.Single((await reader.ReadBatchAsync(seed, 0)).Batch.Identities);
+        var store = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        var id = Guid.NewGuid();
+        var machine = target.SourceCut.StreamId.MachineId.Value;
+        var result = target.Publication.ResultId!;
+        const HistoricalVerificationRequestMode mode = HistoricalVerificationRequestMode.Reverify;
+        Task<bool> Submit() => store.SubmitArchivedResultAsync(id, actor, machine, result,
+            target.VerificationContract, mode);
+        var results = await Task.WhenAll(Submit(), Submit());
+        Assert.Contains(true, results);
+        Assert.Contains(false, results);
+        var saved = (await reader.ReadBatchAsync(id, 0)).Batch;
+        Assert.Equal(target, Assert.Single(saved.Identities));
+        Assert.Equal(actor, saved.RequestedByUserId);
+        Assert.Equal(mode, saved.Mode);
+        Assert.False(await Submit());
+        Assert.Equal(saved.RequestedAtUtc, (await reader.ReadBatchAsync(id, 0)).Batch.RequestedAtUtc);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.SubmitArchivedResultAsync(
+            id, actor, machine, result, target.VerificationContract, HistoricalVerificationRequestMode.PendingOnly));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.SubmitArchivedResultAsync(
+            id, Guid.NewGuid(), machine, result, target.VerificationContract, mode));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.SubmitAsync([
+            new(id, actor, saved.RequestedAtUtc.AddSeconds(1), mode, [target])]));
+        Assert.Equal(State.Queued, (await _store.ReadAsync(id)).State);
+    }
+
+    [Fact]
+    public async Task ArchivedSubmissionRejectsMismatchedOrMalformedScopeWithoutQueuing()
+    {
+        var (seed, actor) = await SubmitAsync();
+        var reader = new SqlServerHistoricalVerificationRequestReader(fixture.ConnectionString);
+        var target = Assert.Single((await reader.ReadBatchAsync(seed, 0)).Batch.Identities);
+        var store = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        var id = Guid.NewGuid();
+        var machine = target.SourceCut.StreamId.MachineId.Value;
+        var result = target.Publication.ResultId!;
+        Task<bool> Submit(Guid selected, string key, string contract) =>
+            store.SubmitArchivedResultAsync(id, actor, selected, key, contract,
+                HistoricalVerificationRequestMode.PendingOnly);
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => Submit(Guid.NewGuid(), result, target.VerificationContract));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => Submit(machine, new string('0', 64), target.VerificationContract));
+        await Assert.ThrowsAsync<ArgumentException>(() => Submit(machine, result, target.VerificationContract + " "));
+        await Assert.ThrowsAsync<ArgumentException>(() => Submit(machine, result[..63], target.VerificationContract));
+        await Assert.ThrowsAsync<ArgumentException>(() => Submit(machine, new string('X', 64), target.VerificationContract));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _store.ReadAsync(id));
+    }
+
+    [Fact]
     public async Task DiscoveryRotatesPastLiveOwnersAndIgnoresTerminalRequests()
     {
         var (first, _) = await SubmitAsync();
