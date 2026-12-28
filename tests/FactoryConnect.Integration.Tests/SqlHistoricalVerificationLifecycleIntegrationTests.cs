@@ -13,6 +13,33 @@ public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContai
     private readonly SqlServerHistoricalVerificationLifecycle _store = new(fixture.ConnectionString);
 
     [Fact]
+    public async Task DiscoveryRotatesPastLiveOwnersAndIgnoresTerminalRequests()
+    {
+        var (first, _) = await SubmitAsync();
+        var (second, _) = await SubmitAsync();
+        var (terminal, actor) = await SubmitAsync();
+        await _store.CancelAsync(terminal, actor);
+        await using var owner = await _store.TryClaimAsync(first);
+        Assert.NotNull(owner);
+        var dispatcher = new SqlServerAdministratorVerificationDispatcher(fixture.ConnectionString);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            dispatcher.PollAsync(new CancellationToken(true)));
+        var seen = new HashSet<Guid>();
+        // Other tests sharing the fixture can leave interrupted requests. Discovery alone
+        // must not claim any of them, even when the cursor wraps.
+        for (var i = 0; i < 64; i++)
+        {
+            var candidate = await dispatcher.DiscoverAsync(default);
+            if (candidate is Guid id) seen.Add(id);
+        }
+        Assert.Contains(first, seen);
+        Assert.Contains(second, seen);
+        Assert.DoesNotContain(terminal, seen);
+        Assert.Equal(State.Queued, (await _store.ReadAsync(second)).State);
+        Assert.Equal(new VerificationProgress(1, State.Running, null), await owner.ReadAsync());
+    }
+
+    [Fact]
     public async Task RunnerDoesNotStealOwnershipOrStartCancelledWork()
     {
         var runner = new SqlServerHistoricalVerificationRequestRunner(fixture.ConnectionString);
@@ -208,7 +235,7 @@ public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContai
         Assert.True(result is 0 or 1, $"SQL Server did not release the prior request lock (result {result}).");
     }
 
-    private async Task<(Guid Id, Guid Actor)> SubmitAsync(
+    internal async Task<(Guid Id, Guid Actor)> SubmitAsync(
         HistoricalVerificationRequestMode mode = HistoricalVerificationRequestMode.PendingOnly)
     {
         var (envelopes, _) = await new SqlContainmentHistoricalResultIntegrationTests(fixture)
@@ -238,5 +265,29 @@ public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContai
         Assert.True(await submissions.SubmitAsync([
             new(id, actor, DateTimeOffset.UtcNow, mode, [identity])]));
         return (id, actor);
+    }
+}
+
+[Trait("Category", "SqlServerIntegration")]
+public sealed class SqlAdministratorVerificationDispatcherIntegrationTests(SqlContainmentAuthorityDatabaseFixture fixture)
+    : IClassFixture<SqlContainmentAuthorityDatabaseFixture>
+{
+    [Fact]
+    public async Task PollExecutesOneRequestAtATimeAndDoesNotReplayAfterRestart()
+    {
+        var seed = new SqlHistoricalVerificationLifecycleIntegrationTests(fixture);
+        var (first, _) = await seed.SubmitAsync(HistoricalVerificationRequestMode.Reverify);
+        var (second, _) = await seed.SubmitAsync(HistoricalVerificationRequestMode.Reverify);
+        var lifecycle = new SqlServerHistoricalVerificationLifecycle(fixture.ConnectionString);
+        var dispatcher = new SqlServerAdministratorVerificationDispatcher(fixture.ConnectionString);
+        await dispatcher.PollAsync(default);
+        var states = new[] { (await lifecycle.ReadAsync(first)).State, (await lifecycle.ReadAsync(second)).State };
+        Assert.Contains(State.Completed, states);
+        Assert.Contains(State.Queued, states);
+        await dispatcher.PollAsync(default);
+        await new SqlServerAdministratorVerificationDispatcher(fixture.ConnectionString).PollAsync(default);
+        var expected = new VerificationProgress(2, State.Completed, null);
+        Assert.Equal(expected, await lifecycle.ReadAsync(first));
+        Assert.Equal(expected, await lifecycle.ReadAsync(second));
     }
 }

@@ -11,6 +11,40 @@ namespace FactoryConnect.Integration.Tests;
 public sealed class HistoricalVerificationBackgroundServiceTests
 {
     [Fact]
+    public void AdministratorPollingIsIndependentOfDisabledAutomaticDiscovery()
+    {
+        var services = new ServiceCollection();
+        var config = new ConfigurationBuilder().Build();
+        services.AddHistoricalVerificationWorker(config);
+        services.AddAdministratorVerificationWorker(config);
+        services.AddAdministratorVerificationWorker(config);
+        Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IHostedService));
+    }
+
+    [Fact]
+    public async Task AdministratorWorkerWaitsForStartupSurvivesFailureAndStopsInFlight()
+    {
+        using var lifetime = new VerificationTestLifetime();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        using var worker = new AdministratorVerificationWorker(lifetime, TimeProvider.System, async token =>
+        {
+            if (Interlocked.Increment(ref calls) == 1) throw new InvalidOperationException("Transient failure");
+            second.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }, NullLogger<AdministratorVerificationWorker>.Instance);
+        await worker.StartAsync(timeout.Token);
+        Assert.Equal(0, Volatile.Read(ref calls));
+        lifetime.SignalStarted();
+        await second.Task.WaitAsync(timeout.Token);
+        lifetime.StopApplication();
+        await worker.ExecuteTask!.WaitAsync(timeout.Token);
+        await worker.StopAsync(timeout.Token);
+        Assert.Equal(2, Volatile.Read(ref calls));
+    }
+
+    [Fact]
     public void DisabledDoesNotRegisterHostedServiceOrRequireSqlConfiguration()
     {
         var services = new ServiceCollection();

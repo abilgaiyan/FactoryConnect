@@ -45,6 +45,7 @@ builder.Services.AddFactoryConnectPersistence(
     PersistenceProviderCapabilities.CurrentStateAuthorityReading);
 builder.Services.AddFactoryConnectOperationalMetricReporting();
 builder.Services.AddHistoricalVerificationWorker(builder.Configuration);
+builder.Services.AddAdministratorVerificationWorker(builder.Configuration);
 builder.Services.AddSingleton<IProductionContextActivityReader>(provider =>
     provider.GetRequiredService<PersistenceProviderServices>().ProductionContextActivityReader
     ?? throw new InvalidOperationException("Selected provider has no machine activity reader."));
