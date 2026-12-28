@@ -157,3 +157,67 @@ verification-aware baseline with this version. Replay requires the original
 request.json, matching database label, complete ordered warmup and sample
 files, and per-sample normalizedSha256 alongside the original fingerprints.
 A prior comparison that failed equivalence cannot seed another comparison.
+
+## FC-PERF-03G.7C — administrator verification/reporting overlap
+
+This intentionally narrow Windows-only qualification accompanies the HTTP
+benchmark; it does not change the normal runner. It is pinned to application
+checkpoint `7bec94c5de579d4ba11ed66a47321d51f04b2743`, the restored
+`FactoryConnect_V1_Gajra_Work` clone on `.\FCINVENTORY`, and the accepted
+two-machine 2026-10-28 production-day-shifts request and response fingerprints.
+Run before committing this diagnostic-only patch. It needs Python 3.9+,
+Windows PowerShell, Git and SQL DMV permissions, with the API and dashboard
+already running on literal IPv4 loopback ports 5080 and 5090.
+
+From the repository root:
+
+```powershell
+$base = Join-Path $env:TEMP 'FC-PERF-03E-8C-4B-20261228-185544'
+python -B -m unittest discover -s scripts/diagnostics/reporting-benchmark -v
+python -B scripts/diagnostics/reporting-benchmark/qualify_admin_overlap.py --baseline $base --check-baseline
+python -B scripts/diagnostics/reporting-benchmark/qualify_admin_overlap.py --baseline $base
+```
+
+The offline check recomputes all four original response fingerprints; no
+HTTP or SQL runs. For the live run, operator-confirm the running build and
+disposable clone, reporting-only mode (Edge stopped), diagnostics off,
+`HistoricalVerification__Enabled=false` (automatic discovery disabled), and
+no other users/jobs. The SQL Server administrator dispatcher is independently
+registered and does not require the automatic discovery flag. Retain the
+accepted status-aware reporting settings. Do not change timeouts, migrate,
+or run on production. Log in when prompted, copy the session value, and close
+Firefox without signing out. The helper strips one cookie-name prefix and
+clears the clipboard; it never writes the token into its evidence or command
+line. It checks API SQL session identity and both listener owners at preflight,
+before each submission, and at final reconciliation, requiring at least
+1000 MB free RAM at submission. Effective runtime settings and running binary
+identity remain operator attestations; SQL counts also detect other completed
+verification work.
+
+The live run writes ten immutable, single-target **Reverify** requests using
+the existing administrator API for the already verified GG-003 production-day
+OEE archived result. One request is outstanding at a time. After one report
+warmup, each request is followed by ten serial shift report samples paced
+with a 600 ms delay after each sample, then bounded progress polling until
+terminal. Only a fresh 202 receipt and Completed/Verified progress qualify.
+No retries or cancellation are issued by the helper. The request IDs are
+persisted before submission. A failure stops new submissions; an outstanding
+request may still finish. Inspect the saved ID via the administrator screen
+or read-only SQL before deciding on another run.
+
+PASS requires all 100 measured responses to match the exact strict reference
+fingerprint, nearest-rank P95 below 2000 ms, ten completed requests with one
+distinct exact Verified attempt linked to each, and global deltas of exactly
+ten requests, attempt links and completed attempts. At least three distinct
+durable attempt intervals must overlap measured HTTP intervals by more than
+5 ms; every matched report must be below 2000 ms. Queue time, terminal
+progress alone, and warmup overlap do not count. Low overlap means
+inconclusive, not a performance pass. No synthetic load or history changes
+are used other than the intended append-only administrator requests and
+verification attempts. The helper saves private evidence under a new temp
+directory including partial results on handled failure. Share the summary
+only after reviewing it; keep authenticated response captures private.
+This does not establish production, sustained concurrent acquisition, or
+cross-endpoint qualification. SQL timestamps and HTTP UTC windows rely on the
+same local host clock, and the prior three-sample reference is a correctness
+baseline, not a P95 comparison.
