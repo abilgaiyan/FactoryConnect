@@ -44,6 +44,50 @@ public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContai
     }
 
     [Fact]
+    public async Task CompletedArchivedSubmissionRetryPreservesTerminalProgressAndAttempt()
+    {
+        var (id, actor) = await SubmitAsync(HistoricalVerificationRequestMode.Reverify);
+        var reader = new SqlServerHistoricalVerificationRequestReader(fixture.ConnectionString);
+        var saved = (await reader.ReadBatchAsync(id, 0)).Batch;
+        var target = Assert.Single(saved.Identities);
+        var store = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        var runner = new SqlServerHistoricalVerificationRequestRunner(fixture.ConnectionString);
+        var machine = target.SourceCut.StreamId.MachineId.Value;
+        var result = target.Publication.ResultId!;
+        const HistoricalVerificationRequestMode mode = HistoricalVerificationRequestMode.Reverify;
+        var completed = new VerificationProgress(2, State.Completed, null);
+        Assert.Equal(completed, await runner.RunAsync(id));
+
+        async Task<Guid> ReadAttemptAsync()
+        {
+            await using var connection = fixture.CreateConnection();
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
+            command.CommandText = "SELECT AttemptId FROM dbo.HistoricalVerificationRequestAttempt WHERE RequestId=@id;";
+            await using var rows = await command.ExecuteReaderAsync();
+            Assert.True(await rows.ReadAsync());
+            var attempt = rows.GetGuid(0);
+            Assert.False(await rows.ReadAsync());
+            return attempt;
+        }
+
+        var originalAttempt = await ReadAttemptAsync();
+        Assert.False(await store.SubmitArchivedResultAsync(id, actor, machine, result,
+            target.VerificationContract, mode));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.SubmitArchivedResultAsync(
+            id, actor, machine, result, target.VerificationContract, HistoricalVerificationRequestMode.PendingOnly));
+        var retried = (await reader.ReadBatchAsync(id, 0)).Batch;
+        Assert.Equal(saved.RequestedAtUtc, retried.RequestedAtUtc);
+        Assert.Equal(target, Assert.Single(retried.Identities));
+        Assert.Equal(completed, await _store.ReadAsync(id));
+        Assert.Equal(completed, await runner.RunAsync(id));
+        Assert.Null(await _store.TryClaimAsync(id));
+        Assert.Equal(originalAttempt, await ReadAttemptAsync());
+        Assert.Equal(completed, await _store.ReadAsync(id));
+    }
+
+    [Fact]
     public async Task ArchivedSubmissionRejectsMismatchedOrMalformedScopeWithoutQueuing()
     {
         var (seed, actor) = await SubmitAsync();
