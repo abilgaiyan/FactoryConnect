@@ -1,3 +1,5 @@
+import VerificationControls from "./VerificationControls.tsx";
+import type { ReportingClient } from "../api/reporting/index.ts";
 import type { DashboardRuntimeSource } from "../application/runtime-configuration.ts";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import "./supervisor-preview.css";
@@ -29,7 +31,7 @@ const groups = [
   { title: "System configuration", items: [["general", "General configuration"]] },
 ] as const;
 
-export default function AdministrationPage({ sources, initialSection = "companies" }: { sources: readonly DashboardRuntimeSource[]; initialSection?: string }) {
+export default function AdministrationPage({ sources, reportingClient, initialSection = "companies" }: { reportingClient: ReportingClient; sources: readonly DashboardRuntimeSource[]; initialSection?: string }) {
   const [section, setSection] = useState<string>(initialSection);
   const [expanded, setExpanded] = useState<string[]>(() => groups.filter(group => group.items.some(([id]) => id === initialSection)).map(group => group.title));
   const contentRef = useRef<HTMLDivElement>(null);
@@ -51,7 +53,7 @@ export default function AdministrationPage({ sources, initialSection = "companie
         })}
       </nav>
       <div className="administration-content" ref={contentRef}>
-        {section === "verification" ? <VerificationMonitor /> : section === "users" ? <UserAdministration /> : section === "roles" ? <Roles /> : section === "audit" ? <><h2>Audit history</h2><AdministrationAudit /><AdditionalAdministrationAudit /></> : ["parts", "operations", "schedule", "downtime", "general"].includes(section) ? <MasterContent key={section} section={section} /> : <OrganizationMasters key={section} level={section} sources={sources} />}
+        {section === "verification" ? <><VerificationMonitor /><VerificationControls sources={sources} client={reportingClient} /></> : section === "users" ? <UserAdministration /> : section === "roles" ? <Roles /> : section === "audit" ? <><h2>Audit history</h2><AdministrationAudit /><AdditionalAdministrationAudit /></> : ["parts", "operations", "schedule", "downtime", "general"].includes(section) ? <MasterContent key={section} section={section} /> : <OrganizationMasters key={section} level={section} sources={sources} />}
       </div>
     </div>
   </section>;

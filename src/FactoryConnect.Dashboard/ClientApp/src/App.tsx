@@ -118,8 +118,8 @@ interface RouteViewProps {
 function RouteView({ route, navigate, runtime }: RouteViewProps) {
   switch (route.kind) {
     case "supervisor": return <Suspense fallback={<p role="status">Loading Supervisor…</p>}><SupervisorWorkspace runtime={runtime} /></Suspense>;
-    case "administration": return <Suspense fallback={<p role="status">Loading Administration…</p>}><AdministrationPage sources={runtime.configuration.sources} /></Suspense>;
-    case "masters": return <Suspense fallback={<p role="status">Loading Masters…</p>}><AdministrationPage key="legacy-masters" initialSection="parts" sources={runtime.configuration.sources} /></Suspense>;
+    case "administration": return <Suspense fallback={<p role="status">Loading Administration…</p>}><AdministrationPage reportingClient={runtime.reportingClient} sources={runtime.configuration.sources} /></Suspense>;
+    case "masters": return <Suspense fallback={<p role="status">Loading Masters…</p>}><AdministrationPage reportingClient={runtime.reportingClient} key="legacy-masters" initialSection="parts" sources={runtime.configuration.sources} /></Suspense>;
     case "commissioning": return <CommissioningPage sources={runtime.configuration.sources} />;
     case "overview": return <ManagementOverviewPage runtime={runtime} search={route.search} navigate={navigate} />;
     case "fleet": return <FleetStatusPage runtime={runtime} />;
