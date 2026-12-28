@@ -7,6 +7,8 @@ namespace FactoryConnect.Persistence.SqlServer;
 /// <summary>Verifies one immutable archived result, not current publication membership.</summary>
 public sealed class SqlServerHistoricalVerificationExecutor(string connectionString)
 {
+    private sealed record AttemptWriter(SqlConnection Connection, VerificationRequestClaim? Claim);
+
     public const string VerificationContract = HistoricalVerificationBatch.VerificationContract;
 
     public async Task<HistoricalVerificationAttempt> ExecuteAsync(HistoricalVerificationIdentity identity,
@@ -14,7 +16,7 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
         await ExecuteCoreAsync(identity, null, cancellationToken);
 
     private async Task<HistoricalVerificationAttempt> ExecuteCoreAsync(HistoricalVerificationIdentity identity,
-        SqlConnection? owner, CancellationToken cancellationToken)
+        AttemptWriter? owner, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(identity);
         if (identity.VerificationContract != VerificationContract)
@@ -44,7 +46,7 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
         await using var connection = new SqlConnection(settings.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await AcquireProcessorAsync(connection, ProcessorResource(work), cancellationToken);
-        return await ExecutePendingCoreAsync(work, connection, null, cancellationToken);
+        return await ExecutePendingCoreAsync(work, new AttemptWriter(connection, null), null, cancellationToken);
     }
 
     // Both automatic discovery and administrator execution use the same lock namespace.
@@ -78,9 +80,10 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
     }
 
     internal async Task<IReadOnlyList<HistoricalVerificationAttempt>> ExecuteRequestedAsync(
-        HistoricalVerificationRequestBatch batch, SqlConnection owner,
+        HistoricalVerificationRequestBatch batch, SqlConnection owner, int claimNumber,
         Func<CancellationToken, Task> ensureRunning, CancellationToken token)
     {
+        var writer = new AttemptWriter(owner, new VerificationRequestClaim(batch.RequestId, claimNumber));
         var resource = ProcessorResource(batch.Identities);
         await AcquireProcessorAsync(owner, resource, token);
         IReadOnlyList<HistoricalVerificationAttempt> attempts;
@@ -91,9 +94,9 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
             attempts = batch.Mode switch
             {
                 HistoricalVerificationRequestMode.PendingOnly =>
-                    await ExecutePendingCoreAsync(batch.Identities, owner, ensureRunning, token),
+                    await ExecutePendingCoreAsync(batch.Identities, writer, ensureRunning, token),
                 HistoricalVerificationRequestMode.Reverify =>
-                    await ExecuteBatchCoreAsync(batch.Identities, owner, token),
+                    await ExecuteBatchCoreAsync(batch.Identities, writer, token),
                 _ => throw new InvalidDataException("Unknown request mode.")
             };
         }
@@ -138,7 +141,7 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
     }
 
     private async Task<IReadOnlyList<HistoricalVerificationAttempt>> ExecutePendingCoreAsync(
-        IReadOnlyList<HistoricalVerificationIdentity> work, SqlConnection connection,
+        IReadOnlyList<HistoricalVerificationIdentity> work, AttemptWriter writer,
         Func<CancellationToken, Task>? ensureRunning, CancellationToken cancellationToken)
     {
         var store = new SqlServerHistoricalVerificationAttemptStore(connectionString);
@@ -152,7 +155,7 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
         if (ensureRunning is not null) await ensureRunning(cancellationToken);
         var attempts = pending.Count == 0
             ? Array.Empty<HistoricalVerificationAttempt>()
-            : await ExecuteBatchCoreAsync(pending, connection, cancellationToken);
+            : await ExecuteBatchCoreAsync(pending, writer, cancellationToken);
         return attempts;
     }
 
@@ -164,7 +167,7 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
     }
 
     private async Task<IReadOnlyList<HistoricalVerificationAttempt>> ExecuteBatchCoreAsync(
-        IReadOnlyList<HistoricalVerificationIdentity> work, SqlConnection? owner, CancellationToken cancellationToken)
+        IReadOnlyList<HistoricalVerificationIdentity> work, AttemptWriter? owner, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var started = DateTimeOffset.UtcNow;
@@ -208,10 +211,10 @@ public sealed class SqlServerHistoricalVerificationExecutor(string connectionStr
         return attempts;
     }
 
-    private Task PersistAsync(SqlConnection? owner, HistoricalVerificationAttempt attempt, CancellationToken token) =>
+    private Task PersistAsync(AttemptWriter? owner, HistoricalVerificationAttempt attempt, CancellationToken token) =>
         owner is null
             ? new SqlServerHistoricalVerificationAttemptStore(connectionString).RecordAsync(attempt, token)
-            : SqlServerHistoricalVerificationAttemptStore.RecordOnConnectionAsync(owner, attempt, token);
+            : SqlServerHistoricalVerificationAttemptStore.RecordOnConnectionAsync(owner.Connection, attempt, owner.Claim, token);
 
     private async Task VerifyBatchAsync(HistoricalVerificationIdentity[] work, CancellationToken token)
     {

@@ -112,7 +112,37 @@ internal static class SqlRepositorySchemaDescriptors
 
     public static SqlSchemaDescriptor Current { get; } = new(
         [.. Post069.Tables, HistoricalVerificationRequest(), HistoricalVerificationTarget(),
-            HistoricalVerificationLifecycle()]);
+            HistoricalVerificationLifecycle(), HistoricalVerificationRequestAttempt()]);
+
+    private static SqlTableDescriptor HistoricalVerificationRequestAttempt() => new(
+        new SqlObjectName("dbo", "HistoricalVerificationRequestAttempt"),
+        [Column("RequestId", "uniqueidentifier"), Column("ResultId", "binary", 32),
+            Column("ClaimNumber", "int"), Column("AttemptId", "uniqueidentifier")],
+        PrimaryKey("PK_HVRA", "RequestId", "ResultId", "ClaimNumber"), [Unique("UQ_HVRA_Attempt", "AttemptId")],
+        [ForeignKey("FK_HVRA_Target", ["RequestId", "ResultId"], "HistoricalVerificationTarget", ["RequestId", "ResultId"]),
+            ForeignKey("FK_HVRA_Claim", ["RequestId", "ClaimNumber"], "HistoricalVerificationLifecycle", ["RequestId", "EventNumber"]),
+            ForeignKey("FK_HVRA_Attempt", ["AttemptId"], "OperationalMetricVerificationAttempt", ["AttemptId"])],
+        [], [],
+        [new SqlTriggerDescriptor("TR_HVRA_Immutable", """
+            CREATE TRIGGER dbo.TR_HVRA_Immutable
+            ON dbo.HistoricalVerificationRequestAttempt
+            AFTER INSERT, UPDATE, DELETE
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+                IF EXISTS (SELECT 1 FROM deleted)
+                    THROW 51025, 'Verification request attempt links are immutable.', 1;
+                IF EXISTS (
+                    SELECT 1 FROM inserted i
+                    JOIN dbo.HistoricalVerificationRequest h ON h.RequestId=i.RequestId
+                    JOIN dbo.HistoricalVerificationLifecycle c ON c.RequestId=i.RequestId AND c.EventNumber=i.ClaimNumber
+                    JOIN dbo.OperationalMetricVerificationAttempt a ON a.AttemptId=i.AttemptId
+                    WHERE c.ExecutionState<>1 OR a.ResultId<>i.ResultId
+                       OR a.VerificationContractKey<>h.VerificationContractKey
+                       OR DATALENGTH(a.VerificationContractKey)<>DATALENGTH(h.VerificationContractKey))
+                    THROW 51026, 'Verification request attempt identity mismatch.', 1;
+            END;
+            """, true, false, false)]);
 
     private static SqlTableDescriptor HistoricalVerificationLifecycle() => new(
         new SqlObjectName("dbo", "HistoricalVerificationLifecycle"),

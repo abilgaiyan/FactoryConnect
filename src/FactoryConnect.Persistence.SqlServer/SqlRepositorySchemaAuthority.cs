@@ -61,6 +61,7 @@ internal static class SqlRepositorySchemaAuthority
         Table("OperationalMetricVerificationAttempt"),
         Table("HistoricalVerificationLifecycle"),
         Table("HistoricalVerificationRequest"),
+        Table("HistoricalVerificationRequestAttempt"),
         Table("HistoricalVerificationTarget"),
         Table("OperationMaster"),
         Table("SupervisorCompletionEvidence"),

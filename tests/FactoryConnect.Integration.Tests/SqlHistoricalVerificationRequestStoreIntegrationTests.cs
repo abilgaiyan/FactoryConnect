@@ -45,6 +45,90 @@ public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlCon
     }
 
     [Fact]
+    public async Task ForeignSessionCannotPublishOrAdoptAnUnrelatedAttempt()
+    {
+        var (actor, targets) = await SeedAsync();
+        var id = Guid.NewGuid();
+        var at = DateTimeOffset.UtcNow;
+        var submissions = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        Assert.True(await submissions.SubmitAsync([
+            new(id, actor, at, HistoricalVerificationRequestMode.Reverify, targets)]));
+        var lifecycle = new SqlServerHistoricalVerificationLifecycle(fixture.ConnectionString);
+        await using var owner = await lifecycle.TryClaimAsync(id);
+        Assert.NotNull(owner);
+        var claim = new VerificationRequestClaim(id, 1);
+        var attempt = new HistoricalVerificationAttempt(Guid.NewGuid(), targets[0], at, at,
+            HistoricalVerificationOutcome.Verified);
+        await using var other = fixture.CreateConnection();
+        await other.OpenAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            SqlServerHistoricalVerificationAttemptStore.RecordOnConnectionAsync(other, attempt, claim, default));
+        await using var probe = other.CreateCommand();
+        probe.Parameters.Add("@attempt", SqlDbType.UniqueIdentifier).Value = attempt.AttemptId;
+        probe.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
+        probe.CommandText = "SELECT COUNT(*) FROM dbo.OperationalMetricVerificationAttempt WHERE AttemptId=@attempt;";
+        Assert.Equal(0, (int)(await probe.ExecuteScalarAsync())!);
+
+        // The same result verified independently cannot be retroactively credited to the request.
+        await new SqlServerHistoricalVerificationAttemptStore(fixture.ConnectionString).RecordAsync(attempt);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            SqlServerHistoricalVerificationAttemptStore.RecordOnConnectionAsync(other, attempt, claim, default));
+        probe.CommandText = "SELECT COUNT(*) FROM dbo.HistoricalVerificationRequestAttempt WHERE RequestId=@id;";
+        Assert.Equal(0, (int)(await probe.ExecuteScalarAsync())!);
+        probe.Parameters.Add("@wrong", SqlDbType.Binary, 32).Value =
+            Convert.FromHexString(targets[1].Publication.ResultId!);
+        probe.CommandText = """
+            INSERT dbo.HistoricalVerificationRequestAttempt (RequestId, ResultId, ClaimNumber, AttemptId)
+            VALUES (@id, @wrong, 1, @attempt);
+            """;
+        Assert.Equal(51026, (await Assert.ThrowsAsync<SqlException>(() => probe.ExecuteNonQueryAsync())).Number);
+    }
+
+    [Fact]
+    public async Task InFlightAttemptRemainsBoundToOriginatingClaimDuringCancellation()
+    {
+        var (actor, targets) = await SeedAsync();
+        var id = Guid.NewGuid();
+        var at = DateTimeOffset.UtcNow;
+        var submissions = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        Assert.True(await submissions.SubmitAsync([
+            new(id, actor, at, HistoricalVerificationRequestMode.Reverify, targets)]));
+        var lifecycle = new SqlServerHistoricalVerificationLifecycle(fixture.ConnectionString);
+        // Hold the same non-pooled owner session across the simulated verification and cancellation.
+        var settings = new SqlConnectionStringBuilder(fixture.ConnectionString) { Pooling = false, ConnectRetryCount = 0 };
+        await using var connection = new SqlConnection(settings.ConnectionString);
+        await connection.OpenAsync();
+        await using var probe = connection.CreateCommand();
+        probe.Parameters.Add("@resource", SqlDbType.NVarChar, 255).Value =
+            SqlServerHistoricalVerificationLifecycle.Resource(id);
+        probe.CommandText = """
+            DECLARE @rc int;
+            EXEC @rc=sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive',
+                @LockOwner='Session', @LockTimeout=5000, @DbPrincipal='public';
+            SELECT @rc;
+            """;
+        Assert.InRange((int)(await probe.ExecuteScalarAsync())!, 0, 1);
+        probe.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
+        probe.CommandText = """
+            INSERT dbo.HistoricalVerificationLifecycle (RequestId, EventNumber, ExecutionState, RecordedAtUtc)
+            VALUES (@id, 1, 1, SYSUTCDATETIME());
+            """;
+        await probe.ExecuteNonQueryAsync();
+        Assert.Equal(VerificationExecutionState.CancellationRequested, (await lifecycle.CancelAsync(id, actor)).State);
+        var claim = new VerificationRequestClaim(id, 1);
+        var attempt = new HistoricalVerificationAttempt(Guid.NewGuid(), targets[0], at, DateTimeOffset.UtcNow,
+            HistoricalVerificationOutcome.IntegrityDiscrepancy);
+        await SqlServerHistoricalVerificationAttemptStore.RecordOnConnectionAsync(connection, attempt, claim, default);
+        await SqlServerHistoricalVerificationAttemptStore.RecordOnConnectionAsync(connection, attempt, claim, default);
+        probe.CommandText = "SELECT ClaimNumber FROM dbo.HistoricalVerificationRequestAttempt WHERE RequestId=@id;";
+        Assert.Equal(1, (int)(await probe.ExecuteScalarAsync())!);
+        probe.CommandText = "DELETE dbo.HistoricalVerificationRequestAttempt WHERE RequestId=@id;";
+        Assert.Equal(51025, (await Assert.ThrowsAsync<SqlException>(() => probe.ExecuteNonQueryAsync())).Number);
+        Assert.Equal(HistoricalVerificationStatus.Invalid,
+            await new SqlServerHistoricalVerificationAttemptStore(fixture.ConnectionString).ReadStatusAsync(targets[0]));
+    }
+
+    [Fact]
     public async Task LostSessionDuringCleanupPreservesOriginalCancellation()
     {
         var (actor, targets) = await SeedAsync();
@@ -57,7 +141,7 @@ public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlCon
         var executor = new SqlServerHistoricalVerificationExecutor(fixture.ConnectionString);
         var cancellation = new OperationCanceledException(new CancellationToken(true));
         var error = await Assert.ThrowsAsync<OperationCanceledException>(() =>
-            executor.ExecuteRequestedAsync(batch, owner, async _ =>
+            executor.ExecuteRequestedAsync(batch, owner, 1, async _ =>
             {
                 await owner.CloseAsync();
                 throw cancellation;
@@ -87,10 +171,18 @@ public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlCon
         var first = await owner.ExecuteNextBatchAsync();
         Assert.Empty(first.Attempts);
         Assert.Equal(1, first.Selection.NextTargetOrdinal);
+        await using var audit = fixture.CreateConnection();
+        await audit.OpenAsync();
+        await using var links = audit.CreateCommand();
+        links.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
+        links.CommandText = "SELECT COUNT(*) FROM dbo.HistoricalVerificationRequestAttempt WHERE RequestId=@id;";
+        Assert.Equal(0, (int)(await links.ExecuteScalarAsync())!);
         Assert.Equal(HistoricalVerificationStatus.Pending, await attempts.ReadStatusAsync(targets[0]));
         var second = await owner.ExecuteNextBatchAsync();
         Assert.Null(second.Selection.NextTargetOrdinal);
         var attempt = Assert.Single(second.Attempts);
+        links.CommandText = "SELECT AttemptId FROM dbo.HistoricalVerificationRequestAttempt WHERE RequestId=@id;";
+        Assert.Equal(attempt.AttemptId, (Guid)(await links.ExecuteScalarAsync())!);
         Assert.Equal(targets[0], attempt.Identity);
         Assert.Equal(HistoricalVerificationOutcome.Verified, attempt.Outcome);
         Assert.Equal(HistoricalVerificationStatus.Verified, await attempts.ReadStatusAsync(targets[0]));
@@ -133,9 +225,11 @@ public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlCon
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT COUNT_BIG(*) FROM dbo.OperationalMetricVerificationAttempt
-            WHERE AttemptId IN (@first, @second);
+            SELECT COUNT_BIG(*) FROM dbo.OperationalMetricVerificationAttempt a
+            JOIN dbo.HistoricalVerificationRequestAttempt l ON a.AttemptId=l.AttemptId AND a.ResultId=l.ResultId
+            WHERE a.AttemptId IN (@first, @second) AND l.RequestId=@request AND l.ClaimNumber=1;
             """;
+        command.Parameters.Add("@request", SqlDbType.UniqueIdentifier).Value = id;
         command.Parameters.Add("@first", SqlDbType.UniqueIdentifier).Value = result.Attempts[0].AttemptId;
         command.Parameters.Add("@second", SqlDbType.UniqueIdentifier).Value = result.Attempts[1].AttemptId;
         Assert.Equal(2L, (long)(await command.ExecuteScalarAsync())!);

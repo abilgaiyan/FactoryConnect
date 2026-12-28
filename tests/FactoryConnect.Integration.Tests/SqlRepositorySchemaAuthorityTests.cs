@@ -26,6 +26,7 @@ public sealed class SqlRepositorySchemaAuthorityTests
         "DerivedOeeAssessment",
         "HistoricalVerificationLifecycle",
         "HistoricalVerificationRequest",
+        "HistoricalVerificationRequestAttempt",
         "HistoricalVerificationTarget",
         "LocalUser",
         "MachineActivityPeriodHistory",

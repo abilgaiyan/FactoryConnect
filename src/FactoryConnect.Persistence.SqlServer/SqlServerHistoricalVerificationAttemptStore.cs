@@ -5,6 +5,8 @@ using Microsoft.Data.SqlClient;
 
 namespace FactoryConnect.Persistence.SqlServer;
 
+internal readonly record struct VerificationRequestClaim(Guid RequestId, int Number);
+
 public sealed class SqlServerHistoricalVerificationAttemptStore(string connectionString)
     : IHistoricalVerificationAttemptStore
 {
@@ -16,8 +18,12 @@ public sealed class SqlServerHistoricalVerificationAttemptStore(string connectio
         await RecordOnConnectionAsync(connection, attempt, cancellationToken);
     }
 
+    internal static Task RecordOnConnectionAsync(SqlConnection connection,
+        HistoricalVerificationAttempt attempt, CancellationToken cancellationToken) =>
+        RecordOnConnectionAsync(connection, attempt, null, cancellationToken);
+
     internal static async Task RecordOnConnectionAsync(SqlConnection connection,
-        HistoricalVerificationAttempt attempt, CancellationToken cancellationToken)
+        HistoricalVerificationAttempt attempt, VerificationRequestClaim? claim, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(attempt);
         cancellationToken.ThrowIfCancellationRequested();
@@ -63,8 +69,50 @@ public sealed class SqlServerHistoricalVerificationAttemptStore(string connectio
             if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
                 throw new InvalidOperationException("Verification attempt was not inserted.");
         }
+        if (claim is { } request)
+            await BindRequestAsync(connection, transaction, request, attempt.AttemptId, resultId, exists, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    private static async Task BindRequestAsync(SqlConnection connection, SqlTransaction transaction,
+        VerificationRequestClaim claim, Guid attemptId, byte[] resultId, bool exists, CancellationToken token)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.Add("@attempt", SqlDbType.UniqueIdentifier).Value = attemptId;
+        command.Parameters.Add("@request", SqlDbType.UniqueIdentifier).Value = claim.RequestId;
+        command.Parameters.Add("@claim", SqlDbType.Int).Value = claim.Number;
+        command.Parameters.Add("@result", SqlDbType.Binary, 32).Value = resultId;
+        if (exists)
+        {
+            // An idempotent retry can only confirm a link. Never adopt a prior attempt.
+            command.CommandText = """
+                SELECT COUNT(*) FROM dbo.HistoricalVerificationRequestAttempt
+                WHERE AttemptId=@attempt AND RequestId=@request AND ResultId=@result AND ClaimNumber=@claim;
+                """;
+            if ((int)(await command.ExecuteScalarAsync(token))! != 1)
+                throw new InvalidOperationException("Existing attempt does not belong to this request claim.");
+            return;
+        }
+
+        // Retain the outcome of work already in flight when cancellation was recorded.
+        // A terminal state, a replacement claim or a lost session cannot publish progress.
+        command.Parameters.Add("@resource", SqlDbType.NVarChar, 255).Value =
+            SqlServerHistoricalVerificationLifecycle.Resource(claim.RequestId);
+        command.CommandText = """
+            INSERT dbo.HistoricalVerificationRequestAttempt (RequestId, ResultId, ClaimNumber, AttemptId)
+            SELECT @request, @result, @claim, @attempt
+            FROM (SELECT TOP (1) EventNumber, ExecutionState
+                  FROM dbo.HistoricalVerificationLifecycle
+                  WHERE RequestId=@request ORDER BY EventNumber DESC) latest
+            WHERE APPLOCK_MODE('public', @resource, 'Session')='Exclusive'
+              AND ((latest.EventNumber=@claim AND latest.ExecutionState=1)
+                OR (latest.EventNumber-1=@claim AND latest.ExecutionState=2));
+            SELECT @@ROWCOUNT;
+            """;
+        if ((int)(await command.ExecuteScalarAsync(token))! != 1)
+            throw new InvalidOperationException("Request ownership lost while recording verification progress.");
     }
 
     public async Task<HistoricalVerificationStatus> ReadStatusAsync(HistoricalVerificationIdentity identity,

@@ -41,7 +41,7 @@ internal sealed class SqlServerHistoricalVerificationLifecycle(string connection
         return await ApplyAsync(connection, requestId, ActionKind.Cancel, actor, token);
     }
 
-    private static string Resource(Guid requestId) => $"FactoryConnect:VerificationRequest:{requestId:N}";
+    internal static string Resource(Guid requestId) => $"FactoryConnect:VerificationRequest:{requestId:N}";
 
     // Only the owner session can finish. Closing a session before finishing leaves the
     // last event durable and permits a subsequent claim without a wall-clock lease.
@@ -107,7 +107,7 @@ internal sealed class SqlServerHistoricalVerificationLifecycle(string connection
                     throw new InvalidOperationException("Explicit verification recovery requires durable request progress.");
                 _nextOrdinal = null;
                 var attempts = await new SqlServerHistoricalVerificationExecutor(source)
-                    .ExecuteRequestedAsync(selection.Batch, connection, EnsureRunningAsync, token);
+                    .ExecuteRequestedAsync(selection.Batch, connection, claimNumber, EnsureRunningAsync, token);
                 _nextOrdinal = selection.NextTargetOrdinal;
                 return new VerificationBatchExecution(selection, attempts);
             }
