@@ -1,15 +1,21 @@
-import { candidates } from "../application/verification-candidates.ts";
+import { candidates, exactVerificationStatus } from "../application/verification-candidates.ts";
 import { useEffect, useRef, useState } from "react";
 import type { ReportingClient } from "../api/reporting/index.ts";
 import type { DashboardRuntimeSource } from "../application/runtime-configuration.ts";
 import { queryAuthoritativeProductionDay, type AuthoritativeProductionDayResult } from "../application/production-day-reporting.ts";
 import { prepareVerification, readVerificationProgress, cancelVerification, VerificationRequestError,
-  type VerificationMode, type VerificationProgress } from "../api/verification-requests.ts";
+  type VerificationMode, type VerificationProgress, type VerificationOutcome } from "../api/verification-requests.ts";
 
 type Item = AuthoritativeProductionDayResult["items"][number];
 type Action = ReturnType<typeof prepareVerification>;
 const labels = { Queued: "Queued", Running: "Running", CancellationRequested: "Cancellation requested",
   Cancelled: "Cancelled", Completed: "Completed", Failed: "Failed" };
+const outcomeLabels: Record<VerificationOutcome, string> = {
+  Verified: "Verified", IntegrityDiscrepancy: "Integrity discrepancy",
+  MissingHistoricalAuthority: "Missing historical authority", UnsupportedCodec: "Unsupported codec",
+  OperationalFailure: "Operational failure", Cancelled: "Cancelled"
+};
+type ResultStatus = "Pending" | "Verified" | "Invalid" | "unavailable" | "error";
 
 export default function VerificationControls({ sources, client }: {
   sources: readonly DashboardRuntimeSource[]; client: ReportingClient;
@@ -23,6 +29,7 @@ export default function VerificationControls({ sources, client }: {
   const [sent, setSent] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [progress, setProgress] = useState<VerificationProgress>();
+  const [resultStatus, setResultStatus] = useState<ResultStatus>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const session = useRef<AbortController | null>(null);
@@ -39,7 +46,7 @@ export default function VerificationControls({ sources, client }: {
 
   function clearSelection() {
     setItems(null); setIndex(""); setMode("PendingOnly"); setError("");
-    setAction(undefined); setSent(false); setAccepted(false); setProgress(undefined);
+    setAction(undefined); setSent(false); setAccepted(false); setProgress(undefined); setResultStatus(undefined);
   }
 
   async function run(work: (signal: AbortSignal) => Promise<void>, message: string) {
@@ -74,6 +81,28 @@ export default function VerificationControls({ sources, client }: {
     } catch { setError("Cannot prepare this result. Check the result identity and secure browser connection."); }
   }
 
+  async function refreshResult(signal: AbortSignal) {
+    if (!source || !selected) { setResultStatus("unavailable"); return; }
+    setResultStatus(undefined);
+    try {
+      const result = await queryAuthoritativeProductionDay(day, [source], client, { signal, shareInFlight: false });
+      if (!signal.aborted) setResultStatus(exactVerificationStatus(result.items, source, day, selected) ?? "unavailable");
+    } catch {
+      if (!signal.aborted) setResultStatus("error");
+    }
+  }
+
+  async function applyProgress(next: VerificationProgress, signal: AbortSignal) {
+    if (signal.aborted) return;
+    if (progress && (next.eventNumber < progress.eventNumber ||
+        (next.eventNumber === progress.eventNumber && (state !== next.executionState ||
+          next.attemptRecorded !== progress.attemptRecorded || next.attemptOutcome !== progress.attemptOutcome))))
+      throw new Error();
+    setAccepted(true); setProgress(next);
+    if (next.executionState === "Completed" || next.executionState === "Cancelled" || next.executionState === "Failed")
+      await refreshResult(signal);
+  }
+
   function submit() {
     if (!action || accepted) return;
     void run(async signal => {
@@ -82,7 +111,7 @@ export default function VerificationControls({ sources, client }: {
       if (signal.aborted) return;
       setAccepted(true);
       const next = await readVerificationProgress(action.requestId, signal);
-      if (!signal.aborted) setProgress(next);
+      await applyProgress(next, signal);
     }, "Unable to confirm progress. Check this request or retry using the same request ID.");
   }
 
@@ -90,10 +119,7 @@ export default function VerificationControls({ sources, client }: {
     if (!action || !sent || done) return;
     void run(async signal => {
       const next = await (cancel ? cancelVerification : readVerificationProgress)(action.requestId, signal);
-      if (signal.aborted) return;
-      if (progress && (next.eventNumber < progress.eventNumber ||
-          (next.eventNumber === progress.eventNumber && state !== next.executionState))) throw new Error();
-      setAccepted(true); setProgress(next);
+      await applyProgress(next, signal);
     }, "Unable to confirm the latest state. Check progress again.");
   }
 
@@ -131,12 +157,20 @@ export default function VerificationControls({ sources, client }: {
       <p>Request ID <code>{action.requestId}</code></p>
       {!sent && <p>Confirm verification of the selected {selected?.metricKey} result for {source?.displayName} on {day}.</p>}
       {sent && <p role="status">Execution · {state ? labels[state] : accepted ? "Accepted" : "Awaiting confirmation"}</p>}
-      {sent && <p>Completion describes execution only. Reload the report to check the result’s verification status.</p>}
+      {done && progress && <>
+        <p role="status">Attempt outcome · {progress.attemptOutcome ? outcomeLabels[progress.attemptOutcome] : "No linked attempt recorded"}</p>
+        {progress.executionState === "Completed" && progress.attemptRecorded === false && mode === "PendingOnly" &&
+          <p>Pending-only requests may skip results that are already resolved.</p>}
+        <p>The selection above shows the status when results were loaded. Attempt outcome and refreshed result status are independent.</p>
+        <p role="status">Refreshed result status · {resultStatus === "unavailable" ? "Exact result status unavailable in this report" :
+          resultStatus === "error" ? "Unable to refresh" : resultStatus ?? "Checking…"}</p>
+      </>}
       <div>
         {!accepted && <button type="button" disabled={busy} onClick={submit}>{sent ? "Retry submission" : "Confirm verification"}</button>}
         {sent && !done && <button type="button" disabled={busy} onClick={() => update(false)}>Check progress</button>}
         {(state === "Running" || state === "Queued") &&
           <button type="button" disabled={busy} onClick={() => update(true)}>Cancel request</button>}
+        {done && <button type="button" disabled={busy} onClick={() => void run(refreshResult, "Unable to refresh the selected result.")}>Refresh result status</button>}
         <button type="button" disabled={busy} onClick={clearSelection}>{!sent ? "Discard draft" : done ? "New selection" : "Leave tracking"}</button>
       </div>
       {sent && !done && <p>Leaving this screen stops tracking. Submitted work may continue.</p>}

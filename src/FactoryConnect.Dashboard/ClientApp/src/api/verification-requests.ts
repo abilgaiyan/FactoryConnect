@@ -2,6 +2,9 @@ const route = "/api/admin/v1/verification/requests";
 const guid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const states = ["Queued", "Running", "CancellationRequested", "Cancelled", "Completed", "Failed"] as const;
 type ExecutionState = typeof states[number];
+const outcomes = ["Verified", "IntegrityDiscrepancy", "MissingHistoricalAuthority", "UnsupportedCodec",
+  "OperationalFailure", "Cancelled"] as const;
+export type VerificationOutcome = typeof outcomes[number];
 export type VerificationMode = "PendingOnly" | "Reverify";
 export type VerificationTarget = {
   machineId: string;
@@ -13,6 +16,8 @@ export type VerificationProgress = Readonly<{
   requestId: string;
   executionState: ExecutionState;
   eventNumber: number;
+  attemptRecorded: boolean | null;
+  attemptOutcome: VerificationOutcome | null;
 }>;
 
 function id(value: string) {
@@ -83,7 +88,18 @@ async function progress(key: string, signal: AbortSignal, cancel: boolean): Prom
       eventNumber < 0 || eventNumber > 2147483647 || (executionState === "Queued") !== (eventNumber === 0) ||
       (cancel && (executionState === "Queued" || executionState === "Running")))
     throw new Error("Invalid execution state.");
-  return { requestId, executionState, eventNumber };
+  if (!("attemptRecorded" in value) || !("attemptOutcome" in value))
+    throw new Error("Missing attempt information.");
+  const attemptRecorded = value.attemptRecorded;
+  const rawOutcome = value.attemptOutcome;
+  const attemptOutcome = outcomes.find(outcome => outcome === rawOutcome);
+  const terminal = executionState === "Completed" || executionState === "Cancelled" || executionState === "Failed";
+  if ((!terminal && (attemptRecorded !== null || value.attemptOutcome !== null)) ||
+      (terminal && (typeof attemptRecorded !== "boolean" ||
+        (attemptRecorded ? !attemptOutcome : value.attemptOutcome !== null))))
+    throw new Error("Invalid attempt information.");
+  return { requestId, executionState, eventNumber, attemptRecorded: terminal ? attemptRecorded === true : null,
+    attemptOutcome: attemptOutcome ?? null };
 }
 
 export const readVerificationProgress = (key: string, signal: AbortSignal) => progress(key, signal, false);

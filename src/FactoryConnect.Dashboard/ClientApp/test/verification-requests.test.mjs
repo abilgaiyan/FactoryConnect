@@ -69,7 +69,7 @@ test("progress and bodyless cancellation preserve execution semantics", async t 
     assert.equal(options.cache, "no-store");
     assert.equal(options.redirect, "error");
     return Response.json({ requestId: machineId, executionState: cancel ? "Cancelled" : "Queued",
-      eventNumber: cancel ? 1 : 0 });
+      eventNumber: cancel ? 1 : 0, attemptRecorded: cancel ? false : null, attemptOutcome: null });
   });
   assert.equal((await readVerificationProgress(machineId, signal)).executionState, "Queued");
   cancel = true;
@@ -77,7 +77,7 @@ test("progress and bodyless cancellation preserve execution semantics", async t 
 });
 
 test("invalid progress and denied requests fail without exposing response details", async t => {
-  const base = { requestId: machineId, executionState: "Completed", eventNumber: 2 };
+  const base = { requestId: machineId, executionState: "Completed", eventNumber: 2, attemptRecorded: false, attemptOutcome: null };
   const responses = [{ executionState: "Verified" }, { eventNumber: 0 }, { eventNumber: 1.5 },
     { requestId: "other" }, { historicalVerificationStatus: "Verified" }];
   t.mock.method(globalThis, "fetch", async () => responses.length ?
@@ -98,4 +98,28 @@ test("session termination discards late receipts and blocks retries", async t =>
   await assert.rejects(action.submit(), { name: "AbortError" });
   assert.throws(() => action.submit(), { name: "AbortError" });
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("terminal request outcomes are distinct from result status and fail closed on invalid combinations", async t => {
+  const base = { requestId: machineId, executionState: "Completed", eventNumber: 2 };
+  let response;
+  t.mock.method(globalThis, "fetch", async () => Response.json(response));
+  for (const outcome of ["Verified", "IntegrityDiscrepancy", "MissingHistoricalAuthority",
+    "UnsupportedCodec", "OperationalFailure", "Cancelled"]) {
+    response = { ...base, attemptRecorded: true, attemptOutcome: outcome };
+    assert.deepEqual(await readVerificationProgress(machineId, signal), response);
+  }
+  response = { ...base, executionState: "Cancelled", attemptRecorded: true, attemptOutcome: "Verified" };
+  assert.deepEqual(await cancelVerification(machineId, signal), response);
+  response = { ...base, attemptRecorded: false, attemptOutcome: null };
+  assert.deepEqual(await readVerificationProgress(machineId, signal), response);
+  for (const change of [{ attemptRecorded: null, attemptOutcome: null },
+    { attemptRecorded: false, attemptOutcome: "Verified" }, { attemptRecorded: true, attemptOutcome: null },
+    { attemptRecorded: true, attemptOutcome: "Invalid" }, { attemptRecorded: "true", attemptOutcome: "Verified" },
+    { attemptRecorded: false }, { attemptOutcome: null }, {},
+    { executionState: "Running", attemptRecorded: true, attemptOutcome: "Verified" },
+    { executionState: "CancellationRequested", attemptRecorded: false, attemptOutcome: null }]) {
+    response = { ...base, ...change };
+    await assert.rejects(readVerificationProgress(machineId, signal));
+  }
 });
