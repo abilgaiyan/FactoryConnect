@@ -24,6 +24,24 @@ public sealed class SqlHistoricalVerificationLifecycleIntegrationTests(SqlContai
         await ConfirmOwnerReleasedAsync(id);
         await using var recovered = await _store.TryClaimAsync(id);
         Assert.NotNull(recovered);
+        var replay = await recovered.ExecuteNextBatchAsync();
+        Assert.Empty(replay.Attempts);
+        Assert.Null(replay.Selection.NextTargetOrdinal);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => recovered.ExecuteNextBatchAsync());
+        Assert.Equal(State.Completed, (await recovered.CompleteAsync()).State);
+    }
+
+    [Fact]
+    public async Task UnlinkedExplicitHistoryStillRequiresInvestigation()
+    {
+        var (id, _) = await SubmitAsync(HistoricalVerificationRequestMode.Reverify);
+        await using (var owner = await _store.TryClaimAsync(id))
+        {
+            Assert.NotNull(owner);
+        }
+        await ConfirmOwnerReleasedAsync(id);
+        await using var recovered = await _store.TryClaimAsync(id);
+        Assert.NotNull(recovered);
         await Assert.ThrowsAsync<InvalidOperationException>(() => recovered.ExecuteNextBatchAsync());
         Assert.Equal(State.Running, (await recovered.ReadAsync()).State);
     }

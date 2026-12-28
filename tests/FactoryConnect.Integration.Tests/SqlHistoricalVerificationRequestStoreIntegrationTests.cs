@@ -85,6 +85,59 @@ public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlCon
     }
 
     [Fact]
+    public async Task ReclaimedExplicitBatchRunsOnlyUnlinkedTargetsDespiteIndependentVerification()
+    {
+        var (actor, targets) = await SeedAsync();
+        var id = Guid.NewGuid();
+        var at = DateTimeOffset.UtcNow;
+        var submissions = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        Assert.True(await submissions.SubmitAsync([
+            new(id, actor, at, HistoricalVerificationRequestMode.Reverify, targets)]));
+        var lifecycle = new SqlServerHistoricalVerificationLifecycle(fixture.ConnectionString);
+        // Hold the same non-pooled owner session across the simulated interrupted verification.
+        var settings = new SqlConnectionStringBuilder(fixture.ConnectionString) { Pooling = false, ConnectRetryCount = 0 };
+        await using var connection = new SqlConnection(settings.ConnectionString);
+        await connection.OpenAsync();
+        await using var probe = connection.CreateCommand();
+        probe.Parameters.Add("@resource", SqlDbType.NVarChar, 255).Value =
+            SqlServerHistoricalVerificationLifecycle.Resource(id);
+        probe.CommandText = """
+            DECLARE @rc int;
+            EXEC @rc=sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive',
+                @LockOwner='Session', @LockTimeout=5000, @DbPrincipal='public';
+            SELECT @rc;
+            """;
+        Assert.InRange((int)(await probe.ExecuteScalarAsync())!, 0, 1);
+        probe.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
+        probe.CommandText = """
+            INSERT dbo.HistoricalVerificationLifecycle (RequestId, EventNumber, ExecutionState, RecordedAtUtc)
+            VALUES (@id, 1, 1, SYSUTCDATETIME());
+            """;
+        await probe.ExecuteNonQueryAsync();
+        var attempts = new SqlServerHistoricalVerificationAttemptStore(fixture.ConnectionString);
+        await attempts.RecordAsync(new(Guid.NewGuid(), targets[1], at, at, HistoricalVerificationOutcome.Verified));
+        var first = new HistoricalVerificationAttempt(Guid.NewGuid(), targets[0], at, at,
+            HistoricalVerificationOutcome.IntegrityDiscrepancy);
+        await SqlServerHistoricalVerificationAttemptStore.RecordOnConnectionAsync(connection, first,
+            new VerificationRequestClaim(id, 1), default);
+        probe.CommandText = """
+            DECLARE @rc int;
+            EXEC @rc=sys.sp_releaseapplock @Resource=@resource, @LockOwner='Session', @DbPrincipal='public';
+            SELECT @rc;
+            """;
+        Assert.Equal(0, (int)(await probe.ExecuteScalarAsync())!);
+        await using var recovered = await lifecycle.TryClaimAsync(id);
+        Assert.NotNull(recovered);
+        var result = await recovered.ExecuteNextBatchAsync();
+        Assert.Equal(2, result.Selection.Batch.Identities.Count);
+        Assert.Equal(targets[1], Assert.Single(result.Attempts).Identity);
+        Assert.Equal(HistoricalVerificationStatus.Invalid, await attempts.ReadStatusAsync(targets[0]));
+        probe.CommandText = "SELECT COUNT(*) FROM dbo.HistoricalVerificationRequestAttempt WHERE RequestId=@id;";
+        Assert.Equal(2, (int)(await probe.ExecuteScalarAsync())!);
+        Assert.Equal(VerificationExecutionState.Completed, (await recovered.CompleteAsync()).State);
+    }
+
+    [Fact]
     public async Task InFlightAttemptRemainsBoundToOriginatingClaimDuringCancellation()
     {
         var (actor, targets) = await SeedAsync();
@@ -233,6 +286,59 @@ public sealed class SqlHistoricalVerificationRequestStoreIntegrationTests(SqlCon
         command.Parameters.Add("@first", SqlDbType.UniqueIdentifier).Value = result.Attempts[0].AttemptId;
         command.Parameters.Add("@second", SqlDbType.UniqueIdentifier).Value = result.Attempts[1].AttemptId;
         Assert.Equal(2L, (long)(await command.ExecuteScalarAsync())!);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReclaimedRequestPreservesBatchBoundaryAndHonoursCancellation(bool cancel)
+    {
+        var (actor, targets) = await SeedAsync();
+        var id = Guid.NewGuid();
+        var at = DateTimeOffset.UtcNow;
+        var store = new SqlServerHistoricalVerificationRequestStore(fixture.ConnectionString);
+        var lifecycle = new SqlServerHistoricalVerificationLifecycle(fixture.ConnectionString);
+        Assert.True(await store.SubmitAsync([
+            new(id, actor, at, HistoricalVerificationRequestMode.Reverify, [targets[0]]),
+            new(id, actor, at, HistoricalVerificationRequestMode.Reverify, [targets[1]])]));
+        await using (var original = await lifecycle.TryClaimAsync(id))
+        {
+            Assert.NotNull(original);
+            Assert.Single((await original.ExecuteNextBatchAsync()).Attempts);
+        }
+        await using var sync = fixture.CreateConnection();
+        await sync.OpenAsync();
+        await using var transaction = sync.BeginTransaction();
+        await using var command = sync.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            DECLARE @rc int;
+            EXEC @rc=sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive',
+                @LockOwner='Transaction', @LockTimeout=5000, @DbPrincipal='public';
+            SELECT @rc;
+            """;
+        command.Parameters.Add("@resource", SqlDbType.NVarChar, 255).Value =
+            SqlServerHistoricalVerificationLifecycle.Resource(id);
+        Assert.InRange((int)(await command.ExecuteScalarAsync())!, 0, 1);
+        await transaction.RollbackAsync();
+
+        await using var recovered = await lifecycle.TryClaimAsync(id);
+        Assert.NotNull(recovered);
+        var skipped = await recovered.ExecuteNextBatchAsync();
+        Assert.Empty(skipped.Attempts);
+        Assert.Equal(1, skipped.Selection.NextTargetOrdinal);
+        if (cancel)
+        {
+            await lifecycle.CancelAsync(id, actor);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => recovered.ExecuteNextBatchAsync());
+            Assert.Equal(VerificationExecutionState.Cancelled, (await recovered.CompleteAsync()).State);
+        }
+        else
+        {
+            var last = await recovered.ExecuteNextBatchAsync();
+            Assert.Equal(targets[1], Assert.Single(last.Attempts).Identity);
+            Assert.Null(last.Selection.NextTargetOrdinal);
+        }
     }
 
     [Fact]

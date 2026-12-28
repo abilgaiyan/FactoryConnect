@@ -90,8 +90,44 @@ internal sealed class SqlServerHistoricalVerificationLifecycle(string connection
                 throw new InvalidOperationException("Verification request is no longer running under this claim.");
         }
 
-        // Advance only within this live claim. Do not infer request progress from unrelated
-        // verification attempts or silently replay a partially persisted explicit batch.
+        // Resolve the original bounded selection first. Only links from this request count
+        // as execution progress. A recorded outcome never confers verified status here.
+        private async Task<HistoricalVerificationRequestBatch?> RemainingAsync(
+            ResolvedVerificationBatch selection, CancellationToken token)
+        {
+            var batch = selection.Batch;
+            if (claimNumber == 1) return batch;
+
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT l.ResultId, l.ClaimNumber
+                FROM dbo.HistoricalVerificationTarget t
+                JOIN dbo.HistoricalVerificationRequestAttempt l
+                  ON l.RequestId=t.RequestId AND l.ResultId=t.ResultId
+                WHERE t.RequestId=@request AND t.BatchOrdinal=@batch;
+                """;
+            command.Parameters.Add("@request", SqlDbType.UniqueIdentifier).Value = requestId;
+            command.Parameters.Add("@batch", SqlDbType.Int).Value = selection.BatchOrdinal;
+            var recorded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            await using var reader = await command.ExecuteReaderAsync(token);
+            while (await reader.ReadAsync(token))
+            {
+                if (reader.GetInt32(1) >= claimNumber || !recorded.Add(Convert.ToHexString((byte[])reader[0])))
+                    throw new InvalidDataException("Ambiguous request attempt history.");
+            }
+
+            // Before migration 072 an interrupted explicit run could leave unlinked attempts.
+            // Do not silently replay an entire request with no evidence of linked execution.
+            if (selection.FirstTargetOrdinal == 0 && recorded.Count == 0 &&
+                batch.Mode == HistoricalVerificationRequestMode.Reverify)
+                throw new InvalidOperationException("Explicit recovery requires linked first-batch progress.");
+
+            var remaining = batch.Identities.Where(item => !recorded.Remove(item.Publication.ResultId!)).ToArray();
+            if (recorded.Count != 0) throw new InvalidDataException("Unexpected request attempt target.");
+            return remaining.Length == 0 ? null : new HistoricalVerificationRequestBatch(requestId,
+                batch.RequestedByUserId, batch.RequestedAtUtc, batch.Mode, remaining);
+        }
+
         public async Task<VerificationBatchExecution> ExecuteNextBatchAsync(CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
@@ -103,11 +139,19 @@ internal sealed class SqlServerHistoricalVerificationLifecycle(string connection
                 await EnsureRunningAsync(token);
                 var selection = await new SqlServerHistoricalVerificationRequestReader(source)
                     .ReadBatchAsync(requestId, first, token);
-                if (claimNumber != 1 && selection.Batch.Mode == HistoricalVerificationRequestMode.Reverify)
-                    throw new InvalidOperationException("Explicit verification recovery requires durable request progress.");
+                var remaining = await RemainingAsync(selection, token);
                 _nextOrdinal = null;
-                var attempts = await new SqlServerHistoricalVerificationExecutor(source)
-                    .ExecuteRequestedAsync(selection.Batch, connection, claimNumber, EnsureRunningAsync, token);
+                IReadOnlyList<HistoricalVerificationAttempt> attempts;
+                if (remaining is null)
+                {
+                    await EnsureRunningAsync(token);
+                    attempts = Array.Empty<HistoricalVerificationAttempt>();
+                }
+                else
+                {
+                    attempts = await new SqlServerHistoricalVerificationExecutor(source)
+                        .ExecuteRequestedAsync(remaining, connection, claimNumber, EnsureRunningAsync, token);
+                }
                 _nextOrdinal = selection.NextTargetOrdinal;
                 return new VerificationBatchExecution(selection, attempts);
             }
