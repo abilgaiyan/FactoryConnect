@@ -154,6 +154,14 @@ public sealed class SqlServerHistoricalVerificationRequestStore(string connectio
         return !exists;
     }
 
+    private static readonly object ConflictKey = new();
+
+    public static bool IsConflict(InvalidOperationException error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        return error.Data.Contains(ConflictKey);
+    }
+
     private static InvalidOperationException Conflict() =>
-        new("Verification request ID is already bound to a different or incomplete submission.");
+        new("Verification request ID is already bound to a different or incomplete submission.") { Data = { [ConflictKey] = true } };
 }

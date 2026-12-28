@@ -51,6 +51,11 @@ app.MapMethods("/api/admin/v1/permissions", administrationGetMethods, (HttpConte
     context.Response.Headers.CacheControl = "no-store";
     return gateway.ForwardAsync(context, "api/admin/v1/permissions" + context.Request.QueryString.Value, new HttpMethod(context.Request.Method));
 });
+app.MapPost("/api/admin/v1/verification/requests", (HttpContext context, ReportingGateway gateway) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return gateway.ForwardAsync(context, "api/admin/v1/verification/requests" + context.Request.QueryString.Value, HttpMethod.Post);
+});
 app.MapMethods("/api/admin/v1/verification/attempts", administrationGetMethods, (HttpContext context, ReportingGateway gateway) =>
 {
     context.Response.Headers.CacheControl = "no-store";
