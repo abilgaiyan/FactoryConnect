@@ -54,8 +54,8 @@ public static class SqlServerPersistenceServiceCollectionExtensions
                 !configurationSnapshot.Value.ReportingStatusAwareDowntime)
                 return new DowntimeReportReader(provider.GetRequiredService<IProductionDayShiftOperationalMetricReader>(), evidence);
             var snapshot = configurationSnapshot.Value;
-            if (snapshot.ReportingShadowVerification || snapshot.ReportingPublishedCandidate)
-                throw new InvalidOperationException("Status-aware downtime requires strict defaults for other reporting modes.");
+            if (snapshot.ReportingShadowVerification)
+                throw new InvalidOperationException("Status-aware downtime cannot be combined with reporting shadow verification.");
             var reader = new OperationalMetricReportReader(provider.GetRequiredService<IOperationalMetricProjectionQueryReader>(),
                 downtimeCandidates: new SqlServerDowntimePublishedCandidateReader(snapshot.ConnectionString));
             return new DowntimeReportReader(new ProductionDayShiftOperationalMetricReader(

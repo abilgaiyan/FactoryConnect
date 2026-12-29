@@ -178,24 +178,35 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         Assert.Equal(1, verifications);
     }
 
-    [Fact]
-    public async Task StatusAwareDowntimeMatchesStrictAndExposesIndependentAvailabilityStatus()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StatusAwareDowntimeMatchesStrictAndExposesIndependentAvailabilityStatus(bool publishedCandidate)
     {
         var (query, roster) = await CreateCombinedDowntimeSelectionAsync(false);
         var source = Assert.Single(query.Sources);
         var strictMetricReader = new OperationalMetricReportReader(Reader);
         var candidateReader = new SqlServerDowntimePublishedCandidateReader(fixture.ConnectionString);
-        var fastMetricReader = new OperationalMetricReportReader(Reader, downtimeCandidates: candidateReader);
         var evidence = new SqlServerHistoricalShiftDowntimeReader(fixture.ConnectionString,
             new AvailabilityLossEvidenceReader(strictMetricReader));
         var strict = new DowntimeReportReader(new ProductionDayShiftOperationalMetricReader(roster, strictMetricReader), evidence);
-        var fast = new DowntimeReportReader(new ProductionDayShiftOperationalMetricReader(roster, fastMetricReader), evidence);
+        using var provider = HistoricalProductionCompositionTests.CreateReportingProvider(
+            fixture.ConnectionString, publishedCandidate, true, false);
+        var fast = provider.GetRequiredService<DowntimeReportReader>();
+        var shiftReader = provider.GetRequiredService<IProductionDayShiftOperationalMetricQueryReader>();
+        var shiftQuery = new ProductionDayShiftOperationalMetricPageQuery(
+            new ProductionDayShiftOperationalMetricQuery(query.Sources, query.ContextKey,
+                new OperationalMetricDefinitionSelection([BuiltInOperationalMetricDefinitions.AvailabilityId])),
+            new ReportingPageRequest(20));
+        var strictPage = await new ProductionDayShiftOperationalMetricQueryReader(
+            new ProductionDayShiftOperationalMetricReader(roster, strictMetricReader)).ReadAsync(shiftQuery, default);
         var expected = Assert.Single(await strict.ReadAsync(query, DowntimeReportLevel.Machine, default));
         Assert.Null(expected.AvailabilityVerification);
         Assert.Equal(2, expected.ExpectedOccurrences);
         using var activity = new System.Diagnostics.Activity("status-aware-downtime-test")
             .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
         var reconstruction = 0;
+        var publishedReads = 0;
         using var listener = new System.Diagnostics.ActivityListener
         {
             ShouldListenTo = spanSource => spanSource.Name == "FactoryConnect.Reporting",
@@ -203,8 +214,11 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
                 System.Diagnostics.ActivitySamplingResult.AllData,
             ActivityStarted = span =>
             {
-                if (span.TraceId == activity.TraceId && span.OperationName == "containment.publication.verify")
+                if (span.TraceId != activity.TraceId) return;
+                if (span.OperationName == "containment.publication.verify")
                     Interlocked.Increment(ref reconstruction);
+                if (span.OperationName == "reporting.shift.candidate.summaries")
+                    Interlocked.Increment(ref publishedReads);
             }
         };
         System.Diagnostics.ActivitySource.AddActivityListener(listener);
@@ -212,6 +226,28 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         Assert.Equal(expected, pending with { AvailabilityVerification = null });
         Assert.Equal(new DowntimeAvailabilityVerification(0, 1, 0, 0, 1), pending.AvailabilityVerification);
         Assert.Equal(0, reconstruction);
+
+        if (publishedCandidate)
+        {
+            var page = await shiftReader.ReadAsync(shiftQuery, default);
+            Assert.Equal(strictPage.Items.Count, page.Items.Count);
+            Assert.Equal(strictPage.ContinuationToken, page.ContinuationToken);
+            for (var index = 0; index < strictPage.Items.Count; index++)
+            {
+                var before = strictPage.Items[index];
+                var after = page.Items[index];
+                Assert.Equal(before.Source, after.Source);
+                Assert.Equal(before.ProductionDayId, after.ProductionDayId);
+                Assert.Equal(before.ProductionLineId, after.ProductionLineId);
+                Assert.Equal(before.ShiftOccurrenceId, after.ShiftOccurrenceId);
+                Assert.Equal(before.ContextKey, after.ContextKey);
+                Assert.Equal(before.SourceRevision, after.SourceRevision);
+                Assert.Equal(before.Metrics.ToArray(), after.Metrics.ToArray());
+            }
+            Assert.Single(page.Items, row => row.Metrics.Count == 0);
+            Assert.Equal(1, publishedReads);
+            Assert.Equal(0, reconstruction);
+        }
 
         var machineRoster = await roster.ReadAsync(source.Source.MachineId, source.ProductionDayId, default);
         Assert.NotNull(machineRoster);
@@ -240,6 +276,13 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         Assert.Null(invalid.Metrics);
         Assert.Equal(new DowntimeAvailabilityVerification(0, 0, 0, 1, 1), invalid.AvailabilityVerification);
         Assert.Equal(0, reconstruction);
+
+        if (publishedCandidate)
+        {
+            await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() =>
+                shiftReader.ReadAsync(shiftQuery, default).AsTask());
+            Assert.Equal(0, reconstruction);
+        }
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
