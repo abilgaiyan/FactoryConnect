@@ -249,7 +249,7 @@ app.MapMethods("/api/supervisor/v1/machines/{machineId:guid}/entries",
     SupervisorEntryMethods, async (HttpContext context, IConfiguration configuration,
         ReportingGateway gateway, Guid machineId) =>
 {
-    if (!configuration.GetValue<bool>("SupervisorLocalEntry:EnableGateway") ||
+    if (!SupervisorLocalGatewayConfiguration.IsEnabled(configuration, "SupervisorLocalEntry") ||
         !SupervisorOperationalDashboardAccess.Allows(context, configuration))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -268,7 +268,7 @@ app.MapMethods("/api/supervisor/v1/machines/{machineId:guid}/shift-targets",
     SupervisorEntryMethods, async (HttpContext context, IConfiguration configuration,
         ReportingGateway gateway, Guid machineId) =>
 {
-    if (!configuration.GetValue<bool>("SupervisorLocalShiftTarget:EnableGateway") ||
+    if (!SupervisorLocalGatewayConfiguration.IsEnabled(configuration, "SupervisorLocalShiftTarget") ||
         !SupervisorOperationalDashboardAccess.Allows(context, configuration))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -287,7 +287,7 @@ app.MapMethods("/api/supervisor/v1/machines/{machineId:guid}/ideal-cycles",
     SupervisorEntryMethods, async (HttpContext context, IConfiguration configuration,
         ReportingGateway gateway, Guid machineId) =>
 {
-    if (!configuration.GetValue<bool>("SupervisorLocalShiftIdealCycle:EnableGateway") ||
+    if (!SupervisorLocalGatewayConfiguration.IsEnabled(configuration, "SupervisorLocalShiftIdealCycle") ||
         !SupervisorOperationalDashboardAccess.Allows(context, configuration))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -364,7 +364,7 @@ foreach (var route in supervisorReviewWritePaths)
 }
 
 static bool AllowsSupervisorLocalGateway(HttpContext context, IConfiguration configuration) =>
-    configuration.GetValue<bool>("SupervisorLocalEntry:EnableGateway") &&
+    SupervisorLocalGatewayConfiguration.IsEnabled(configuration, "SupervisorLocalEntry") &&
     SupervisorOperationalDashboardAccess.Allows(context, configuration);
 
 // Read only the two explicit downtime reason collections.
@@ -372,7 +372,7 @@ foreach (var reasonPath in new[] { "/api/supervisor/v1/downtime-reasons", "/api/
 {
     app.MapGet(reasonPath, async (HttpContext context, IConfiguration configuration, ReportingGateway gateway) =>
     {
-        if (!configuration.GetValue<bool>("SupervisorLocalDowntimeReasons:EnableGateway") ||
+        if (!SupervisorLocalGatewayConfiguration.IsEnabled(configuration, "SupervisorLocalDowntimeReasons") ||
             !SupervisorOperationalDashboardAccess.Allows(context, configuration))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -395,7 +395,7 @@ app.MapMethods("/api/supervisor/v1/downtime-reasons/{reasonCode}",
     [HttpMethods.Put], async (HttpContext context, IConfiguration configuration,
         ReportingGateway gateway, string reasonCode) =>
 {
-    if (!configuration.GetValue<bool>("SupervisorLocalDowntimeReasons:EnableGateway") ||
+    if (!SupervisorLocalGatewayConfiguration.IsEnabled(configuration, "SupervisorLocalDowntimeReasons") ||
         !SupervisorOperationalDashboardAccess.Allows(context, configuration))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;

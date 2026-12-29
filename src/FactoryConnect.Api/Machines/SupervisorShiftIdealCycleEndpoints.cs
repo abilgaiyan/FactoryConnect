@@ -58,10 +58,10 @@ public static class SupervisorShiftIdealCycleEndpoints
         HttpContext context, IConfiguration configuration, TimeProvider clock, CancellationToken cancellationToken)
     {
         if (!SupervisorOperationalAccess.Allows(context, configuration) ||
-            !configuration.GetValue<bool>("SupervisorLocalCycleReview:EnableWrites"))
+            !SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalCycleReview"))
             return Results.Problem(statusCode: 403, title: "Local cycle review writes disabled");
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var connectionString = configuration["SupervisorLocalCycleReview:WriteConnectionString"];
+        var connectionString = SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalCycleReview");
         if (string.IsNullOrWhiteSpace(actor) || actor.Length > 200 || string.IsNullOrWhiteSpace(connectionString))
             return Results.Problem(statusCode: 503, title: "Local cycle review writer not configured");
         if (request.IsAccepted is null || request.ReviewId == Guid.Empty || request.CycleRevisionId == Guid.Empty ||
@@ -124,10 +124,10 @@ public static class SupervisorShiftIdealCycleEndpoints
         CancellationToken cancellationToken)
     {
         if (!SupervisorOperationalAccess.Allows(context, configuration) ||
-            !configuration.GetValue<bool>("SupervisorLocalShiftIdealCycle:EnableWrites"))
+            !SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalShiftIdealCycle"))
             return Results.Problem(statusCode: 403, title: "Local ideal cycle writes disabled");
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var connectionString = configuration["SupervisorLocalShiftIdealCycle:WriteConnectionString"];
+        var connectionString = SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalShiftIdealCycle");
         if (string.IsNullOrWhiteSpace(actor) || actor.Length > 200 ||
             string.IsNullOrWhiteSpace(connectionString))
             return Results.Problem(statusCode: 503, title: "Local ideal cycle writer not configured");

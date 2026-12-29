@@ -112,3 +112,52 @@ identities, connection strings, device bindings, schedules or authorization
 configuration. Existing installations need not change their timing settings.
 This change does not consolidate the independent SQL/runtime identities or
 switch the production deployment contract to SQL-discovered inventory.
+
+## Standard supervisor activation profile
+
+Use the configuration generator from the **same release** as the API and Dashboard
+being activated. The standard profile now needs only the following supervisor
+settings (in addition to the existing explicit commissioning reader settings):
+
+API production configuration:
+
+```json
+{
+  "SupervisorLocal": {
+    "EnableWrites": true,
+    "WriteConnectionString": "<explicit supervisor SQL writer connection>"
+  }
+}
+```
+
+Dashboard production configuration:
+
+```json
+{
+  "SupervisorLocal": {
+    "EnableGateway": true
+  }
+}
+```
+
+These are configuration excerpts, not replacement files. Do not commit credentials.
+The explicit candidate generator writes these shared settings instead of eight
+repeated API writer pairs and four Dashboard flags. It preserves unrelated settings;
+backup, validation and explicit activation are still required. Existing configurations
+remain valid and do not have to be changed. Generate consolidated candidates only
+after upgrading both applications; a rollback to an older release must also restore
+its compatible configuration.
+
+The API profile covers entry, shift targets, shift ideal cycles, cycle review,
+review, revision, downtime and downtime reasons. A legacy feature section containing
+either writer setting overrides the shared pair as a unit; absent or blank legacy
+credentials never fall back to the shared writer. Dashboard feature flags override
+the shared gateway flag individually. Missing profiles do not activate anything.
+The candidate generator explicitly normalizes these legacy settings to the standard
+profile; it is not a passive migration of custom per-feature policies.
+
+Commissioning, authenticated role and machine permissions, SQL permissions, loopback
+and explicit LAN transport requirements are unchanged. Part/operation masters,
+authoritative production, publication, qualification, CNC diagnostics and independent
+verification retain their separate controls. Development can continue using
+individual feature switches for isolated qualification.

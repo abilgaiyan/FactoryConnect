@@ -34,16 +34,28 @@ function Test-Setting($Config,[string]$Component,[string]$Path,[bool]$Flag) {
     }
     $checks.Add([pscustomobject]@{Component=$Component;Setting=$Path;Configured=[bool]$ready})
 }
+function Resolve-SupervisorSection($Config,[string]$Section,[string[]]$Keys) {
+    $property = $Config.PSObject.Properties[$Section]
+    if ($null -ne $property) {
+        if ($property.Value -isnot [pscustomobject]) { return $Section }
+        foreach ($key in $Keys) {
+            if ($null -ne $property.Value.PSObject.Properties[$key]) { return $Section }
+        }
+    }
+    return 'SupervisorLocal'
+}
 $api = Read-Config 'api'
 $dashboard = Read-Config 'dashboard'
 Test-Setting $api 'API' 'Commissioning:Enabled' $true
 Test-Setting $api 'API' 'Commissioning:ReadOnlyConnectionString' $false
 foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','CycleReview','Review','Revision','Downtime','DowntimeReasons')) {
-    Test-Setting $api 'API' "SupervisorLocal${feature}:EnableWrites" $true
-    Test-Setting $api 'API' "SupervisorLocal${feature}:WriteConnectionString" $false
+    $section = Resolve-SupervisorSection $api "SupervisorLocal${feature}" @('EnableWrites','WriteConnectionString')
+    Test-Setting $api 'API' "${section}:EnableWrites" $true
+    Test-Setting $api 'API' "${section}:WriteConnectionString" $false
 }
 foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','DowntimeReasons')) {
-    Test-Setting $dashboard 'Dashboard' "SupervisorLocal${feature}:EnableGateway" $true
+    $section = Resolve-SupervisorSection $dashboard "SupervisorLocal${feature}" @('EnableGateway')
+    Test-Setting $dashboard 'Dashboard' "${section}:EnableGateway" $true
 }
 if ($RequireLanAccess) {
     foreach ($feature in @('Part','Operation')) {

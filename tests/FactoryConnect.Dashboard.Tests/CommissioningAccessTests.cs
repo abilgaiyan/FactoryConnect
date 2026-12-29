@@ -43,4 +43,19 @@ public sealed class CommissioningAccessTests
         Assert.Equal(IPAddress.IsLoopback(IPAddress.Parse(ip)) && !forwarded,
             CommissioningDashboardAccess.Allows(context, configuration));
     }
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("true", null, true)]
+    [InlineData("true", "false", false)]
+    [InlineData("false", "true", true)]
+    [InlineData(null, "true", true)]
+    public void StandardGatewayPreservesExplicitFeatureOverrides(string? shared, string? feature, bool expected)
+    {
+        var values = new Dictionary<string, string?>();
+        if (shared is not null) values["SupervisorLocal:EnableGateway"] = shared;
+        if (feature is not null) values["SupervisorLocalEntry:EnableGateway"] = feature;
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        Assert.Equal(expected, SupervisorLocalGatewayConfiguration.IsEnabled(configuration, "SupervisorLocalEntry"));
+    }
 }

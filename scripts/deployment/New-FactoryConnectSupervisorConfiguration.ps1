@@ -46,12 +46,23 @@ $api = Get-Content -Raw -LiteralPath (Join-Path $root 'config/api.production.jso
 $dashboard = Get-Content -Raw -LiteralPath (Join-Path $root 'config/dashboard.production.json') | ConvertFrom-Json
 Set-SectionValue $api 'Commissioning' 'Enabled' $true
 Set-SectionValue $api 'Commissioning' 'ReadOnlyConnectionString' $ReadOnlyConnectionString
+# An explicit standard activation replaces the same gates previously set individually.
+# Preserve unrelated fields in legacy sections, but do not duplicate writer credentials.
+function Remove-SectionValues($Config,[string]$Section,[string[]]$Keys) {
+    $property = $Config.PSObject.Properties[$Section]
+    if ($null -eq $property) { return }
+    if ($property.Value -isnot [pscustomobject]) { throw "Invalid configuration section: $Section" }
+    foreach ($key in $Keys) { $property.Value.PSObject.Properties.Remove($key) }
+    if (@($property.Value.PSObject.Properties).Count -eq 0) { $Config.PSObject.Properties.Remove($Section) }
+}
+Set-SectionValue $api 'SupervisorLocal' 'EnableWrites' $true
+Set-SectionValue $api 'SupervisorLocal' 'WriteConnectionString' $WriteConnectionString
+Set-SectionValue $dashboard 'SupervisorLocal' 'EnableGateway' $true
 foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','CycleReview','Review','Revision','Downtime','DowntimeReasons')) {
-    Set-SectionValue $api "SupervisorLocal$feature" 'EnableWrites' $true
-    Set-SectionValue $api "SupervisorLocal$feature" 'WriteConnectionString' $WriteConnectionString
+    Remove-SectionValues $api "SupervisorLocal$feature" @('EnableWrites','WriteConnectionString')
 }
 foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','DowntimeReasons')) {
-    Set-SectionValue $dashboard "SupervisorLocal$feature" 'EnableGateway' $true
+    Remove-SectionValues $dashboard "SupervisorLocal$feature" @('EnableGateway')
 }
 if ($EnableLanAccess) {
 foreach ($feature in @('Part','Operation')) {

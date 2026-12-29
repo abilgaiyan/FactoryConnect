@@ -11,8 +11,8 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $root 'config'),$output | Out-Null
     $apiPath = Join-Path $root 'config/api.production.json'
     $dashboardPath = Join-Path $root 'config/dashboard.production.json'
-    $api = '{"MTConnect":{"Machines":[{"DeviceKey":"GG003"},{"DeviceKey":"MOXA001"}]},"Persistence":{"Provider":"SqlServer"},"LocalAuthentication":{"Fixture":"preserve"},"Commissioning":{"CapturedEdgeConfigurationPath":"fixture"},"Unrelated":{"Value":42}}'
-    $dashboard = '{"Dashboard":{"Sources":[{"ProcessorId":"fixture-processor","MachineId":"fixture-machine"}]},"Urls":"http://localhost:5081","Unrelated":{"Value":true}}'
+    $api = '{"MTConnect":{"Machines":[{"DeviceKey":"GG003"},{"DeviceKey":"MOXA001"}]},"Persistence":{"Provider":"SqlServer"},"LocalAuthentication":{"Fixture":"preserve"},"Commissioning":{"CapturedEdgeConfigurationPath":"fixture"},"SupervisorLocalEntry":{"EnableWrites":false,"WriteConnectionString":"old-writer","Unrelated":"preserve"},"Unrelated":{"Value":42}}'
+    $dashboard = '{"Dashboard":{"Sources":[{"ProcessorId":"fixture-processor","MachineId":"fixture-machine"}]},"Urls":"http://localhost:5081","SupervisorLocalEntry":{"EnableGateway":false,"Unrelated":"preserve"},"Unrelated":{"Value":true}}'
     Set-Content -LiteralPath $apiPath -Value $api
     Set-Content -LiteralPath $dashboardPath -Value $dashboard
     $apiHash = (Get-FileHash -LiteralPath $apiPath).Hash
@@ -23,12 +23,20 @@ try {
     Assert-True ($a.MTConnect.Machines.Count -eq 2 -and $a.MTConnect.Machines[1].DeviceKey -eq 'MOXA001') 'Machine configuration changed.'
     Assert-True ($a.Persistence.Provider -eq 'SqlServer' -and $a.LocalAuthentication.Fixture -eq 'preserve' -and $a.Unrelated.Value -eq 42) 'Unrelated API configuration changed.'
     Assert-True ($a.Commissioning.CapturedEdgeConfigurationPath -eq 'fixture' -and $a.Commissioning.Enabled -and $a.Commissioning.ReadOnlyConnectionString -eq 'fixture-reader') 'Commissioning settings incorrect.'
+    Assert-True ($a.SupervisorLocal.EnableWrites -and $a.SupervisorLocal.WriteConnectionString -eq 'fixture-writer') 'Missing standard writer.'
+    Assert-True ($d.SupervisorLocal.EnableGateway -eq $true) 'Missing standard gateway.'
+    Assert-True ($a.SupervisorLocalEntry.Unrelated -eq 'preserve' -and $d.SupervisorLocalEntry.Unrelated -eq 'preserve') 'Unrelated legacy fields changed.'
     foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','CycleReview','Review','Revision','Downtime','DowntimeReasons')) {
-        $section = $a."SupervisorLocal$feature"
-        Assert-True ($section.EnableWrites -and $section.WriteConnectionString -eq 'fixture-writer') "Missing writer: $feature"
+        $property = $a.PSObject.Properties["SupervisorLocal$feature"]
+        if ($null -ne $property) {
+            Assert-True ($null -eq $property.Value.PSObject.Properties['EnableWrites'] -and $null -eq $property.Value.PSObject.Properties['WriteConnectionString']) "Duplicate writer: $feature"
+        }
     }
     foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','DowntimeReasons')) {
-        Assert-True ($d."SupervisorLocal$feature".EnableGateway -eq $true) "Missing gateway: $feature"
+        $property = $d.PSObject.Properties["SupervisorLocal$feature"]
+        if ($null -ne $property) {
+            Assert-True ($null -eq $property.Value.PSObject.Properties['EnableGateway']) "Duplicate gateway: $feature"
+        }
     }
     Assert-True ($d.Dashboard.Sources[0].ProcessorId -eq 'fixture-processor' -and $d.Urls -eq 'http://localhost:5081' -and $d.Unrelated.Value) 'Dashboard configuration changed.'
     Assert-True ($null -eq $a.PSObject.Properties['SupervisorDemo']) 'Obsolete demo dependency introduced.'
@@ -52,15 +60,43 @@ try {
     $candidateDashboard = Join-Path $output 'dashboard.production.json'
     $originalApi = Get-Content -Raw -LiteralPath $candidateApi
     $originalDashboard = Get-Content -Raw -LiteralPath $candidateDashboard
-    $a.SupervisorLocalEntry.WriteConnectionString = 123
+    $a.SupervisorLocal.WriteConnectionString = 123
     $a | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $candidateApi
     Assert-Validation $output 1
     Set-Content -LiteralPath $candidateApi -Value $originalApi
-    $d.SupervisorLocalEntry.EnableGateway = $false
+    $d.SupervisorLocalEntry | Add-Member -NotePropertyName EnableGateway -NotePropertyValue $false
     $d | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $candidateDashboard
     Assert-Validation $output 1
     Set-Content -LiteralPath $candidateDashboard -Value $originalDashboard
     Assert-Validation $output 0
+    $partial = $originalApi | ConvertFrom-Json
+    $partial.SupervisorLocalEntry | Add-Member -NotePropertyName EnableWrites -NotePropertyValue $true
+    $partial | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $candidateApi
+    Assert-Validation $output 1
+    $legacyApi = $originalApi | ConvertFrom-Json
+    $legacyDashboard = $originalDashboard | ConvertFrom-Json
+    $legacyApi.PSObject.Properties.Remove('SupervisorLocal')
+    $legacyDashboard.PSObject.Properties.Remove('SupervisorLocal')
+    foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','CycleReview','Review','Revision','Downtime','DowntimeReasons')) {
+        $name = "SupervisorLocal$feature"
+        if ($null -eq $legacyApi.PSObject.Properties[$name]) {
+            $legacyApi | Add-Member -NotePropertyName $name -NotePropertyValue ([pscustomobject]@{})
+        }
+        $legacyApi.$name | Add-Member -NotePropertyName EnableWrites -NotePropertyValue $true
+        $legacyApi.$name | Add-Member -NotePropertyName WriteConnectionString -NotePropertyValue 'fixture-writer'
+    }
+    foreach ($feature in @('Entry','ShiftTarget','ShiftIdealCycle','DowntimeReasons')) {
+        $name = "SupervisorLocal$feature"
+        if ($null -eq $legacyDashboard.PSObject.Properties[$name]) {
+            $legacyDashboard | Add-Member -NotePropertyName $name -NotePropertyValue ([pscustomobject]@{})
+        }
+        $legacyDashboard.$name | Add-Member -NotePropertyName EnableGateway -NotePropertyValue $true
+    }
+    $legacyApi | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $candidateApi
+    $legacyDashboard | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $candidateDashboard
+    Assert-Validation $output 0
+    Set-Content -LiteralPath $candidateApi -Value $originalApi
+    Set-Content -LiteralPath $candidateDashboard -Value $originalDashboard
     Remove-Item -LiteralPath $candidateDashboard
     Assert-Validation $output 1
     Assert-True ((Get-FileHash -LiteralPath $apiPath).Hash -eq $apiHash -and (Get-FileHash -LiteralPath $dashboardPath).Hash -eq $dashboardHash) 'Live files modified during validation.'

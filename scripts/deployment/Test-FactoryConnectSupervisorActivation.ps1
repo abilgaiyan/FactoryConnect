@@ -13,6 +13,7 @@ if ($manifest.schemaVersion -ne 1 -or $manifest.installRoot -cne $root) { throw 
 function Remove-AllowedSettings($Config,[string]$Name) {
     $features = if ($Name -eq 'api') { @('Entry','ShiftTarget','ShiftIdealCycle','CycleReview','Review','Revision','Downtime','DowntimeReasons') } else { @('Entry','ShiftTarget','ShiftIdealCycle','DowntimeReasons') }
     $sections = @{}
+    $sections['SupervisorLocal'] = if ($Name -eq 'api') { @('EnableWrites','WriteConnectionString') } else { @('EnableGateway') }
     foreach ($feature in $features) {
         $sections["SupervisorLocal$feature"] = if ($Name -eq 'api') { @('EnableWrites','WriteConnectionString') } else { @('EnableGateway') }
     }

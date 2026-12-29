@@ -141,10 +141,10 @@ public static class SupervisorProductionEntryEndpoints
             return Results.BadRequest(new { reason = "MissingRequestProtection" });
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (!SupervisorOperationalAccess.Allows(context, configuration) ||
-            !configuration.GetValue<bool>("SupervisorLocalEntry:EnableWrites") ||
+            !SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalEntry") ||
             context.User.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(actor) || actor.Length > 200)
             return Results.Problem(statusCode: 403, title: "Local supervisor write authority required");
-        var connectionString = configuration["SupervisorLocalEntry:WriteConnectionString"];
+        var connectionString = SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalEntry");
         if (string.IsNullOrWhiteSpace(connectionString))
             return Results.Problem(statusCode: 503, title: "Local supervisor writer not configured");
         try
@@ -353,9 +353,9 @@ public static class SupervisorProductionEntryEndpoints
         CancellationToken cancellationToken)
     {
         if (!SupervisorOperationalAccess.Allows(context, configuration) ||
-            !configuration.GetValue<bool>("SupervisorLocalDowntimeReasons:EnableWrites"))
+            !SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalDowntimeReasons"))
             return Results.Problem(statusCode: 403, title: "Local downtime reason administration disabled");
-        var connectionString = configuration["SupervisorLocalDowntimeReasons:WriteConnectionString"];
+        var connectionString = SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalDowntimeReasons");
         if (string.IsNullOrWhiteSpace(connectionString))
             return Results.Problem(statusCode: 503, title: "Local downtime reason writer not configured");
         try
@@ -404,11 +404,11 @@ public static class SupervisorProductionEntryEndpoints
         // Deliberately restricted to an explicitly enabled local commissioning session.
         // This is not a factory-network or authenticated supervisor write endpoint.
         if (!SupervisorOperationalAccess.Allows(context, configuration) ||
-            !configuration.GetValue<bool>("SupervisorLocalEntry:EnableWrites"))
+            !SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalEntry"))
             return Results.Problem(statusCode: 403, title: "Local supervisor writes are disabled");
 
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var connectionString = configuration["SupervisorLocalEntry:WriteConnectionString"];
+        var connectionString = SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalEntry");
         if (string.IsNullOrWhiteSpace(actor) || actor.Length > 200 ||
             string.IsNullOrWhiteSpace(connectionString))
             return Results.Problem(statusCode: 503, title: "Local supervisor writer not configured");
@@ -681,10 +681,10 @@ public static class SupervisorProductionEntryEndpoints
         TimeProvider clock, CancellationToken cancellationToken)
     {
         if (!SupervisorOperationalAccess.Allows(context, configuration) ||
-            !configuration.GetValue<bool>("SupervisorLocalReview:EnableWrites"))
+            !SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalReview"))
             return Results.Problem(statusCode: 403, title: "Local review decisions are disabled");
         var reviewer = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var connectionString = configuration["SupervisorLocalReview:WriteConnectionString"];
+        var connectionString = SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalReview");
         if (string.IsNullOrWhiteSpace(reviewer) || reviewer.Length > 200 ||
             string.IsNullOrWhiteSpace(connectionString))
             return Results.Problem(statusCode: 503, title: "Local reviewer not configured");
@@ -767,10 +767,10 @@ public static class SupervisorProductionEntryEndpoints
         TimeProvider clock, CancellationToken cancellationToken)
     {
         if (!SupervisorOperationalAccess.Allows(context, configuration) ||
-            !configuration.GetValue<bool>("SupervisorLocalRevision:EnableWrites"))
+            !SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalRevision"))
             return Results.Problem(statusCode: 403, title: "Local correction writes are disabled");
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var connectionString = configuration["SupervisorLocalRevision:WriteConnectionString"];
+        var connectionString = SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalRevision");
         if (string.IsNullOrWhiteSpace(actor) || actor.Length > 200 ||
             string.IsNullOrWhiteSpace(connectionString))
             return Results.Problem(statusCode: 503, title: "Local correction writer not configured");
@@ -831,10 +831,10 @@ public static class SupervisorProductionEntryEndpoints
         TimeProvider clock, CancellationToken cancellationToken)
     {
         if (!SupervisorOperationalAccess.Allows(context, configuration) ||
-            !configuration.GetValue<bool>("SupervisorLocalReview:EnableWrites"))
+            !SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalReview"))
             return Results.Problem(statusCode: 403, title: "Local review decisions are disabled");
         var reviewer = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var connectionString = configuration["SupervisorLocalReview:WriteConnectionString"];
+        var connectionString = SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalReview");
         if (string.IsNullOrWhiteSpace(reviewer) || reviewer.Length > 200 ||
             string.IsNullOrWhiteSpace(connectionString))
             return Results.Problem(statusCode: 503, title: "Local reviewer not configured");
@@ -898,10 +898,10 @@ public static class SupervisorProductionEntryEndpoints
         IProductionContextActivityReader reader, CancellationToken cancellationToken)
     {
         if (!SupervisorOperationalAccess.Allows(context, configuration) ||
-            !configuration.GetValue<bool>("SupervisorLocalDowntime:EnableWrites"))
+            !SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalDowntime"))
             return Results.Problem(statusCode: 403, title: "Local downtime explanation writes disabled");
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var connectionString = configuration["SupervisorLocalDowntime:WriteConnectionString"];
+        var connectionString = SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalDowntime");
         if (string.IsNullOrWhiteSpace(actor) || actor.Length > 200 ||
             string.IsNullOrWhiteSpace(connectionString))
             return Results.Problem(statusCode: 503, title: "Local downtime writer not configured");
@@ -997,10 +997,10 @@ public static class SupervisorProductionEntryEndpoints
         CancellationToken cancellationToken)
     {
         if (!SupervisorOperationalAccess.Allows(context, configuration) ||
-            !configuration.GetValue<bool>("SupervisorLocalReview:EnableWrites"))
+            !SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalReview"))
             return Results.Problem(statusCode: 403, title: "Local downtime review writes disabled");
         var reviewer = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var connectionString = configuration["SupervisorLocalReview:WriteConnectionString"];
+        var connectionString = SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalReview");
         if (string.IsNullOrWhiteSpace(reviewer) || reviewer.Length > 200 ||
             string.IsNullOrWhiteSpace(connectionString))
             return Results.Problem(statusCode: 503, title: "Local reviewer not configured");

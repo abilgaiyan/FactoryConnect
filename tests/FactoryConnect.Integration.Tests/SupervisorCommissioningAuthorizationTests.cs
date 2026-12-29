@@ -33,19 +33,27 @@ public sealed class SupervisorCommissioningAuthorizationTests
     [InlineData("Supervisor", false, true, false, false, HttpStatusCode.Forbidden, true, "192.0.2.10")]
     [InlineData("Supervisor", true, false, false, false, HttpStatusCode.Forbidden, true, "192.0.2.10")]
     [InlineData("Supervisor", true, true, false, false, HttpStatusCode.Forbidden, true, "invalid")]
+    [InlineData("Supervisor", true, true, true, false, HttpStatusCode.ServiceUnavailable, false, null, true)]
+    [InlineData("Manager", true, true, true, false, HttpStatusCode.Forbidden, false, null, true)]
+    [InlineData(null, true, true, true, false, HttpStatusCode.Unauthorized, false, null, true)]
+    [InlineData("Supervisor", false, true, true, false, HttpStatusCode.Forbidden, false, null, true)]
+    [InlineData("Supervisor", true, false, true, false, HttpStatusCode.Forbidden, false, null, true)]
+    [InlineData("Supervisor", true, true, false, false, HttpStatusCode.Forbidden, false, null, true)]
+    [InlineData("Supervisor", true, true, true, true, HttpStatusCode.Forbidden, false, null, true)]
     public async Task EntryRequiresAuthorizedLocalCommissioning(
         string? role, bool commissioning, bool writes, bool loopback, bool forwarded,
-        HttpStatusCode expected, bool lan = false, string? trustedAddress = null)
+        HttpStatusCode expected, bool lan = false, string? trustedAddress = null, bool shared = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        var writeSection = shared ? "SupervisorLocal" : "SupervisorLocalEntry";
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Commissioning:Enabled"] = commissioning.ToString(),
             ["SupervisorOperationalAccess:EnableLanAccess"] = lan.ToString(),
             ["SupervisorOperationalAccess:TrustedDashboardAddress"] = trustedAddress,
-            ["SupervisorLocalEntry:EnableWrites"] = writes.ToString(),
-            ["SupervisorLocalEntry:WriteConnectionString"] = ""
+            [$"{writeSection}:EnableWrites"] = writes.ToString(),
+            [$"{writeSection}:WriteConnectionString"] = ""
         });
         builder.Services.AddLocalAuthentication();
         builder.Services.AddSingleton(TimeProvider.System);
@@ -85,5 +93,39 @@ public sealed class SupervisorCommissioningAuthorizationTests
         if (forwarded) request.Headers.Add("X-Forwarded-For", "192.0.2.10");
         using var response = await client.SendAsync(request);
         Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(null, null, true, "shared-writer")]
+    [InlineData("false", null, false, null)]
+    [InlineData("true", null, true, null)]
+    [InlineData("true", "", true, "")]
+    [InlineData(null, "legacy-writer", false, "legacy-writer")]
+    [InlineData("true", "legacy-writer", true, "legacy-writer")]
+    public void FeatureOverridesOwnBothWriterSettings(string? flag, string? writer,
+        bool expectedEnabled, string? expectedWriter)
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["SupervisorLocal:EnableWrites"] = "true",
+            ["SupervisorLocal:WriteConnectionString"] = "shared-writer"
+        };
+        if (flag is not null) values["SupervisorLocalEntry:EnableWrites"] = flag;
+        if (writer is not null) values["SupervisorLocalEntry:WriteConnectionString"] = writer;
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+
+        Assert.Equal(expectedEnabled, SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalEntry"));
+        Assert.Equal(expectedWriter, SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalEntry"));
+        Assert.True(SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalReview"));
+        Assert.Equal("shared-writer", SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalReview"));
+    }
+
+    [Fact]
+    public void NoWriterProfileDoesNotEnableWritesOrBorrowReportingCredentials()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Commissioning:ReadOnlyConnectionString"] = "reader" }).Build();
+        Assert.False(SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalEntry"));
+        Assert.Null(SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalEntry"));
     }
 }

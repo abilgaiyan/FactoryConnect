@@ -241,10 +241,10 @@ public static class SupervisorShiftTargetEndpoints
         CancellationToken cancellationToken)
     {
         if (!SupervisorOperationalAccess.Allows(context, configuration) ||
-            !configuration.GetValue<bool>("SupervisorLocalShiftTarget:EnableWrites"))
+            !SupervisorLocalWriteConfiguration.IsEnabled(configuration, "SupervisorLocalShiftTarget"))
             return Results.Problem(statusCode: 403, title: "Local shift target writes disabled");
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var connectionString = configuration["SupervisorLocalShiftTarget:WriteConnectionString"];
+        var connectionString = SupervisorLocalWriteConfiguration.ConnectionString(configuration, "SupervisorLocalShiftTarget");
         if (string.IsNullOrWhiteSpace(actor) || actor.Length > 200 ||
             string.IsNullOrWhiteSpace(connectionString))
             return Results.Problem(statusCode: 503, title: "Local shift target writer not configured");
