@@ -86,6 +86,13 @@ Take two samples while new observations are expected. Compare timestamps and cou
 
 ## Minimum production report configuration
 
+For the complete, current classification of required settings, optional
+defaults, commissioned SQL authorities and privileged activation, see the
+[minimum production configuration contract](minimum-production-configuration.md).
+It includes repository examples of the combined SQL-inventory profile. The
+legacy release templates and commissioning/ownership workflow remain unchanged.
+
+
 New production configuration templates no longer require three application timing
 defaults to be repeated in the site files:
 

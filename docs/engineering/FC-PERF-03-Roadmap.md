@@ -135,3 +135,29 @@ implicitly change production ownership or write authority.
 Acceptance: run the production timing defaults conformance test and existing
 deployment lifecycle regression tests. Actual default-configuration runtime
 qualification is a separate acceptance gate.
+
+
+### 03E.9E.5–8 — activation and inventory configuration
+
+Consolidated supervisor activation and accepted explicit SQL-authoritative
+API/Edge acquisition inventories and Dashboard source discovery, preserving
+legacy lists, authorization, exact reporting identities and restart barriers.
+Local acceptance for 03E.9E.8: production configuration conformance, Dashboard
+restart D01–D18 and 226 Dashboard tests passed (reported at checkpoint
+`cfc53d06`). Live acquisition and complete installed-runtime qualification have
+not been established by these tests.
+
+### 03E.9E.9 — minimum deployment configuration contract
+
+Document the classified [production configuration contract](../deployment/minimum-production-configuration.md)
+and provide the combined SQL-inventory examples, exercised by the existing
+production configuration conformance suite. Keep the static release templates
+and legacy compatibility inputs intact. The production processing list,
+qualified SQL planning/signal/quantity/context authority, roster dates and
+security/transport choices remain explicit commissioning boundaries. No new
+runtime keys, schema changes, auto-activation or production deployment.
+
+Next: qualify an isolated restored clone with the combined mode, actual source
+and report equivalence, authorization, processing/stream continuity and
+restart/recovery. Then qualify packaging and rollback before release/merge;
+complete FC-PERF-04 system qualification before production readiness.
