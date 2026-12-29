@@ -50,7 +50,7 @@ if (Test-Path -LiteralPath $settingsPath) {
             }
         }
     }
-    foreach ($name in @('SqlOeeProcessing','Dashboard','ApiOnly','DevUi','ApplyPendingMigrations','SeparateServiceWindows','EnableSupervisorEntries','EnableSupervisorAuthoritativeProduction','EnableSupervisorShiftTargets','EnableSupervisorIdealCycles','EnablePartMaster','EnableOperationMaster','EnableSupervisorReviews','EnableCncShiftPreview','EnableDowntimeReasonAdministration')) {
+    foreach ($name in @('SqlOeeProcessing','ReportingOnly','Dashboard','ApiOnly','DevUi','ApplyPendingMigrations','SeparateServiceWindows','EnableSupervisorEntries','EnableSupervisorAuthoritativeProduction','EnableSupervisorShiftTargets','EnableSupervisorIdealCycles','EnablePartMaster','EnableOperationMaster','EnableSupervisorReviews','EnableCncShiftPreview','EnableDowntimeReasonAdministration')) {
         if (-not $PSBoundParameters.ContainsKey($name)) {
             $property = $settings.PSObject.Properties[$name]
             if ($null -ne $property -and $null -ne $property.Value) {
@@ -200,13 +200,15 @@ if ($EnableSupervisorAuthoritativeProduction -and (-not $EnableSupervisorEntries
 # SQL-backed offline processing does not require a legacy machine settings file.
 if ($SqlOeeProcessing) {
     if ($ApiOnly) { throw 'SQL OEE processing cannot be combined with ApiOnly.' }
-    if (-not [string]::IsNullOrWhiteSpace($PlanningBusinessDate)) {
-        $null = [datetime]::ParseExact($PlanningBusinessDate, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+    if (-not $ReportingOnly) {
+        if (-not [string]::IsNullOrWhiteSpace($PlanningBusinessDate)) {
+            $null = [datetime]::ParseExact($PlanningBusinessDate, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+        }
+        if (-not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath)) { throw 'SQL OEE processing cannot be combined with legacy OEE settings.' }
     }
-    if (-not [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath)) { throw 'SQL OEE processing cannot be combined with legacy OEE settings.' }
 }
 # Discover the local configuration once; explicit paths remain authoritative.
-if (-not $SqlOeeProcessing -and -not $PSBoundParameters.ContainsKey('OeeProcessingSettingsPath') -and
+if (-not $ReportingOnly -and -not $SqlOeeProcessing -and -not $PSBoundParameters.ContainsKey('OeeProcessingSettingsPath') -and
     [string]::IsNullOrWhiteSpace($OeeProcessingSettingsPath) -and $EnableSupervisorAuthoritativeProduction) {
     $defaultOeeSettings = Join-Path $PSScriptRoot 'oee-processing.settings.json'
     if (Test-Path -LiteralPath $defaultOeeSettings -PathType Leaf) {
@@ -295,7 +297,7 @@ AND m.AcquisitionCommissionedAtUtc IS NOT NULL;
         $OrganizationSiteId = $sites[0]
     } finally { $siteConnection.Dispose() }
 }
-if ($SqlOeeProcessing) {
+if ($startOeeProcessing -and $SqlOeeProcessing) {
     $edgeEnvironment['Edge__OrganizationSiteId'] = $OrganizationSiteId.ToString()
 }
 # Authentication requires an explicitly provisioned local user master.

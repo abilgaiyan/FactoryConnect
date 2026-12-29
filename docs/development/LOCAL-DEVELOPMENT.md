@@ -47,3 +47,55 @@ To launch the API, Dashboard gateway, and Vite development UI together against t
 ```
 
 Open `http://127.0.0.1:5173/supervisor-preview`. The `-DevUi` switch starts a separate Vite process on loopback and proxies `/api`, `/dashboard`, and `/health` to the selected local Dashboard gateway. Use `-UiPort` to override Vite's port. `-ApiOnly` and `-DevUi` cannot be combined. The production-mode React bundle served on port 5090 still excludes the sample supervisor preview. Vite's sample workflows are not authenticated or durable and must not be used for factory operations. Ctrl+C stops the processes owned by the launcher.
+
+## Writable development: commissioned SQL reporting
+
+For a disposable, writable restored clone, copy
+`scripts/dev/development.settings.example.json` to
+`scripts/dev/development.settings.json` **only if the local file does not already
+exist**. Set the SQL instance and database to the intended clone. The example
+uses SQL-discovered machine inventory and reporting sources, with Edge stopped
+and the built Dashboard UI enabled. Default ports are 5080 and 5090; Vite is
+optional. No reporting-mode or supervisor-feature switches are needed for the
+normal configuration.
+
+```powershell
+.\scripts\dev\Start-FactoryConnectWritableDev.ps1
+```
+
+SQL mode still requires a commissioned site; the launcher resolves a unique
+commissioned site or accepts `OrganizationSiteId` when necessary. Existing
+local settings and explicit switch overrides remain supported. For an existing
+SQL-mode configuration, use `-ReportingOnly` or set the JSON boolean
+`ReportingOnly` to true to keep Edge stopped. To intentionally start retained
+evidence processing after verifying the commissioning and non-overlap
+prerequisites, use:
+
+```powershell
+.\scripts\dev\Start-FactoryConnectWritableDev.ps1 -ReportingOnly:$false
+```
+
+This assumes `SqlOeeProcessing` is true in the local settings. If SQL mode is
+not configured, specify `-SqlOeeProcessing` explicitly. SQL processing still
+rejects a legacy processing-settings path when starting Edge. For initial
+commissioning without the SQL inventory, use:
+
+```powershell
+.\scripts\dev\Start-FactoryConnectWritableDev.ps1 -ApiOnly -SqlOeeProcessing:$false -ReportingOnly
+```
+
+Clear a conflicting explicit Dashboard or DevUi selection first.
+Do not delete existing legacy files merely to run a report.
+
+**ReportingOnly is not a read-only database security boundary.** This writable
+launcher may still apply migrations (default) and exposes configured
+authenticated write features. Historical verification workers are controlled
+separately; reporting-only stops Edge, not API-hosted verification. Use the
+physically READ_ONLY launcher above for investigations requiring immutable SQL.
+
+For normal production deployment, optimized reporting is now the application
+default. Do not add `ReportingMode` or legacy reporting switches to a new
+commissioned configuration. For existing installations, review and remove
+legacy overrides deliberately as described in the performance roadmap; do not
+overwrite site-specific files, protected connection strings or commissioning
+identities. The existing deployment and migration safety checks remain in force.

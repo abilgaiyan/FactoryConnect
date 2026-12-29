@@ -104,3 +104,18 @@ Leave all four settings absent for the standard deployment.
 This configuration change does not alter calculation logic, historical
 verification authority, evidence contracts, migrations or administrator permissions.
 Default-configuration runtime qualification remains a separate acceptance gate.
+
+### 03E.9E.3 — simplify SQL reporting startup
+
+Use the minimal writable development example with explicit database identity,
+SQL source discovery and reporting-only startup. The normal application reporting
+mode and supervisor feature defaults need no repeated switches. Existing local
+settings remain supported; explicit command-line switches override the profile.
+Unused Edge-only settings do not block SQL reporting-only startup. Keep live
+acquisition disabled and require the existing commissioning/authority checks
+when intentionally starting Edge. Reporting-only is not SQL read-only and does
+not disable API verification workers. Production deployment contracts are
+unchanged; do not duplicate reporting flags in commissioned configuration.
+
+Acceptance: run the isolated writable settings conformance script, then smoke
+test the normal optimized reporting configuration on the disposable clone.
