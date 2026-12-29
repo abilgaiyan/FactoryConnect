@@ -179,9 +179,11 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task StatusAwareDowntimeMatchesStrictAndExposesIndependentAvailabilityStatus(bool publishedCandidate)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, null)]
+    [InlineData(null, null)]
+    public async Task StatusAwareDowntimeMatchesStrictAndExposesIndependentAvailabilityStatus(bool? publishedCandidate, bool? statusAwareDowntime)
     {
         var (query, roster) = await CreateCombinedDowntimeSelectionAsync(false);
         var source = Assert.Single(query.Sources);
@@ -191,7 +193,7 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
             new AvailabilityLossEvidenceReader(strictMetricReader));
         var strict = new DowntimeReportReader(new ProductionDayShiftOperationalMetricReader(roster, strictMetricReader), evidence);
         using var provider = HistoricalProductionCompositionTests.CreateReportingProvider(
-            fixture.ConnectionString, publishedCandidate, true, false);
+            fixture.ConnectionString, publishedCandidate, statusAwareDowntime, null);
         var fast = provider.GetRequiredService<DowntimeReportReader>();
         var shiftReader = provider.GetRequiredService<IProductionDayShiftOperationalMetricQueryReader>();
         var shiftQuery = new ProductionDayShiftOperationalMetricPageQuery(
@@ -227,7 +229,7 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         Assert.Equal(new DowntimeAvailabilityVerification(0, 1, 0, 0, 1), pending.AvailabilityVerification);
         Assert.Equal(0, reconstruction);
 
-        if (publishedCandidate)
+        if (publishedCandidate is not false)
         {
             var page = await shiftReader.ReadAsync(shiftQuery, default);
             Assert.Equal(strictPage.Items.Count, page.Items.Count);
@@ -247,6 +249,11 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
             Assert.Single(page.Items, row => row.Metrics.Count == 0);
             Assert.Equal(1, publishedReads);
             Assert.Equal(0, reconstruction);
+        }
+        else
+        {
+            await shiftReader.ReadAsync(shiftQuery, default);
+            Assert.Equal(0, publishedReads);
         }
 
         var machineRoster = await roster.ReadAsync(source.Source.MachineId, source.ProductionDayId, default);
@@ -277,7 +284,7 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         Assert.Equal(new DowntimeAvailabilityVerification(0, 0, 0, 1, 1), invalid.AvailabilityVerification);
         Assert.Equal(0, reconstruction);
 
-        if (publishedCandidate)
+        if (publishedCandidate is not false)
         {
             await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() =>
                 shiftReader.ReadAsync(shiftQuery, default).AsTask());

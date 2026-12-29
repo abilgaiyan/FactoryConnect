@@ -46,7 +46,7 @@ public static class SqlServerPersistenceServiceCollectionExtensions
         services.AddSingleton<IHistoricalShiftDowntimeReader>(provider => new SqlServerHistoricalShiftDowntimeReader(
             configurationSnapshot.Value.ConnectionString, provider.GetRequiredService<AvailabilityLossEvidenceReader>()));
 
-        // Opt in only for downtime. Never replace shared reporting/correction readers.
+        // Scope status-aware evidence to downtime. Never replace shared reporting/correction readers.
         services.AddSingleton<DowntimeReportReader>(provider =>
         {
             var evidence = provider.GetRequiredService<IHistoricalShiftDowntimeReader>();
@@ -216,7 +216,15 @@ public static class SqlServerPersistenceServiceCollectionExtensions
         public static SqlServerPersistenceConfigurationSnapshot Create(
             IConfiguration configuration)
         {
-            var options = new SqlServerPersistenceOptions();
+            // Normal SQL reporting uses the qualified optimized paths. Shadow-only
+            // diagnostics retain strict reads; existing incompatibility guards
+            // still reject explicit conflicting modes.
+            var shadow = configuration.GetValue<bool>(nameof(SqlServerPersistenceOptions.ReportingShadowVerification));
+            var options = new SqlServerPersistenceOptions
+            {
+                ReportingPublishedCandidate = !shadow,
+                ReportingStatusAwareDowntime = !shadow
+            };
             configuration.Bind(options);
 
             return new SqlServerPersistenceConfigurationSnapshot(

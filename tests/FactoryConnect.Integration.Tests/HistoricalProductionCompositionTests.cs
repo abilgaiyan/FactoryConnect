@@ -59,7 +59,11 @@ public sealed class HistoricalProductionCompositionTests
     [InlineData(false, true, false)]
     [InlineData(true, true, false)]
     [InlineData(false, false, true)]
-    public void CompatibleReportingModesResolveTogether(bool published, bool downtime, bool shadow)
+    [InlineData(null, null, null)]
+    [InlineData(null, null, true)]
+    [InlineData(false, null, null)]
+    [InlineData(null, false, null)]
+    public void CompatibleReportingModesResolveTogether(bool? published, bool? downtime, bool? shadow)
     {
         using var provider = CreateReportingProvider(
             "Server=unused;Database=unused;Integrated Security=True", published, downtime, shadow);
@@ -77,33 +81,39 @@ public sealed class HistoricalProductionCompositionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void PublishedCandidateRemainsIncompatibleWithShadow(bool downtime)
+    [InlineData(null)]
+    public void PublishedCandidateRemainsIncompatibleWithShadow(bool? downtime)
     {
         using var provider = CreateReportingProvider(
             "Server=unused;Database=unused;Integrated Security=True", true, downtime, true);
         Assert.Throws<ArgumentException>(() => provider.GetRequiredService<IOperationalMetricReportingQueryProvider>());
     }
 
-    [Fact]
-    public void StatusAwareDowntimeRemainsIncompatibleWithShadow()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public void StatusAwareDowntimeRemainsIncompatibleWithShadow(bool? published)
     {
         using var provider = CreateReportingProvider(
-            "Server=unused;Database=unused;Integrated Security=True", false, true, true);
+            "Server=unused;Database=unused;Integrated Security=True", published, true, true);
         Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<DowntimeReportReader>());
     }
 
     internal static ServiceProvider CreateReportingProvider(
-        string connectionString, bool published, bool downtime, bool shadow)
+        string connectionString, bool? published, bool? downtime, bool? shadow)
     {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
-            new Dictionary<string, string?>
-            {
-                ["Persistence:Provider"] = "SqlServer",
-                ["PersistenceProviders:SqlServer:ConnectionString"] = connectionString,
-                ["PersistenceProviders:SqlServer:ReportingPublishedCandidate"] = published.ToString(),
-                ["PersistenceProviders:SqlServer:ReportingStatusAwareDowntime"] = downtime.ToString(),
-                ["PersistenceProviders:SqlServer:ReportingShadowVerification"] = shadow.ToString()
-            }).Build();
+        var settings = new Dictionary<string, string?>
+        {
+            ["Persistence:Provider"] = "SqlServer",
+            ["PersistenceProviders:SqlServer:ConnectionString"] = connectionString
+        };
+        if (published.HasValue)
+            settings["PersistenceProviders:SqlServer:ReportingPublishedCandidate"] = published.Value.ToString();
+        if (downtime.HasValue)
+            settings["PersistenceProviders:SqlServer:ReportingStatusAwareDowntime"] = downtime.Value.ToString();
+        if (shadow.HasValue)
+            settings["PersistenceProviders:SqlServer:ReportingShadowVerification"] = shadow.Value.ToString();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var services = new ServiceCollection();
         services.AddSqlServerPersistenceProvider(configuration.GetSection(SqlServerPersistenceOptions.SectionName));
         services.AddFactoryConnectPersistence(configuration,
