@@ -284,3 +284,62 @@ Keep a protected backup of the old configuration, use the normal deployment
 ownership workflow and restore the compatible release/configuration pair if
 rollback is required. Do not clear, rewind or rebuild acquisition checkpoints to
 make a configuration change succeed.
+
+
+### SQL-authoritative Dashboard reporting sources
+
+After qualifying API SQL acquisition inventory and organization authorization,
+a Dashboard can use authenticated SQL reporting-source discovery rather than
+copying machine, processor, site and line IDs into a second inventory.
+The installed API JSON must explicitly enable
+`Api.SqlAcquisitionInventoryEnabled` and `Administration.EnforceMachineAccess`.
+Keep the commissioned API site, SQL connection and polling configuration.
+
+In the existing Dashboard JSON, retain its trusted API base address and set:
+
+```json
+{
+  "Dashboard": {
+    "SqlReportingSourcesEnabled": true
+  }
+}
+```
+
+Merge this setting into the existing object; do not replace the complete
+configuration with the example. If no machine profiles are configured,
+`Dashboard.Sources` may be omitted. Existing machine profiles still require
+static source bindings; retain those bindings until profile discovery is
+independently qualified. Static configurations without this explicit JSON
+boolean remain supported and must retain their source list. Remove inherited
+colon-form aliases for these source settings and API machine access enforcement.
+
+Discovery is per authenticated user's authorized machine scope; it is not
+a substitute for commissioning or role configuration. Qualify the actual
+authorized machine set and exact published processor identities using
+`/dashboard/config` after sign-in. Empty or inaccessible scope must not be
+treated as proof of a correctly commissioned site. No database migrations,
+machine permissions or metric processing settings are changed by this step.
+
+For an isolated Dashboard restart (including absent-process recovery), the
+existing explicit expected machine GUID and exact processor ID are still
+required. In SQL mode, also supply an ephemeral authorized session as
+`-SqlSourceSession`, obtained using `Read-Host -AsSecureString` (paste only
+the value of `fc1.session`, not the cookie name). Do not put the session in JSON,
+command history, environment variables, logs or evidence bundles. Use a
+trusted local/HTTPS origin; do not send authentication over an untrusted
+unencrypted network. The session is sent only to the installed API and
+Dashboard origins, with redirect and proxy forwarding disabled.
+`ReportingApiBaseAddress` must match the installed API origin for this
+operation. The existing API must be running and the account must be permitted
+to see the expected machine. The restart checks the exact SQL source identity
+before stopping the old Dashboard, then checks the replacement's authenticated
+configuration before ownership and final success are published. A missing
+session, inaccessible scope, wrong identity or failed check blocks success;
+existing ownership/reconciliation rules still apply. A caller with static
+sources and SQL mode off does not need a session.
+
+On the disposable restored clone, compare the authorized reporting sources
+and report outcomes before and after enabling SQL discovery. Verify static
+mode, the SQL-only configuration, correct-role access and denied access,
+and isolated restart/recovery without changing API or Edge ownership. Observe
+the existing migration, processing and verification-worker safeguards.

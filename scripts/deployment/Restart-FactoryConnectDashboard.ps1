@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory = $true)][Guid]$MachineId,
     [Parameter(Mandatory = $true)][string]$ExpectedProcessorId,
     [switch]$RecoverAbsentDashboard,
+    [System.Security.SecureString]$SqlSourceSession,
     [Parameter()][ValidateRange(1,300)][int]$DashboardStabilizationSeconds = 5,
     [Parameter()][ValidateRange(1,300)][int]$HealthTimeoutSeconds = 60,
     [Parameter()][ValidateRange(1,600)][int]$ShutdownTimeoutSeconds
@@ -151,8 +152,30 @@ function Assert-DashboardConfiguration {
     Assert-SingleHostUrl $Dashboard.Urls 'Dashboard Urls'
     [void](Assert-AbsoluteHttpUri $Dashboard.Dashboard.ReportingApiBaseAddress 'Dashboard.ReportingApiBaseAddress')
     Assert-OptionalPositiveDuration $Dashboard @('Dashboard','RequestTimeout') 'Dashboard.RequestTimeout'
-    $sources=@($Dashboard.Dashboard.Sources)
-    if ($sources.Count -lt 1) { throw 'Dashboard must configure at least one source.' }
+    # Dynamic reporting sources are available only in the explicit SQL mode.
+    $dashboardSection = $Dashboard.Dashboard
+    $mode = $dashboardSection.PSObject.Properties['SqlReportingSourcesEnabled']
+    $sqlSources = $false
+    if ($null -ne $mode) {
+        if ($mode.Value -isnot [bool]) { throw 'Dashboard SqlReportingSourcesEnabled must be a JSON boolean.' }
+        $sqlSources = $mode.Value
+    }
+    $sourceProperty = $dashboardSection.PSObject.Properties['Sources']
+    $sources = @()
+    if ($null -ne $sourceProperty -and $null -ne $sourceProperty.Value) { $sources = @($sourceProperty.Value) }
+    if ($sqlSources) {
+        # Do not allow an inherited colon alias to override the installed JSON.
+        foreach ($key in @('Dashboard:SqlReportingSourcesEnabled','Dashboard:ReportingApiBaseAddress')) {
+            if ($null -ne [Environment]::GetEnvironmentVariable($key,'Process')) {
+                throw "Remove inherited Dashboard SQL source configuration alias: $key"
+            }
+        }
+        # Profiles currently require a registered static machine binding.
+        $profiles = $dashboardSection.PSObject.Properties['MachineProfiles']
+        if ($sources.Count -eq 0 -and $null -ne $profiles -and $null -ne $profiles.Value -and @($profiles.Value).Count -gt 0) {
+            throw 'Dashboard machine profiles still require static source bindings.'
+        }
+    } elseif ($sources.Count -lt 1) { throw 'Dashboard must configure at least one source.' }
     $seen=@{}
     foreach ($source in $sources) {
         foreach ($field in @('MachineId','ProcessorId','SiteId','ProductionLineId','DisplayName','GroupName')) {
@@ -167,9 +190,52 @@ function Assert-DashboardConfiguration {
             throw 'Dashboard source must use an operational metric processor for its exact machine.'
         }
     }
+    if ($sqlSources) {
+        $prefix="operational-metrics:$($MachineId.ToString('D'))`:"
+        if ($MachineId -eq [Guid]::Empty -or -not $ExpectedProcessorId.StartsWith($prefix,[StringComparison]::Ordinal) -or
+            $ExpectedProcessorId.Length -eq $prefix.Length) { throw 'Invalid explicitly expected Dashboard identity.' }
+    }
     $matching=@($sources | Where-Object { [Guid]::Parse([string]$_.MachineId) -eq $MachineId })
-    if ($matching.Count -ne 1 -or [string]$matching[0].ProcessorId -cne $ExpectedProcessorId) {
+    if (-not $sqlSources -and ($matching.Count -ne 1 -or [string]$matching[0].ProcessorId -cne $ExpectedProcessorId)) {
         throw 'Dashboard configuration does not match the explicitly expected machine and processor identity.'
+    }
+}
+# Use the existing authenticated endpoints. No credential is persisted or put
+# in a child process environment; redirects and proxy forwarding are disabled.
+function Read-SqlSourceEvidence {
+    param([Uri]$Uri,[System.Security.SecureString]$Session)
+    if ($null -eq $Session -or $Session.Length -eq 0) { throw 'SQL Dashboard restart requires an authenticated session.' }
+    $secret=[IntPtr]::Zero;$handler=$null;$client=$null;$request=$null;$response=$null
+    try {
+        Add-Type -AssemblyName System.Net.Http
+        $secret=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($Session)
+        $value=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($secret)
+        if ($value -notmatch '^[!-~]+$' -or $value -match '[;,"]' -or $value.Contains('fc1.session=')) { throw 'Invalid session value.' }
+        $handler=[System.Net.Http.HttpClientHandler]::new()
+        $handler.AllowAutoRedirect=$false;$handler.UseProxy=$false;$handler.UseCookies=$false
+        $client=[System.Net.Http.HttpClient]::new($handler)
+        $client.Timeout=[TimeSpan]::FromSeconds($HealthTimeoutSeconds)
+        $client.MaxResponseContentBufferSize=1048576
+        $request=[System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get,$Uri)
+        if (-not $request.Headers.TryAddWithoutValidation('Cookie','fc1.session='+$value)) { throw 'Session header rejected.' }
+        $response=$client.SendAsync($request).GetAwaiter().GetResult()
+        if ([int]$response.StatusCode -ne 200) { throw 'Source evidence unavailable.' }
+        return ($response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json)
+    } catch {
+        throw 'Authenticated SQL Dashboard source evidence unavailable; check session, API and Dashboard configuration.'
+    } finally {
+        if ($null -ne $response) { $response.Dispose() }
+        if ($null -ne $request) { $request.Dispose() }
+        if ($null -ne $client) { $client.Dispose() }
+        if ($null -ne $handler) { $handler.Dispose() }
+        if ($secret -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($secret) }
+    }
+}
+function Assert-SqlSourceIdentity {
+    param($Sources)
+    $matches=@($Sources | Where-Object { $null -ne $_ -and [Guid]::Parse([string]$_.MachineId) -eq $MachineId })
+    if ($matches.Count -ne 1 -or [string]$matches[0].ProcessorId -cne $ExpectedProcessorId) {
+        throw 'SQL reporting evidence does not match the explicitly expected machine and processor identity.'
     }
 }
 function New-DashboardRestartRuntime {
@@ -216,6 +282,10 @@ function Assert-ReplacementDashboard {
     if ((Get-RecordedProcessState $replacement).State -ne 'Owned') { throw 'Replacement Dashboard identity verification failed.' }
     Wait-HttpOk $dashboardLive $HealthTimeoutSeconds
     Wait-HttpOk $dashboardReady $HealthTimeoutSeconds
+    if ($dashboardSqlMode) {
+        $runtimeConfig=Read-SqlSourceEvidence ([Uri]($dashboardBase+'/dashboard/config')) $SqlSourceSession
+        Assert-SqlSourceIdentity $runtimeConfig.Sources
+    }
     if ((Get-RecordedProcessState $replacement).State -ne 'Owned') { throw 'Replacement Dashboard ownership changed during health verification.' }
 }
 
@@ -279,10 +349,33 @@ try {
     # Freeze the validated object; do not reread potentially edited configuration for launch.
     $dashboardEnvironment=@{}
     Add-ConfigurationEnvironment $dashboardConfiguration '' $dashboardEnvironment
-    $apiHealth=(Get-BaseAddressFromConfiguration (Read-JsonFile $apiPath) 'API')+'/health'
+    $apiBase=Get-BaseAddressFromConfiguration (Read-JsonFile $apiPath) 'API'
+    $apiHealth=$apiBase+'/health'
+    $mode=$dashboardConfiguration.Dashboard.PSObject.Properties['SqlReportingSourcesEnabled']
+    $dashboardSqlMode=$null -ne $mode -and $mode.Value -eq $true
     $dashboardBase=Get-BaseAddressFromConfiguration $dashboardConfiguration 'Dashboard'
     $dashboardLive=$dashboardBase+'/health/live';$dashboardReady=$dashboardBase+'/health/ready'
     Assert-PreservedRuntime
+    if ($dashboardSqlMode) {
+        if ($null -eq $SqlSourceSession -or $SqlSourceSession.Length -eq 0) { throw 'SQL Dashboard restart requires an authenticated session.' }
+        # Do not forward a session to an arbitrary configured reporting origin.
+        $reportingBase=[Uri]$dashboardConfiguration.Dashboard.ReportingApiBaseAddress
+        foreach ($origin in @([Uri]$apiBase,[Uri]$dashboardBase,$reportingBase)) {
+            if ($origin.UserInfo -or $origin.Query -or $origin.Fragment -or $origin.AbsolutePath -ne '/') {
+                throw 'SQL Dashboard restart requires plain trusted HTTP/HTTPS origins.'
+            }
+        }
+        if ($reportingBase.AbsoluteUri.TrimEnd('/') -cne ([Uri]$apiBase).AbsoluteUri.TrimEnd('/')) {
+            throw 'SQL Dashboard restart requires ReportingApiBaseAddress to match the installed API address.'
+        }
+        $scope=Read-SqlSourceEvidence ([Uri]($apiBase+'/api/auth/v1/visible-machines')) $SqlSourceSession
+        if ($scope.Enforced -isnot [bool] -or -not $scope.Enforced -or
+            @($scope.MachineIds | Where-Object { [Guid]::Parse([string]$_) -eq $MachineId }).Count -ne 1) {
+            throw 'SQL reporting machine scope unavailable.'
+        }
+        Assert-SqlSourceIdentity $scope.ReportingSources
+        Assert-PreservedRuntime
+    }
     if ($RecoverAbsentDashboard) { Assert-DashboardAbsent }
     elseif ((Get-RecordedProcessState $oldRuntime.dashboard).State -ne 'Owned') { throw 'Dashboard ownership changed during preflight.' }
     if ((Get-FileHash -LiteralPath $dashboardPath -Algorithm SHA256).Hash -cne $configurationHash) { throw 'Dashboard configuration changed during preflight.' }

@@ -48,6 +48,25 @@ function Wait-HttpOk {
         throw 'Injected HTTP failure.'
     }
 }
+function Read-SqlSourceEvidence {
+    param([Uri]$Uri,[System.Security.SecureString]$Session)
+    if ($null -eq $Session -or $Session.Length -eq 0) { throw 'Missing test session.' }
+    $source=[pscustomobject]@{MachineId='00000000-0000-0000-0000-000000000001';ProcessorId='operational-metrics:00000000-0000-0000-0000-000000000001:builtins-v1-availability-containment-v1'}
+    if ($Uri.AbsoluteUri -ceq 'http://127.0.0.1:5080/api/auth/v1/visible-machines') {
+        $proof.events.Add('SqlApiEvidence')
+        if ($proof.fault -eq 'SqlUnauthorized') { throw 'Injected unauthorized scope.' }
+        if ($proof.fault -eq 'SqlProcessor') { $source.ProcessorId='wrong' }
+        $sources=@($source)
+        if ($proof.fault -eq 'SqlDuplicate') { $sources=@($source,$source) }
+        $ids=@($source.MachineId)
+        if ($proof.fault -eq 'SqlMissingMachine') { $ids=@() }
+        return [pscustomobject]@{Enforced=($proof.fault -ne 'SqlScope');MachineIds=$ids;ReportingSources=$sources}
+    }
+    if ($Uri.AbsoluteUri -cne 'http://127.0.0.1:5081/dashboard/config') { throw 'Unexpected credential destination.' }
+    $proof.events.Add('SqlDashboardEvidence')
+    if ($proof.fault -eq 'SqlReplacementMismatch') { $source.ProcessorId='wrong' }
+    return [pscustomobject]@{Sources=@($source)}
+}
 function Stop-RecordedOwnedProcess {
     param($Record)
     if ((Get-RecordedProcessState $Record).State -ne 'Owned') { throw 'Injected identity mismatch.' }
@@ -62,7 +81,11 @@ function Start-OwnedProcess {
     param([string]$Name,[string]$Executable,[hashtable]$Environment,[string]$Log)
     if ($Name -cne 'dashboard') { throw 'Attempted launch of a preserved process.' }
     $proof.events.Add('LaunchDashboard')
-    if ($Environment['Dashboard__Sources__0__ProcessorId'] -cne 'operational-metrics:00000000-0000-0000-0000-000000000001:builtins-v1-availability-containment-v1') { throw 'Wrong configuration environment.' }
+    if ($proof.sqlSources) {
+        if ($Environment['Dashboard__SqlReportingSourcesEnabled'] -ne 'true' -or $Environment.ContainsKey('Dashboard__Sources__0__ProcessorId')) {
+            throw 'Wrong SQL source configuration environment.'
+        }
+    } elseif ($Environment['Dashboard__Sources__0__ProcessorId'] -cne 'operational-metrics:00000000-0000-0000-0000-000000000001:builtins-v1-availability-containment-v1') { throw 'Wrong configuration environment.' }
     if ($proof.fault -eq 'LaunchFailure') { throw 'Injected launch failure with no identity returned.' }
     $proof.nextPid++
     $record=@{name='dashboard';pid=$proof.nextPid;executablePath=$Executable;startTimeUtc=('fixture-start-'+$proof.nextPid)}
@@ -106,7 +129,7 @@ $operation = [scriptblock]::Create($source)
 $results=[ordered]@{}
 $roots=[Collections.Generic.List[string]]::new()
 function Assert-True([bool]$Condition,[string]$Message) { if (-not $Condition) { throw $Message } }
-function New-Proof([string]$Fault='') {
+function New-Proof([string]$Fault='', [switch]$SqlSources) {
     $root=Join-Path ([IO.Path]::GetTempPath()) ('FC-dashboard-contract-' + [Guid]::NewGuid().ToString('N'))
     $roots.Add($root)
     $release=Join-Path $root ('releases/' + ('1'*40))
@@ -127,17 +150,26 @@ function New-Proof([string]$Fault='') {
     $edge=@{Fixture='not reconfigured'}
     $api=@{Urls='http://127.0.0.1:5080'}
     $dashboard=@{Urls='http://127.0.0.1:5081';Dashboard=@{ReportingApiBaseAddress='http://127.0.0.1:5080';RequestTimeout='00:00:10';Sources=@(@{MachineId=$machineId;ProcessorId="operational-metrics:$machineId`:builtins-v1-availability-containment-v1";SiteId='s';ProductionLineId='l';DisplayName='M01';GroupName='line'})}}
+    if ($SqlSources) {
+        $dashboard.Dashboard.SqlReportingSourcesEnabled=$true
+        $dashboard.Dashboard.Remove('Sources')
+        if ($Fault -eq 'SqlOrigin') { $dashboard.Dashboard.ReportingApiBaseAddress='http://127.0.0.1:5999' }
+    }
     foreach ($name in @('dashboard','api','edge')) {
         (Get-Variable $name -ValueOnly) | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $root "config/$name.production.json")
     }
-    return @{root=$root;release=$release;live=$live;fault=$Fault;events=[Collections.Generic.List[string]]::new();healthUris=[Collections.Generic.List[string]]::new();snapshots=[Collections.Generic.List[object]]::new();nextPid=200;launched=$false;original=$runtime}
+    return @{root=$root;release=$release;live=$live;fault=$Fault;sqlSources=[bool]$SqlSources;events=[Collections.Generic.List[string]]::new();healthUris=[Collections.Generic.List[string]]::new();snapshots=[Collections.Generic.List[object]]::new();nextPid=200;launched=$false;original=$runtime}
 }
 function Read-ProofRuntime { Get-Content -Raw (Join-Path $proof.root 'deployment/runtime.json') | ConvertFrom-Json }
 function Write-ProofRuntime($Value) { $Value | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $proof.root 'deployment/runtime.json') }
 function Invoke-Proof([bool]$ExpectFailure=$false,[switch]$RecoverAbsentDashboard) {
     $failed=$false
     $proof.lastError=''
-    try { & $operation -RecoverAbsentDashboard:$RecoverAbsentDashboard -InstallRoot $proof.root -MachineId 00000000-0000-0000-0000-000000000001 -ExpectedProcessorId operational-metrics:00000000-0000-0000-0000-000000000001:builtins-v1-availability-containment-v1 -DashboardStabilizationSeconds 1 -HealthTimeoutSeconds 1 -ShutdownTimeoutSeconds 1 | Out-Null }
+    $extra=@{}
+    if ($proof.sqlSources -and $proof.fault -ne 'SqlMissingSession') {
+        $extra.SqlSourceSession=ConvertTo-SecureString 'fixture' -AsPlainText -Force
+    }
+    try { & $operation -RecoverAbsentDashboard:$RecoverAbsentDashboard -InstallRoot $proof.root -MachineId 00000000-0000-0000-0000-000000000001 -ExpectedProcessorId operational-metrics:00000000-0000-0000-0000-000000000001:builtins-v1-availability-containment-v1 -DashboardStabilizationSeconds 1 -HealthTimeoutSeconds 1 -ShutdownTimeoutSeconds 1 @extra | Out-Null }
     catch { $failed=$true; $proof.lastError=$_.Exception.Message }
     Assert-True ($failed -eq $ExpectFailure) "Unexpected operation outcome; expectedFailure=$ExpectFailure; error=$($proof.lastError)."
 }
@@ -280,6 +312,33 @@ try {
             Set-Content (Join-Path $proof.root "deployment/$barrier") 'hold'
             Assert-Rejected -RecoverAbsentDashboard
         }
+    }
+    Invoke-Case D16 {
+        $proof=New-Proof -SqlSources; Invoke-Proof; Assert-Preserved
+        Assert-True ((Read-ProofRuntime).deploymentStatus -eq 'Succeeded') 'SQL Dashboard restart failed.'
+        Assert-True ($proof.events.IndexOf('SqlApiEvidence') -ge 0 -and
+            $proof.events.IndexOf('SqlApiEvidence') -lt $proof.events.IndexOf('StopDashboard')) 'Authenticated scope not checked before termination.'
+        Assert-True ($proof.events.IndexOf('SqlDashboardEvidence') -gt $proof.events.IndexOf('LaunchDashboard') -and
+            $proof.events.IndexOf('SqlDashboardEvidence') -lt $proof.events.IndexOf('Publish:OwnershipPublication') -and
+            @($proof.events | Where-Object { $_ -eq 'SqlDashboardEvidence' }).Count -eq 2) 'Replacement source identity not checked at both health barriers.'
+        $proof=New-Proof -SqlSources; $proof.live.Remove(101)
+        Invoke-Proof -RecoverAbsentDashboard; Assert-Preserved
+        Assert-True (-not $proof.events.Contains('StopDashboard') -and (Read-ProofRuntime).deploymentStatus -eq 'Succeeded') 'SQL absent recovery failed.'
+    }
+    Invoke-Case D17 {
+        foreach ($fault in @('SqlMissingSession','SqlOrigin','SqlUnauthorized','SqlScope','SqlMissingMachine','SqlProcessor','SqlDuplicate')) {
+            $proof=New-Proof $fault -SqlSources; Assert-Rejected
+            if ($fault -in @('SqlMissingSession','SqlOrigin')) {
+                Assert-True (-not $proof.events.Contains('SqlApiEvidence')) 'Credential preflight crossed an invalid origin or absent session.'
+            }
+        }
+    }
+    Invoke-Case D18 {
+        $proof=New-Proof 'SqlReplacementMismatch' -SqlSources
+        Invoke-Proof $true; Assert-Preserved
+        $v=Read-ProofRuntime
+        Assert-True ($v.deploymentStatus -eq 'Failed' -and $null -eq $v.dashboard -and -not $v.dashboardRestart.replacementPublished) 'Mismatched SQL sources published ownership.'
+        Assert-True (Test-Path (Join-Path $proof.root 'deployment/runtime-start.intent.json')) 'Unqualified replacement cleared intent.'
     }
     Invoke-Case D13 {
         foreach ($fault in @('Processor','ExpectedProcessor','Machine','MalformedJson','Placeholders','Timeout')) {

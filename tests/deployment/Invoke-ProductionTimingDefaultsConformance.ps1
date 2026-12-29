@@ -43,6 +43,13 @@ function New-SqlEdgeFixture {
     $fixture.edge.MTConnect = [pscustomobject]@{PollingInterval='00:00:01'}
     return $fixture
 }
+function New-SqlDashboardFixture {
+    $fixture = New-SqlApiFixture
+    $fixture.api | Add-Member -NotePropertyName Administration -NotePropertyValue ([pscustomobject]@{EnforceMachineAccess=$true}) -Force
+    $fixture.dashboard.Dashboard | Add-Member -NotePropertyName SqlReportingSourcesEnabled -NotePropertyValue $true -Force
+    $fixture.dashboard.Dashboard.PSObject.Properties.Remove('Sources')
+    return $fixture
+}
 function Invoke-Validation($case,$fixture) {
     $arguments = @($case.Roles | ForEach-Object { $fixture[$_] })
     & $case.Function @arguments
@@ -78,6 +85,8 @@ $inventoryAliases = @('Api:SqlAcquisitionInventoryEnabled','Api:OrganizationSite
 $edgeInventoryAliases = @('Edge:SqlAcquisitionInventoryEnabled','Edge:OrganizationSiteId','MTConnect:PollingInterval','PersistenceProviders:SqlServer:ConnectionString')
 $names = @('CurrentState__Freshness__MaximumCurrentAge','CurrentState:Freshness:MaximumCurrentAge',
     'Dashboard__RequestTimeout','Dashboard:RequestTimeout') + $inventoryAliases + @('Edge:SqlAcquisitionInventoryEnabled','Edge:OrganizationSiteId')
+$dashboardAliases = @('Dashboard:SqlReportingSourcesEnabled','Dashboard:ReportingApiBaseAddress')
+$names += $dashboardAliases + @('Administration:EnforceMachineAccess')
 $previous = @{}
 try {
     foreach ($name in $names) {
@@ -261,6 +270,52 @@ try {
             $fixture.edge.MTConnect.Machines[0].PollingInterval = '00:00:00'
             Assert-Rejected { Invoke-Validation $case $fixture } 'Edge MTConnect machine PollingInterval'
             Write-Host "$($case.Script): SQL Edge inventory configuration conformance PASSED."
+        }
+        if ($case.Roles -contains 'dashboard') {
+            $fixture = New-SqlDashboardFixture
+            $before = $fixture | ConvertTo-Json -Depth 30 -Compress
+            Invoke-Validation $case $fixture
+            if (($fixture | ConvertTo-Json -Depth 30 -Compress) -cne $before) { throw 'SQL Dashboard validation mutated configuration.' }
+            $legacy = New-Fixture
+            $fixture.dashboard.Dashboard | Add-Member -NotePropertyName Sources -NotePropertyValue $legacy.dashboard.Dashboard.Sources
+            Invoke-Validation $case $fixture
+            $fixture.dashboard.Dashboard.Sources = @()
+            Invoke-Validation $case $fixture
+            $fixture = New-SqlDashboardFixture
+            $fixture.dashboard.Dashboard.PSObject.Properties.Remove('SqlReportingSourcesEnabled')
+            Assert-Rejected { Invoke-Validation $case $fixture } 'Dashboard must configure at least one source'
+            $fixture = New-SqlDashboardFixture
+            $fixture.dashboard.Dashboard.SqlReportingSourcesEnabled = $false
+            Assert-Rejected { Invoke-Validation $case $fixture } 'Dashboard must configure at least one source'
+            foreach ($bad in @($null,'true','false',1)) {
+                $fixture = New-SqlDashboardFixture
+                $fixture.dashboard.Dashboard.SqlReportingSourcesEnabled = $bad
+                Assert-Rejected { Invoke-Validation $case $fixture } 'Dashboard SqlReportingSourcesEnabled must be a JSON boolean'
+            }
+            $fixture = New-SqlDashboardFixture
+            $fixture.dashboard.Dashboard | Add-Member -NotePropertyName MachineProfiles -NotePropertyValue @([pscustomobject]@{MachineId=[string]$MachineId}) -Force
+            Assert-Rejected { Invoke-Validation $case $fixture } 'Dashboard machine profiles still require static source bindings'
+            foreach ($key in $dashboardAliases) {
+                $fixture = New-SqlDashboardFixture
+                [Environment]::SetEnvironmentVariable($key,'unexpected','Process')
+                try { Assert-Rejected { Invoke-Validation $case $fixture } 'Remove inherited Dashboard SQL source configuration alias' }
+                finally { [Environment]::SetEnvironmentVariable($key,$null,'Process') }
+            }
+            if ($case.Roles -contains 'api') {
+                $fixture = New-SqlDashboardFixture
+                $fixture.api = (New-Fixture).api
+                Assert-Rejected { Invoke-Validation $case $fixture } 'Dashboard SQL reporting sources require explicit API SQL acquisition inventory'
+                foreach ($bad in @($null,$false,'true')) {
+                    $fixture = New-SqlDashboardFixture
+                    $fixture.api.Administration.EnforceMachineAccess = $bad
+                    Assert-Rejected { Invoke-Validation $case $fixture } 'Dashboard SQL reporting sources require explicit API machine access enforcement'
+                }
+                $fixture = New-SqlDashboardFixture
+                [Environment]::SetEnvironmentVariable('Administration:EnforceMachineAccess','false','Process')
+                try { Assert-Rejected { Invoke-Validation $case $fixture } 'Remove inherited API machine access configuration alias' }
+                finally { [Environment]::SetEnvironmentVariable('Administration:EnforceMachineAccess',$null,'Process') }
+            }
+            Write-Host "$($case.Script): SQL Dashboard source configuration conformance PASSED."
         }
         Write-Host "$($case.Script): timing defaults conformance PASSED."
     }

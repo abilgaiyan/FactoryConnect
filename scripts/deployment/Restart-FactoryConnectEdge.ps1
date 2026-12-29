@@ -182,8 +182,46 @@ Assert-OptionalPositiveDuration $Api @('CurrentState','Freshness','MaximumCurren
  Assert-SingleHostUrl $Dashboard.Urls 'Dashboard Urls';
 [void](Assert-AbsoluteHttpUri $Dashboard.Dashboard.ReportingApiBaseAddress 'Dashboard.ReportingApiBaseAddress');
 Assert-OptionalPositiveDuration $Dashboard @('Dashboard','RequestTimeout') 'Dashboard.RequestTimeout';
-if($null-eq$Dashboard.Dashboard.Sources-or@($Dashboard.Dashboard.Sources).Count-lt1){throw 'Dashboard must configure at least one source.'};
-foreach($s in @($Dashboard.Dashboard.Sources)){foreach($p in @('MachineId','ProcessorId','SiteId','ProductionLineId','DisplayName','GroupName')){Assert-NonEmpty $s.$p "Dashboard source $p"}}
+    # Dynamic reporting sources are available only in the explicit SQL mode.
+    $dashboardSection = $Dashboard.Dashboard
+    $mode = $dashboardSection.PSObject.Properties['SqlReportingSourcesEnabled']
+    $sqlSources = $false
+    if ($null -ne $mode) {
+        if ($mode.Value -isnot [bool]) { throw 'Dashboard SqlReportingSourcesEnabled must be a JSON boolean.' }
+        $sqlSources = $mode.Value
+    }
+    $sourceProperty = $dashboardSection.PSObject.Properties['Sources']
+    $sources = @()
+    if ($null -ne $sourceProperty -and $null -ne $sourceProperty.Value) { $sources = @($sourceProperty.Value) }
+    if ($sqlSources) {
+        if (-not $sqlInventory) { throw 'Dashboard SQL reporting sources require explicit API SQL acquisition inventory.' }
+        $adminSection = $Api.PSObject.Properties['Administration']
+        $enforce = if ($null -ne $adminSection -and $adminSection.Value -is [pscustomobject]) {
+            $adminSection.Value.PSObject.Properties['EnforceMachineAccess']
+        }
+        if ($null -eq $enforce -or $enforce.Value -isnot [bool] -or -not $enforce.Value) {
+            throw 'Dashboard SQL reporting sources require explicit API machine access enforcement.'
+        }
+        if ($null -ne [Environment]::GetEnvironmentVariable('Administration:EnforceMachineAccess','Process')) {
+            throw 'Remove inherited API machine access configuration alias.'
+        }
+        # Do not allow an inherited colon alias to override the installed JSON.
+        foreach ($key in @('Dashboard:SqlReportingSourcesEnabled','Dashboard:ReportingApiBaseAddress')) {
+            if ($null -ne [Environment]::GetEnvironmentVariable($key,'Process')) {
+                throw "Remove inherited Dashboard SQL source configuration alias: $key"
+            }
+        }
+        # Profiles currently require a registered static machine binding.
+        $profiles = $dashboardSection.PSObject.Properties['MachineProfiles']
+        if ($sources.Count -eq 0 -and $null -ne $profiles -and $null -ne $profiles.Value -and @($profiles.Value).Count -gt 0) {
+            throw 'Dashboard machine profiles still require static source bindings.'
+        }
+    } elseif ($sources.Count -lt 1) { throw 'Dashboard must configure at least one source.' }
+    foreach ($source in $sources) {
+        foreach ($field in @('MachineId','ProcessorId','SiteId','ProductionLineId','DisplayName','GroupName')) {
+            Assert-NonEmpty $source.$field "Dashboard source $field"
+        }
+    }
 }
 function Add-ConfigurationEnvironment { param($Value,[string]$Prefix='',[hashtable]$Environment);
 if($null-eq$Value){if($Prefix){$Environment[$Prefix]=''};
