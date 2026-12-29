@@ -83,3 +83,32 @@ Take two samples while new observations are expected. Compare timestamps and cou
 - Unavailable Performance, Quality, or OEE inputs remain explicitly unavailable; no fabricated zero, good quantity or ideal cycle time.
 - Preserve incident logs and document the confirmed cause separately from hypotheses.
 - No unattended restart or reboot-safety claim until a separately approved end-to-end reboot and recovery test passes.
+
+## Minimum production report configuration
+
+New production configuration templates no longer require three application timing
+defaults to be repeated in the site files:
+
+| Site file | Optional setting | Release default |
+| --- | --- | --- |
+| api.production.json | CurrentState.Freshness.MaximumCurrentAge | 30 seconds |
+| edge.production.json | CurrentState.Freshness.MaximumCurrentAge | 10 seconds |
+| dashboard.production.json | Dashboard.RequestTimeout | 30 seconds |
+
+The packaged application settings own these defaults. Explicit positive site
+values remain supported, including previously tuned installations. If omitted,
+a valid inherited process-environment override can still take precedence; check
+the actual service/startup identity's environment when qualifying defaults.
+The deployment, runtime/BootSafe and component restart validators accept omitted
+timings but reject invalid explicit values or invalid inherited timings when
+the corresponding site setting is absent. Application option validation still
+applies (including the Dashboard timeout maximum).
+
+Normal reporting uses the optimized reporting mode with no reporting-mode
+setting in the production templates. Retain intentional diagnostic overrides
+until reviewed; conflicting mode settings must not be silently removed.
+Do not replace existing commissioned files with templates or remove site
+identities, connection strings, device bindings, schedules or authorization
+configuration. Existing installations need not change their timing settings.
+This change does not consolidate the independent SQL/runtime identities or
+switch the production deployment contract to SQL-discovered inventory.

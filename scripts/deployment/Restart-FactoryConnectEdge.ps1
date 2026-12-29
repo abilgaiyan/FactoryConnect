@@ -50,6 +50,25 @@ $u }
 function Assert-PositiveDuration { param($Value,[string]$Description);
 $d=[TimeSpan]::Zero;
 if(-not[TimeSpan]::TryParse([string]$Value,[ref]$d)-or$d-le[TimeSpan]::Zero){throw "$Description must be a positive duration."} }
+# Missing timing settings use the release's application defaults (or a valid
+# inherited environment override). Present malformed values are not defaults.
+function Assert-OptionalPositiveDuration {
+    param($Configuration,[string[]]$Path,[string]$Description)
+    $node = $Configuration
+    foreach ($segment in $Path) {
+        if ($node -isnot [pscustomobject]) { throw "$Description must be a positive duration; configuration section must be an object." }
+        $property = $node.PSObject.Properties[$segment]
+        if ($null -eq $property) {
+            foreach ($separator in @('__', ':')) {
+                $inherited = [Environment]::GetEnvironmentVariable(($Path -join $separator), 'Process')
+                if ($null -ne $inherited) { Assert-PositiveDuration $inherited $Description }
+            }
+            return
+        }
+        $node = $property.Value
+    }
+    Assert-PositiveDuration $node $Description
+}
 function Assert-SingleHostUrl { param($Value,[string]$Description);
 $p=@(([string]$Value).Split(';',[System.StringSplitOptions]::RemoveEmptyEntries));
 if($p.Count-ne1){throw "$Description must contain exactly one URL."};
@@ -63,7 +82,7 @@ foreach($m in @($Edge.MTConnect.Machines)){[void](Assert-AbsoluteHttpUri $m.Base
 Assert-NonEmpty $m.MachineId 'Edge MTConnect machine MachineId';
 Assert-NonEmpty $m.DeviceKey 'Edge MTConnect machine DeviceKey';
 if($null-ne$m.PSObject.Properties['PollingInterval']){Assert-PositiveDuration $m.PollingInterval 'Edge MTConnect machine PollingInterval'}};
-Assert-PositiveDuration $Edge.CurrentState.Freshness.MaximumCurrentAge 'Edge CurrentState.Freshness.MaximumCurrentAge';
+Assert-OptionalPositiveDuration $Edge @('CurrentState','Freshness','MaximumCurrentAge') 'Edge CurrentState.Freshness.MaximumCurrentAge';
 if($null-eq$Edge.ProductionProcessing.Machines-or@($Edge.ProductionProcessing.Machines).Count-lt1){throw 'Edge ProductionProcessing.Machines must contain at least one machine.'};
 foreach($m in @($Edge.ProductionProcessing.Machines)){foreach($p in @('MachineId','ActivityStreamKey','QuantityStreamKey','CompanyId','SiteId','ProductionLineId')){Assert-NonEmpty $m.$p "Edge ProductionProcessing machine $p"}}
  if([string]$Api.Persistence.Provider-cne'SqlServer'){throw "API Persistence.Provider must be exactly 'SqlServer'."};
@@ -73,10 +92,10 @@ if($null-eq$Api.MTConnect.Machines-or@($Api.MTConnect.Machines).Count-lt1){throw
 foreach($m in @($Api.MTConnect.Machines)){[void](Assert-AbsoluteHttpUri $m.BaseUri 'API MTConnect machine BaseUri');
 Assert-NonEmpty $m.MachineId 'API MTConnect machine MachineId';
 Assert-NonEmpty $m.DeviceKey 'API MTConnect machine DeviceKey'};
-Assert-PositiveDuration $Api.CurrentState.Freshness.MaximumCurrentAge 'API CurrentState.Freshness.MaximumCurrentAge'
+Assert-OptionalPositiveDuration $Api @('CurrentState','Freshness','MaximumCurrentAge') 'API CurrentState.Freshness.MaximumCurrentAge'
  Assert-SingleHostUrl $Dashboard.Urls 'Dashboard Urls';
 [void](Assert-AbsoluteHttpUri $Dashboard.Dashboard.ReportingApiBaseAddress 'Dashboard.ReportingApiBaseAddress');
-Assert-PositiveDuration $Dashboard.Dashboard.RequestTimeout 'Dashboard.RequestTimeout';
+Assert-OptionalPositiveDuration $Dashboard @('Dashboard','RequestTimeout') 'Dashboard.RequestTimeout';
 if($null-eq$Dashboard.Dashboard.Sources-or@($Dashboard.Dashboard.Sources).Count-lt1){throw 'Dashboard must configure at least one source.'};
 foreach($s in @($Dashboard.Dashboard.Sources)){foreach($p in @('MachineId','ProcessorId','SiteId','ProductionLineId','DisplayName','GroupName')){Assert-NonEmpty $s.$p "Dashboard source $p"}}
 }

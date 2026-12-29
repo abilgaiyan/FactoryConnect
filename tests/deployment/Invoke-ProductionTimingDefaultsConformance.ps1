@@ -1,0 +1,127 @@
+[CmdletBinding()]
+param()
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$MachineId = [guid]'677b030b-1ede-4a67-82ae-6a494791357f'
+$ExpectedProcessorId = "operational-metrics:$MachineId`:builtins-v1"
+$cases = @(
+    @{ Script='Deploy-FactoryConnect'; Function='Assert-SiteConfiguration'; Roles=@('edge','api','dashboard') },
+    @{ Script='Start-FactoryConnectRuntime'; Function='Assert-SiteConfiguration'; Roles=@('edge','api','dashboard') },
+    @{ Script='Restart-FactoryConnectEdge'; Function='Assert-SiteConfiguration'; Roles=@('edge','api','dashboard') },
+    @{ Script='Restart-FactoryConnectApi'; Function='Assert-ApiConfiguration'; Roles=@('api') },
+    @{ Script='Restart-FactoryConnectDashboard'; Function='Assert-DashboardConfiguration'; Roles=@('dashboard') }
+)
+function New-Fixture {
+    $fixture = @{}
+    foreach ($role in @('edge','api','dashboard')) {
+        $json = Get-Content -LiteralPath (Join-Path $root "config/templates/$role.production.template.json") -Raw
+        $json = $json.Replace('__MACHINE_ID__',[string]$MachineId).Replace('__PROCESSOR_ID__',$ExpectedProcessorId)
+        $json = $json.Replace('__API_URLS__','http://192.0.2.1:5080').Replace('__DASHBOARD_URLS__','http://192.0.2.1:5090')
+        $json = $json.Replace('__REPORTING_API_BASE_ADDRESS__','http://192.0.2.1:5080').Replace('__MTCONNECT_BASE_URI__','http://192.0.2.1:5000')
+        $json = $json.Replace('__PROTECTED_SQLSERVER_CONNECTION_STRING__','Server=unused;Database=unused;Integrated Security=True')
+        $fixture[$role] = ($json -replace '__[A-Z_]+__','fixture') | ConvertFrom-Json
+    }
+    return $fixture
+}
+function Invoke-Validation($case,$fixture) {
+    $arguments = @($case.Roles | ForEach-Object { $fixture[$_] })
+    & $case.Function @arguments
+}
+function Assert-Rejected([scriptblock]$action,[string]$message) {
+    try { & $action | Out-Null } catch {
+        if ($_.Exception.Message -notlike "*$message*") { throw }
+        return
+    }
+    throw "Expected rejection containing: $message"
+}
+function Set-Timing($fixture,[string]$role,$value) {
+    if ($role -eq 'dashboard') {
+        $fixture.dashboard.Dashboard | Add-Member -NotePropertyName RequestTimeout -NotePropertyValue $value -Force
+    } else {
+        $fixture[$role] | Add-Member -NotePropertyName CurrentState -NotePropertyValue ([pscustomobject]@{
+            Freshness=[pscustomobject]@{MaximumCurrentAge=$value}
+        }) -Force
+    }
+}
+# Verify the actual release-owned defaults, not test-only substitutes.
+$apiDefaults = Get-Content -Raw -LiteralPath (Join-Path $root 'src/FactoryConnect.Api/appsettings.json') | ConvertFrom-Json
+$edgeDefaults = Get-Content -Raw -LiteralPath (Join-Path $root 'src/FactoryConnect.Edge/appsettings.json') | ConvertFrom-Json
+foreach ($name in @('appsettings.json','appsettings.Production.json')) {
+    $dashboardDefaults = Get-Content -Raw -LiteralPath (Join-Path $root "src/FactoryConnect.Dashboard/$name") | ConvertFrom-Json
+    if ($dashboardDefaults.Dashboard.RequestTimeout -cne '00:00:30') { throw 'Review changed Dashboard default.' }
+}
+if ($apiDefaults.CurrentState.Freshness.MaximumCurrentAge -cne '00:00:30' -or
+    $edgeDefaults.CurrentState.Freshness.MaximumCurrentAge -cne '00:00:10') { throw 'Review changed freshness defaults.' }
+
+# Isolate just the timing environment keys; restore the caller's values.
+$names = @('CurrentState__Freshness__MaximumCurrentAge','CurrentState:Freshness:MaximumCurrentAge',
+    'Dashboard__RequestTimeout','Dashboard:RequestTimeout')
+$previous = @{}
+try {
+    foreach ($name in $names) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name,'Process')
+        [Environment]::SetEnvironmentVariable($name,$null,'Process')
+    }
+    foreach ($case in $cases) {
+        $scriptPath = Join-Path $root "scripts/deployment/$($case.Script).ps1"
+        $tokens=$null; $errors=$null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($scriptPath,[ref]$tokens,[ref]$errors)
+        if ($errors.Count) { throw ($errors | Out-String) }
+        # Load only pure validation functions. Never invoke the deployment or restart script.
+        foreach ($name in @('Assert-NonEmpty','Assert-AbsoluteHttpUri','Assert-PositiveDuration','Assert-OptionalPositiveDuration','Assert-SingleHostUrl',$case.Function)) {
+            $definitions = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name },$false))
+            if ($definitions.Count -ne 1) { throw "Missing or ambiguous validator: $name in $($case.Script)" }
+            . ([scriptblock]::Create($definitions[0].Extent.Text))
+        }
+        $fixture = New-Fixture
+        $before = $fixture | ConvertTo-Json -Depth 30 -Compress
+        Invoke-Validation $case $fixture
+        if (($fixture | ConvertTo-Json -Depth 30 -Compress) -cne $before) { throw 'Validation mutated commissioned settings.' }
+        foreach ($role in $case.Roles) {
+            $label = if ($role -eq 'dashboard') { 'Dashboard.RequestTimeout' } else { 'CurrentState.Freshness.MaximumCurrentAge' }
+            $environmentKey = if ($role -eq 'dashboard') { $names[2] } else { $names[0] }
+            $fixture = New-Fixture
+            Set-Timing $fixture $role '00:01:45'
+            Invoke-Validation $case $fixture
+            foreach ($bad in @($null,'','not-a-duration','00:00:00','-00:00:01')) {
+                $fixture = New-Fixture
+                Set-Timing $fixture $role $bad
+                Assert-Rejected { Invoke-Validation $case $fixture } $label
+            }
+            if ($role -ne 'dashboard') {
+                $fixture = New-Fixture
+                $fixture[$role] | Add-Member -NotePropertyName CurrentState -NotePropertyValue $null
+                Assert-Rejected { Invoke-Validation $case $fixture } $label
+                $fixture = New-Fixture
+                $fixture[$role] | Add-Member -NotePropertyName CurrentState -NotePropertyValue ([pscustomobject]@{})
+                Invoke-Validation $case $fixture
+            }
+            $fixture = New-Fixture
+            foreach ($key in @($environmentKey, $environmentKey.Replace('__',':'))) {
+                [Environment]::SetEnvironmentVariable($key,'00:00:45','Process')
+                try {
+                    Invoke-Validation $case $fixture
+                    [Environment]::SetEnvironmentVariable($key,'not-a-duration','Process')
+                    Assert-Rejected { Invoke-Validation $case $fixture } $label
+                } finally { [Environment]::SetEnvironmentVariable($key,$null,'Process') }
+            }
+        }
+        # Other required site settings cannot silently disappear.
+        $fixture = New-Fixture
+        if ($case.Roles -contains 'api') {
+            $fixture.api.PersistenceProviders.SqlServer.ConnectionString = ''
+            Assert-Rejected { Invoke-Validation $case $fixture } 'API SQL connection string'
+        } else {
+            $fixture.dashboard.Dashboard.ReportingApiBaseAddress = ''
+            Assert-Rejected { Invoke-Validation $case $fixture } 'Dashboard.ReportingApiBaseAddress'
+        }
+        Write-Host "$($case.Script): timing defaults conformance PASSED."
+    }
+} finally {
+    foreach ($name in $previous.Keys) {
+        [Environment]::SetEnvironmentVariable($name,$previous[$name],'Process')
+    }
+}
+Write-Host 'Production timing defaults conformance PASSED.'

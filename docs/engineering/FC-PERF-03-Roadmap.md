@@ -119,3 +119,19 @@ unchanged; do not duplicate reporting flags in commissioned configuration.
 
 Acceptance: run the isolated writable settings conformance script, then smoke
 test the normal optimized reporting configuration on the disposable clone.
+
+### 03E.9E.4 — production timing default consolidation
+
+Remove API/Edge freshness ages and Dashboard request timeout from the new site
+templates; the release-owned application settings already specify these values.
+Accept omission consistently in deployment, runtime/BootSafe and all component
+restart validation paths, while rejecting malformed explicit values and invalid
+inherited overrides for omitted timings. Preserve existing commissioned files,
+connection strings, device and processor ownership, and deployment safety checks.
+The frozen deployment topology remains unchanged. Consolidation of machine
+inventory and feature activation requires separate qualification; do not
+implicitly change production ownership or write authority.
+
+Acceptance: run the production timing defaults conformance test and existing
+deployment lifecycle regression tests. Actual default-configuration runtime
+qualification is a separate acceptance gate.

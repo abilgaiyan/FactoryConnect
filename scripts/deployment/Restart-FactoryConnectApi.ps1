@@ -47,6 +47,25 @@ $u }
 function Assert-PositiveDuration { param($Value,[string]$Description);
 $d=[TimeSpan]::Zero;
 if(-not[TimeSpan]::TryParse([string]$Value,[ref]$d)-or$d-le[TimeSpan]::Zero){throw "$Description must be a positive duration."} }
+# Missing timing settings use the release's application defaults (or a valid
+# inherited environment override). Present malformed values are not defaults.
+function Assert-OptionalPositiveDuration {
+    param($Configuration,[string[]]$Path,[string]$Description)
+    $node = $Configuration
+    foreach ($segment in $Path) {
+        if ($node -isnot [pscustomobject]) { throw "$Description must be a positive duration; configuration section must be an object." }
+        $property = $node.PSObject.Properties[$segment]
+        if ($null -eq $property) {
+            foreach ($separator in @('__', ':')) {
+                $inherited = [Environment]::GetEnvironmentVariable(($Path -join $separator), 'Process')
+                if ($null -ne $inherited) { Assert-PositiveDuration $inherited $Description }
+            }
+            return
+        }
+        $node = $property.Value
+    }
+    Assert-PositiveDuration $node $Description
+}
 function Assert-SingleHostUrl { param($Value,[string]$Description);
 $p=@(([string]$Value).Split(';',[System.StringSplitOptions]::RemoveEmptyEntries));
 if($p.Count-ne1){throw "$Description must contain exactly one URL."};
@@ -136,7 +155,7 @@ function Assert-ApiConfiguration {
         Assert-NonEmpty $m.MachineId 'API MTConnect machine MachineId'
         Assert-NonEmpty $m.DeviceKey 'API MTConnect machine DeviceKey'
     }
-    Assert-PositiveDuration $Api.CurrentState.Freshness.MaximumCurrentAge 'API CurrentState.Freshness.MaximumCurrentAge'
+    Assert-OptionalPositiveDuration $Api @('CurrentState','Freshness','MaximumCurrentAge') 'API CurrentState.Freshness.MaximumCurrentAge'
 }
 function New-ApiRestartRuntime {
     param([string]$Status,[string]$Phase)

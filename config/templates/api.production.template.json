@@ -16,10 +16,5 @@
         "DeviceKey": "__DEVICE_KEY__"
       }
     ]
-  },
-  "CurrentState": {
-    "Freshness": {
-      "MaximumCurrentAge": "00:00:30"
-    }
   }
 }
