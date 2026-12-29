@@ -73,12 +73,53 @@ function Assert-SiteConfiguration {
     param($Edge,$Api,$Dashboard)
     if ([string]$Edge.Persistence.Provider -cne 'SqlServer') { throw "Edge Persistence.Provider must be exactly 'SqlServer'." }
     Assert-NonEmpty $Edge.PersistenceProviders.SqlServer.ConnectionString 'Edge SQL connection string'
-    if ($null -eq $Edge.MTConnect.Machines -or @($Edge.MTConnect.Machines).Count -lt 1) { throw 'Edge must configure at least one MTConnect machine.' }
-    foreach ($machine in @($Edge.MTConnect.Machines)) {
-        [void](Assert-AbsoluteHttpUri $machine.BaseUri 'Edge MTConnect machine BaseUri')
-        Assert-NonEmpty $machine.MachineId 'Edge MTConnect machine MachineId'
-        Assert-NonEmpty $machine.DeviceKey 'Edge MTConnect machine DeviceKey'
-        if ($null -ne $machine.PSObject.Properties['PollingInterval']) { Assert-PositiveDuration $machine.PollingInterval 'Edge MTConnect machine PollingInterval' }
+    # The installed JSON must explicitly select SQL inventory before omitting the static list.
+    # The runtime already resolves this mode from the commissioned site's acquisition masters.
+    $edgeSqlInventory = $false
+    $edgeSection = $Edge.PSObject.Properties['Edge']
+    if ($null -ne $edgeSection) {
+        if ($edgeSection.Value -isnot [pscustomobject]) { throw 'Edge configuration section must be an object.' }
+        $mode = $edgeSection.Value.PSObject.Properties['SqlAcquisitionInventoryEnabled']
+        if ($null -ne $mode) {
+            if ($mode.Value -isnot [bool]) { throw 'Edge SqlAcquisitionInventoryEnabled must be a JSON boolean.' }
+            $edgeSqlInventory = $mode.Value
+        }
+    }
+    if ($edgeSqlInventory) {
+        $site = $edgeSection.Value.PSObject.Properties['OrganizationSiteId']
+        $siteId = [guid]::Empty
+        if ($null -eq $site -or -not [guid]::TryParse([string]$site.Value,[ref]$siteId) -or $siteId -eq [guid]::Empty) {
+            throw 'Edge SQL acquisition inventory requires a non-empty OrganizationSiteId GUID.'
+        }
+        $mtconnect = $Edge.PSObject.Properties['MTConnect']
+        $polling = if ($null -ne $mtconnect -and $mtconnect.Value -is [pscustomobject]) {
+            $mtconnect.Value.PSObject.Properties['PollingInterval']
+        }
+        $duration = [TimeSpan]::Zero
+        if ($null -eq $polling -or -not [TimeSpan]::TryParse([string]$polling.Value,[Globalization.CultureInfo]::InvariantCulture,[ref]$duration) -or $duration -le [TimeSpan]::Zero) {
+            throw 'Edge SQL acquisition inventory requires a positive MTConnect.PollingInterval.'
+        }
+        # File values are exported with double underscores. A colon-form inherited
+        # alias may otherwise normalize to the same configuration key in the child.
+        foreach ($key in @('Edge:SqlAcquisitionInventoryEnabled','Edge:OrganizationSiteId','MTConnect:PollingInterval','PersistenceProviders:SqlServer:ConnectionString')) {
+            if ($null -ne [Environment]::GetEnvironmentVariable($key,'Process')) {
+                throw "Remove inherited Edge SQL inventory configuration alias: $key"
+            }
+        }
+    } else {
+        $mtconnect = $Edge.PSObject.Properties['MTConnect']
+        $machines = if ($null -ne $mtconnect -and $mtconnect.Value -is [pscustomobject]) {
+            $mtconnect.Value.PSObject.Properties['Machines']
+        }
+        if ($null -eq $machines -or $null -eq $machines.Value -or @($machines.Value).Count -lt 1) {
+            throw 'Edge must configure at least one MTConnect machine.'
+        }
+        foreach ($machine in @($machines.Value)) {
+            [void](Assert-AbsoluteHttpUri $machine.BaseUri 'Edge MTConnect machine BaseUri')
+            Assert-NonEmpty $machine.MachineId 'Edge MTConnect machine MachineId'
+            Assert-NonEmpty $machine.DeviceKey 'Edge MTConnect machine DeviceKey'
+            if ($null -ne $machine.PSObject.Properties['PollingInterval']) { Assert-PositiveDuration $machine.PollingInterval 'Edge MTConnect machine PollingInterval' }
+        }
     }
     Assert-OptionalPositiveDuration $Edge @('CurrentState','Freshness','MaximumCurrentAge') 'Edge CurrentState.Freshness.MaximumCurrentAge'
     if ($null -eq $Edge.ProductionProcessing.Machines -or @($Edge.ProductionProcessing.Machines).Count -lt 1) { throw 'Edge ProductionProcessing.Machines must contain at least one machine.' }

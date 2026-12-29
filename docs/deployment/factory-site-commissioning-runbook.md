@@ -225,3 +225,62 @@ The remaining configuration boundaries are intentional:
 Do not remove the Edge inventory or Dashboard source list as part of this
 change, or use it to broaden machine authorization. Neither contract is migrated
 by enabling SQL inventory for the API.
+
+## SQL-authoritative Edge acquisition inventory
+
+Once the entire intended acquisition site has been commissioned and the SQL
+inventory is qualified, the Edge production configuration may also omit its
+duplicate `MTConnect.Machines` list. Deployment, runtime startup and Edge
+restart preflight accept the existing explicit SQL acquisition mode.
+
+Edge configuration excerpt (merge into the existing file):
+
+```json
+{
+  "Edge": {
+    "SqlAcquisitionInventoryEnabled": true,
+    "OrganizationSiteId": "<commissioned organization site GUID>"
+  },
+  "MTConnect": {
+    "PollingInterval": "00:00:01"
+  }
+}
+```
+
+Retain the SQL persistence provider and protected connection string. The site
+must be a non-empty organization GUID. The positive polling interval is shared
+by the SQL-resolved machines; qualify its equivalence to existing per-machine
+intervals before converting a site. The explicit JSON boolean enables this
+mode; absence or false retains the static inventory requirement and its
+existing validation. A retained static list is ignored by the SQL acquisition
+loader. As for API SQL mode, remove inherited colon-form aliases for SQL
+inventory settings before launch. API and Edge select their inventory modes
+independently.
+
+The SQL loader resolves **all active commissioned machines at the selected site**,
+not a subset from the former file. Before activation, compare the exact intended
+machine set, endpoint/device bindings, initial sequence and activity stream
+identities with the SQL masters. Do not activate if the sets differ or if a
+commissioning receipt is missing. The existing loader fails when no active
+commissioned inventory exists; it does not fall back to JSON. Existing durable
+checkpoints remain authoritative for acquisition resume; this configuration
+change neither imports masters nor changes checkpoint data.
+
+Retain `ProductionProcessing.Machines`, schedules, mappings, quantity and
+context configuration (or independently qualified SQL authorities), and the
+Dashboard source list. This step does not consolidate those settings or change
+the independent acquisition-only recovery mode. Legacy templates remain
+supported. A captured commissioning file may no longer list acquisition
+machine IDs; it is not an effective-runtime inventory or proof of acquisition.
+
+On an isolated equivalent restored database, qualify the matching inventory,
+existing production-processing scope and exact stream bindings. Disconnect or
+substitute live CNC endpoints only through the existing approved test
+commissioning workflow; never point an unqualified restored clone at production
+CNC endpoints. Verify startup and restart resume against the same stream
+checkpoints, including acquisition from the expected next sequence and no
+duplicate or missing observations. Validate reporting and role scope as before.
+Keep a protected backup of the old configuration, use the normal deployment
+ownership workflow and restore the compatible release/configuration pair if
+rollback is required. Do not clear, rewind or rebuild acquisition checkpoints to
+make a configuration change succeed.

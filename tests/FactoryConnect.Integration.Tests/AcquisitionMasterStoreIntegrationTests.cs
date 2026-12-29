@@ -186,9 +186,30 @@ public sealed class AcquisitionMasterStoreIntegrationTests
             EdgeAcquisitionInventoryLoader.LoadAsync(unknownSiteConfiguration, ct, "Api"));
         Assert.Equal(originalBatch.Checkpoint,
             await new SqlServerObservationIngestionStore(database.ConnectionString).ReadCheckpointAsync(originalStream, ct));
+        // A layered release configuration may retain obsolete MTConnect defaults.
+        // Edge SQL mode must ignore them, including device and initial sequence.
+        var layeredEdgeValues = new Dictionary<string, string?>(legacyValues)
+        {
+            ["Edge:SqlAcquisitionInventoryEnabled"] = "true",
+            ["Edge:AcquisitionOnly"] = "true",
+            ["Edge:OrganizationSiteId"] = site.ToString(),
+            ["PersistenceProviders:SqlServer:ConnectionString"] = database.ConnectionString,
+            ["MTConnect:PollingInterval"] = "00:00:01",
+            ["MTConnect:Machines:0:MachineId"] = Guid.NewGuid().ToString(),
+            ["MTConnect:Machines:0:DeviceKey"] = "stale-device",
+            ["MTConnect:Machines:0:FromSequence"] = "1"
+        };
+        var layeredEdgeConfiguration = new ConfigurationBuilder().AddInMemoryCollection(layeredEdgeValues).Build();
         // Fresh store and loader instances model reopening the durable database.
-        var restartedInventory = await EdgeAcquisitionInventoryLoader.LoadAsync(sqlConfiguration, ct);
+        var restartedInventory = await EdgeAcquisitionInventoryLoader.LoadAsync(layeredEdgeConfiguration, ct);
         Assert.NotNull(restartedInventory);
+        Assert.True(inventory.ActivityStreams.ToHashSet().SetEquals(restartedInventory.ActivityStreams));
+        foreach (var expected in inventory.Machines)
+            Assert.Equal(expected, Assert.Single(restartedInventory.Machines, item => item.MachineId == expected.MachineId));
+        layeredEdgeValues["Edge:OrganizationSiteId"] = Guid.NewGuid().ToString();
+        var unknownEdgeSiteConfiguration = new ConfigurationBuilder().AddInMemoryCollection(layeredEdgeValues).Build();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            EdgeAcquisitionInventoryLoader.LoadAsync(unknownEdgeSiteConfiguration, ct));
         var reopenedStore = new SqlServerObservationIngestionStore(database.ConnectionString);
         var resolver = new MtConnectStartupCheckpointResolver(reopenedStore);
         var resumed = await resolver.ResolveAsync(Assert.Single(restartedInventory.Machines,

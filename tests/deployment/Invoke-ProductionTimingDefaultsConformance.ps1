@@ -34,6 +34,15 @@ function New-SqlApiFixture {
     $fixture.api.MTConnect = [pscustomobject]@{PollingInterval='00:00:01'}
     return $fixture
 }
+function New-SqlEdgeFixture {
+    $fixture = New-Fixture
+    $fixture.edge | Add-Member -NotePropertyName Edge -NotePropertyValue ([pscustomobject]@{
+        SqlAcquisitionInventoryEnabled = $true
+        OrganizationSiteId = 'c697c1a0-43b1-4aa7-9233-64344788cdf7'
+    })
+    $fixture.edge.MTConnect = [pscustomobject]@{PollingInterval='00:00:01'}
+    return $fixture
+}
 function Invoke-Validation($case,$fixture) {
     $arguments = @($case.Roles | ForEach-Object { $fixture[$_] })
     & $case.Function @arguments
@@ -64,10 +73,11 @@ foreach ($name in @('appsettings.json','appsettings.Production.json')) {
 if ($apiDefaults.CurrentState.Freshness.MaximumCurrentAge -cne '00:00:30' -or
     $edgeDefaults.CurrentState.Freshness.MaximumCurrentAge -cne '00:00:10') { throw 'Review changed freshness defaults.' }
 
-# Isolate timing and API inventory aliases; restore the caller's values.
+# Isolate timing and acquisition inventory aliases; restore the caller's values.
 $inventoryAliases = @('Api:SqlAcquisitionInventoryEnabled','Api:OrganizationSiteId','MTConnect:PollingInterval','PersistenceProviders:SqlServer:ConnectionString')
+$edgeInventoryAliases = @('Edge:SqlAcquisitionInventoryEnabled','Edge:OrganizationSiteId','MTConnect:PollingInterval','PersistenceProviders:SqlServer:ConnectionString')
 $names = @('CurrentState__Freshness__MaximumCurrentAge','CurrentState:Freshness:MaximumCurrentAge',
-    'Dashboard__RequestTimeout','Dashboard:RequestTimeout') + $inventoryAliases
+    'Dashboard__RequestTimeout','Dashboard:RequestTimeout') + $inventoryAliases + @('Edge:SqlAcquisitionInventoryEnabled','Edge:OrganizationSiteId')
 $previous = @{}
 try {
     foreach ($name in $names) {
@@ -182,6 +192,75 @@ try {
                 Assert-Rejected { Invoke-Validation $case $fixture } 'Dashboard must configure at least one source'
             }
             Write-Host "$($case.Script): SQL API inventory configuration conformance PASSED."
+        }
+        if ($case.Roles -contains 'edge') {
+            $fixture = New-SqlEdgeFixture
+            $before = $fixture | ConvertTo-Json -Depth 30 -Compress
+            Invoke-Validation $case $fixture
+            if (($fixture | ConvertTo-Json -Depth 30 -Compress) -cne $before) { throw 'Edge SQL inventory validation mutated configuration.' }
+
+            # Existing redundant acquisition list is not the SQL inventory authority.
+            $legacyFixture = New-Fixture
+            $fixture.edge.MTConnect | Add-Member -NotePropertyName Machines -NotePropertyValue $legacyFixture.edge.MTConnect.Machines
+            Invoke-Validation $case $fixture
+
+            # Both components can explicitly select their independent SQL modes.
+            $fixture = New-SqlApiFixture
+            $sqlEdgeFixture = New-SqlEdgeFixture
+            $fixture.edge = $sqlEdgeFixture.edge
+            Invoke-Validation $case $fixture
+
+            $fixture = New-SqlEdgeFixture
+            $fixture.edge.PSObject.Properties.Remove('Edge')
+            Assert-Rejected { Invoke-Validation $case $fixture } 'Edge must configure at least one MTConnect machine'
+            $fixture = New-SqlEdgeFixture
+            $fixture.edge.Edge.SqlAcquisitionInventoryEnabled = $false
+            Assert-Rejected { Invoke-Validation $case $fixture } 'Edge must configure at least one MTConnect machine'
+            foreach ($bad in @($null,'true','false',1)) {
+                $fixture = New-SqlEdgeFixture
+                $fixture.edge.Edge.SqlAcquisitionInventoryEnabled = $bad
+                Assert-Rejected { Invoke-Validation $case $fixture } 'Edge SqlAcquisitionInventoryEnabled must be a JSON boolean'
+            }
+            foreach ($bad in @($null,'','invalid',([guid]::Empty).ToString())) {
+                $fixture = New-SqlEdgeFixture
+                $fixture.edge.Edge.OrganizationSiteId = $bad
+                Assert-Rejected { Invoke-Validation $case $fixture } 'Edge SQL acquisition inventory requires a non-empty OrganizationSiteId'
+            }
+            $fixture = New-SqlEdgeFixture
+            $fixture.edge.Edge.PSObject.Properties.Remove('OrganizationSiteId')
+            Assert-Rejected { Invoke-Validation $case $fixture } 'Edge SQL acquisition inventory requires a non-empty OrganizationSiteId'
+            foreach ($bad in @($null,'','invalid','00:00:00','-00:00:01')) {
+                $fixture = New-SqlEdgeFixture
+                $fixture.edge.MTConnect.PollingInterval = $bad
+                Assert-Rejected { Invoke-Validation $case $fixture } 'Edge SQL acquisition inventory requires a positive MTConnect.PollingInterval'
+            }
+            $fixture = New-SqlEdgeFixture
+            $fixture.edge.PSObject.Properties.Remove('MTConnect')
+            Assert-Rejected { Invoke-Validation $case $fixture } 'Edge SQL acquisition inventory requires a positive MTConnect.PollingInterval'
+            $fixture = New-SqlEdgeFixture
+            $fixture.edge.PersistenceProviders.SqlServer.ConnectionString = ''
+            Assert-Rejected { Invoke-Validation $case $fixture } 'Edge SQL connection string'
+            foreach ($key in $edgeInventoryAliases) {
+                $fixture = New-SqlEdgeFixture
+                [Environment]::SetEnvironmentVariable($key,'unexpected','Process')
+                try { Assert-Rejected { Invoke-Validation $case $fixture } 'Remove inherited Edge SQL inventory configuration alias' }
+                finally { [Environment]::SetEnvironmentVariable($key,$null,'Process') }
+            }
+
+            # Other commissioning contracts remain mandatory.
+            $fixture = New-SqlEdgeFixture
+            $fixture.edge.ProductionProcessing.Machines = @()
+            Assert-Rejected { Invoke-Validation $case $fixture } 'Edge ProductionProcessing.Machines must contain at least one machine'
+            $fixture = New-SqlEdgeFixture
+            $fixture.api.MTConnect.Machines = @()
+            Assert-Rejected { Invoke-Validation $case $fixture } 'API must configure at least one MTConnect machine'
+            $fixture = New-SqlEdgeFixture
+            $fixture.dashboard.Dashboard.Sources = @()
+            Assert-Rejected { Invoke-Validation $case $fixture } 'Dashboard must configure at least one source'
+            $fixture = New-Fixture
+            $fixture.edge.MTConnect.Machines[0].PollingInterval = '00:00:00'
+            Assert-Rejected { Invoke-Validation $case $fixture } 'Edge MTConnect machine PollingInterval'
+            Write-Host "$($case.Script): SQL Edge inventory configuration conformance PASSED."
         }
         Write-Host "$($case.Script): timing defaults conformance PASSED."
     }
