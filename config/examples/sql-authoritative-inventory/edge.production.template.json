@@ -1,0 +1,30 @@
+{
+  "Persistence": {
+    "Provider": "SqlServer"
+  },
+  "PersistenceProviders": {
+    "SqlServer": {
+      "ConnectionString": "__PROTECTED_SQLSERVER_CONNECTION_STRING__"
+    }
+  },
+  "MTConnect": {
+    "PollingInterval": "00:00:01"
+  },
+  "ProductionProcessing": {
+    "Machines": [
+      {
+        "MachineId": "__MACHINE_ID__",
+        "ActivityStreamKey": "mtconnect:__DEVICE_KEY__",
+        "QuantityStreamKey": "__QUANTITY_STREAM_KEY__",
+        "CompanyId": "__COMPANY_ID__",
+        "SiteId": "__SITE_ID__",
+        "ProductionLineId": "__PRODUCTION_LINE_ID__"
+      }
+    ],
+    "ShiftSchedules": []
+  },
+  "Edge": {
+    "SqlAcquisitionInventoryEnabled": true,
+    "OrganizationSiteId": "__ORGANIZATION_SITE_ID__"
+  }
+}

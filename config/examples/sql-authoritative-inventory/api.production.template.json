@@ -1,0 +1,21 @@
+{
+  "Urls": "__API_URLS__",
+  "Persistence": {
+    "Provider": "SqlServer"
+  },
+  "PersistenceProviders": {
+    "SqlServer": {
+      "ConnectionString": "__PROTECTED_SQLSERVER_CONNECTION_STRING__"
+    }
+  },
+  "MTConnect": {
+    "PollingInterval": "00:00:01"
+  },
+  "Api": {
+    "SqlAcquisitionInventoryEnabled": true,
+    "OrganizationSiteId": "__ORGANIZATION_SITE_ID__"
+  },
+  "Administration": {
+    "EnforceMachineAccess": true
+  }
+}

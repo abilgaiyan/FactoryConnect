@@ -13,17 +13,60 @@ $cases = @(
     @{ Script='Restart-FactoryConnectApi'; Function='Assert-ApiConfiguration'; Roles=@('api') },
     @{ Script='Restart-FactoryConnectDashboard'; Function='Assert-DashboardConfiguration'; Roles=@('dashboard') }
 )
+$sqlInventoryExamples = 'config/examples/sql-authoritative-inventory'
 function New-Fixture {
+    param([string]$TemplateDirectory='config/templates')
     $fixture = @{}
     foreach ($role in @('edge','api','dashboard')) {
-        $json = Get-Content -LiteralPath (Join-Path $root "config/templates/$role.production.template.json") -Raw
+        $json = Get-Content -LiteralPath (Join-Path $root "$TemplateDirectory/$role.production.template.json") -Raw
         $json = $json.Replace('__MACHINE_ID__',[string]$MachineId).Replace('__PROCESSOR_ID__',$ExpectedProcessorId)
         $json = $json.Replace('__API_URLS__','http://192.0.2.1:5080').Replace('__DASHBOARD_URLS__','http://192.0.2.1:5090')
         $json = $json.Replace('__REPORTING_API_BASE_ADDRESS__','http://192.0.2.1:5080').Replace('__MTCONNECT_BASE_URI__','http://192.0.2.1:5000')
         $json = $json.Replace('__PROTECTED_SQLSERVER_CONNECTION_STRING__','Server=unused;Database=unused;Integrated Security=True')
+        $json = $json.Replace('__ORGANIZATION_SITE_ID__','c697c1a0-43b1-4aa7-9233-64344788cdf7')
         $fixture[$role] = ($json -replace '__[A-Z_]+__','fixture') | ConvertFrom-Json
     }
     return $fixture
+}
+# Exercise the actual combined examples, not only independently assembled
+# test fixtures. This is configuration validation, not SQL/runtime acceptance.
+function Assert-MinimumInventoryExample($fixture,$legacy) {
+    if ($fixture.api.Api.SqlAcquisitionInventoryEnabled -isnot [bool] -or -not $fixture.api.Api.SqlAcquisitionInventoryEnabled -or
+        $fixture.edge.Edge.SqlAcquisitionInventoryEnabled -isnot [bool] -or -not $fixture.edge.Edge.SqlAcquisitionInventoryEnabled -or
+        $fixture.dashboard.Dashboard.SqlReportingSourcesEnabled -isnot [bool] -or -not $fixture.dashboard.Dashboard.SqlReportingSourcesEnabled) {
+        throw 'The SQL-authoritative example must select all three modes explicitly.'
+    }
+    if ($fixture.api.Administration.EnforceMachineAccess -isnot [bool] -or -not $fixture.api.Administration.EnforceMachineAccess -or
+        $fixture.dashboard.Administration.EnforceMachineAccess -isnot [bool] -or -not $fixture.dashboard.Administration.EnforceMachineAccess) {
+        throw 'The SQL-authoritative example must explicitly enforce machine access.'
+    }
+    if ($fixture.api.Api.OrganizationSiteId -cne $fixture.edge.Edge.OrganizationSiteId) { throw 'The example must commission a common organization site.' }
+    if ($null -ne $fixture.api.MTConnect.PSObject.Properties['Machines'] -or
+        $null -ne $fixture.edge.MTConnect.PSObject.Properties['Machines'] -or
+        $null -ne $fixture.dashboard.Dashboard.PSObject.Properties['Sources']) {
+        throw 'Redundant static discovery inventories must not appear in the SQL-authoritative example.'
+    }
+    if (($fixture.edge.ProductionProcessing | ConvertTo-Json -Depth 30 -Compress) -cne
+        ($legacy.edge.ProductionProcessing | ConvertTo-Json -Depth 30 -Compress)) {
+        throw 'The example must retain the legacy production-processing commissioning contract.'
+    }
+    if ($fixture.dashboard.Dashboard.ReportingApiBaseAddress -cne $fixture.api.Urls) { throw 'Example reporting origin must match API origin.' }
+    foreach ($role in @('api','edge')) {
+        if ($null -ne $fixture[$role].PSObject.Properties['CurrentState']) { throw 'Do not repeat release freshness defaults in the example.' }
+        $sql = $fixture[$role].PersistenceProviders.SqlServer
+        foreach ($key in @('ReportingMode','ReportingPublishedCandidate','ReportingStatusAwareDowntime','ReportingShadowVerification')) {
+            if ($null -ne $sql.PSObject.Properties[$key]) { throw 'Do not pin reporting defaults in the example.' }
+        }
+    }
+    if ($null -ne $fixture.dashboard.Dashboard.PSObject.Properties['RequestTimeout'] -or
+        $null -ne $fixture.dashboard.Dashboard.PSObject.Properties['MachineProfiles']) {
+        throw 'Do not repeat timeout defaults or introduce machine profiles in the source-less example.'
+    }
+    foreach ($role in @('api','edge','dashboard')) {
+        foreach ($section in @('HistoricalVerification','ReportingDiagnostics','AcquisitionDiagnostics','Commissioning','SupervisorLocal','SupervisorOperationalAccess')) {
+            if ($null -ne $fixture[$role].PSObject.Properties[$section]) { throw 'Keep optional diagnostics and privileged activation outside the minimum example.' }
+        }
+    }
 }
 function New-SqlApiFixture {
     $fixture = New-Fixture
@@ -99,7 +142,7 @@ try {
         $ast = [Management.Automation.Language.Parser]::ParseFile($scriptPath,[ref]$tokens,[ref]$errors)
         if ($errors.Count) { throw ($errors | Out-String) }
         # Load only pure validation functions. Never invoke the deployment or restart script.
-        foreach ($name in @('Assert-NonEmpty','Assert-AbsoluteHttpUri','Assert-PositiveDuration','Assert-OptionalPositiveDuration','Assert-SingleHostUrl',$case.Function)) {
+        foreach ($name in @('Assert-NoPlaceholders','Assert-NonEmpty','Assert-AbsoluteHttpUri','Assert-PositiveDuration','Assert-OptionalPositiveDuration','Assert-SingleHostUrl',$case.Function)) {
             $definitions = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name },$false))
             if ($definitions.Count -ne 1) { throw "Missing or ambiguous validator: $name in $($case.Script)" }
             . ([scriptblock]::Create($definitions[0].Extent.Text))
@@ -108,6 +151,16 @@ try {
         $before = $fixture | ConvertTo-Json -Depth 30 -Compress
         Invoke-Validation $case $fixture
         if (($fixture | ConvertTo-Json -Depth 30 -Compress) -cne $before) { throw 'Validation mutated commissioned settings.' }
+        $example = New-Fixture -TemplateDirectory $sqlInventoryExamples
+        Assert-MinimumInventoryExample $example $fixture
+        $before = $example | ConvertTo-Json -Depth 30 -Compress
+        Invoke-Validation $case $example
+        if (($example | ConvertTo-Json -Depth 30 -Compress) -cne $before) { throw 'Validation mutated the combined example.' }
+        foreach ($role in $case.Roles) {
+            $rawExample = Join-Path $root "$sqlInventoryExamples/$role.production.template.json"
+            Assert-Rejected { Assert-NoPlaceholders $rawExample $role } 'not commissioned'
+        }
+        Write-Host "$($case.Script): combined minimum SQL inventory example conformance PASSED."
         foreach ($role in $case.Roles) {
             $label = if ($role -eq 'dashboard') { 'Dashboard.RequestTimeout' } else { 'CurrentState.Freshness.MaximumCurrentAge' }
             $environmentKey = if ($role -eq 'dashboard') { $names[2] } else { $names[0] }

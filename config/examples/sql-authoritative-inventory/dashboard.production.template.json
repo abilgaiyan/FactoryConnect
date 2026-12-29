@@ -1,0 +1,10 @@
+{
+  "Urls": "__DASHBOARD_URLS__",
+  "Dashboard": {
+    "ReportingApiBaseAddress": "__REPORTING_API_BASE_ADDRESS__",
+    "SqlReportingSourcesEnabled": true
+  },
+  "Administration": {
+    "EnforceMachineAccess": true
+  }
+}
