@@ -25,6 +25,15 @@ function New-Fixture {
     }
     return $fixture
 }
+function New-SqlApiFixture {
+    $fixture = New-Fixture
+    $fixture.api | Add-Member -NotePropertyName Api -NotePropertyValue ([pscustomobject]@{
+        SqlAcquisitionInventoryEnabled = $true
+        OrganizationSiteId = 'c697c1a0-43b1-4aa7-9233-64344788cdf7'
+    })
+    $fixture.api.MTConnect = [pscustomobject]@{PollingInterval='00:00:01'}
+    return $fixture
+}
 function Invoke-Validation($case,$fixture) {
     $arguments = @($case.Roles | ForEach-Object { $fixture[$_] })
     & $case.Function @arguments
@@ -55,9 +64,10 @@ foreach ($name in @('appsettings.json','appsettings.Production.json')) {
 if ($apiDefaults.CurrentState.Freshness.MaximumCurrentAge -cne '00:00:30' -or
     $edgeDefaults.CurrentState.Freshness.MaximumCurrentAge -cne '00:00:10') { throw 'Review changed freshness defaults.' }
 
-# Isolate just the timing environment keys; restore the caller's values.
+# Isolate timing and API inventory aliases; restore the caller's values.
+$inventoryAliases = @('Api:SqlAcquisitionInventoryEnabled','Api:OrganizationSiteId','MTConnect:PollingInterval','PersistenceProviders:SqlServer:ConnectionString')
 $names = @('CurrentState__Freshness__MaximumCurrentAge','CurrentState:Freshness:MaximumCurrentAge',
-    'Dashboard__RequestTimeout','Dashboard:RequestTimeout')
+    'Dashboard__RequestTimeout','Dashboard:RequestTimeout') + $inventoryAliases
 $previous = @{}
 try {
     foreach ($name in $names) {
@@ -116,6 +126,62 @@ try {
         } else {
             $fixture.dashboard.Dashboard.ReportingApiBaseAddress = ''
             Assert-Rejected { Invoke-Validation $case $fixture } 'Dashboard.ReportingApiBaseAddress'
+        }
+        if ($case.Roles -contains 'api') {
+            $fixture = New-SqlApiFixture
+            $before = $fixture | ConvertTo-Json -Depth 30 -Compress
+            Invoke-Validation $case $fixture
+            if (($fixture | ConvertTo-Json -Depth 30 -Compress) -cne $before) { throw 'SQL inventory validation mutated configuration.' }
+            # Explicit SQL mode also tolerates an existing redundant legacy list.
+            $legacyFixture = New-Fixture
+            $fixture.api.MTConnect | Add-Member -NotePropertyName Machines -NotePropertyValue $legacyFixture.api.MTConnect.Machines
+            Invoke-Validation $case $fixture
+
+            $fixture = New-SqlApiFixture
+            $fixture.api.PSObject.Properties.Remove('Api')
+            Assert-Rejected { Invoke-Validation $case $fixture } 'API must configure at least one MTConnect machine'
+            $fixture = New-SqlApiFixture
+            $fixture.api.Api.SqlAcquisitionInventoryEnabled = $false
+            Assert-Rejected { Invoke-Validation $case $fixture } 'API must configure at least one MTConnect machine'
+            foreach ($bad in @($null,'true','false',1)) {
+                $fixture = New-SqlApiFixture
+                $fixture.api.Api.SqlAcquisitionInventoryEnabled = $bad
+                Assert-Rejected { Invoke-Validation $case $fixture } 'must be a JSON boolean'
+            }
+            foreach ($bad in @($null,'','invalid',([guid]::Empty).ToString())) {
+                $fixture = New-SqlApiFixture
+                $fixture.api.Api.OrganizationSiteId = $bad
+                Assert-Rejected { Invoke-Validation $case $fixture } 'OrganizationSiteId'
+            }
+            $fixture = New-SqlApiFixture
+            $fixture.api.Api.PSObject.Properties.Remove('OrganizationSiteId')
+            Assert-Rejected { Invoke-Validation $case $fixture } 'OrganizationSiteId'
+            foreach ($bad in @($null,'','invalid','00:00:00','-00:00:01')) {
+                $fixture = New-SqlApiFixture
+                $fixture.api.MTConnect.PollingInterval = $bad
+                Assert-Rejected { Invoke-Validation $case $fixture } 'MTConnect.PollingInterval'
+            }
+            $fixture = New-SqlApiFixture
+            $fixture.api.PSObject.Properties.Remove('MTConnect')
+            Assert-Rejected { Invoke-Validation $case $fixture } 'MTConnect.PollingInterval'
+            $fixture = New-SqlApiFixture
+            $fixture.api.PersistenceProviders.SqlServer.ConnectionString = ''
+            Assert-Rejected { Invoke-Validation $case $fixture } 'API SQL connection string'
+            foreach ($key in $inventoryAliases) {
+                $fixture = New-SqlApiFixture
+                [Environment]::SetEnvironmentVariable($key,'unexpected','Process')
+                try { Assert-Rejected { Invoke-Validation $case $fixture } 'Remove inherited API SQL inventory configuration alias' }
+                finally { [Environment]::SetEnvironmentVariable($key,$null,'Process') }
+            }
+            if ($case.Roles -contains 'edge') {
+                $fixture = New-SqlApiFixture
+                $fixture.edge.MTConnect.Machines = @()
+                Assert-Rejected { Invoke-Validation $case $fixture } 'Edge must configure at least one MTConnect machine'
+                $fixture = New-SqlApiFixture
+                $fixture.dashboard.Dashboard.Sources = @()
+                Assert-Rejected { Invoke-Validation $case $fixture } 'Dashboard must configure at least one source'
+            }
+            Write-Host "$($case.Script): SQL API inventory configuration conformance PASSED."
         }
         Write-Host "$($case.Script): timing defaults conformance PASSED."
     }

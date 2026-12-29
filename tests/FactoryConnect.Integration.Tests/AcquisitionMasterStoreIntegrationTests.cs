@@ -155,6 +155,37 @@ public sealed class AcquisitionMasterStoreIntegrationTests
         }
         Assert.True(legacy.ActivityStreams.ToHashSet().SetEquals(inventory.ActivityStreams));
         Assert.True(legacy.MachineIds.ToHashSet().SetEquals(inventory.MachineIds));
+        // The production API can now omit its duplicate static machine list.
+        // Resolve the same commissioned identities through the API's existing SQL path.
+        var apiValues = new Dictionary<string, string?>
+        {
+            ["Api:SqlAcquisitionInventoryEnabled"] = "true",
+            ["Api:OrganizationSiteId"] = site.ToString(),
+            ["PersistenceProviders:SqlServer:ConnectionString"] = database.ConnectionString,
+            ["MTConnect:PollingInterval"] = "00:00:01"
+        };
+        var apiConfiguration = new ConfigurationBuilder().AddInMemoryCollection(apiValues).Build();
+        var apiInventory = await EdgeAcquisitionInventoryLoader.LoadAsync(apiConfiguration, ct, "Api");
+        Assert.NotNull(apiInventory);
+        Assert.True(inventory.ActivityStreams.ToHashSet().SetEquals(apiInventory.ActivityStreams));
+        Assert.True(inventory.MachineIds.ToHashSet().SetEquals(apiInventory.MachineIds));
+        foreach (var expected in inventory.Machines)
+            Assert.Equal(expected, Assert.Single(apiInventory.Machines, item => item.MachineId == expected.MachineId));
+        // A legacy appsettings machine may still be present in the layered configuration.
+        // SQL selection must not fall back to that machine, including when the site is invalid.
+        foreach (var entry in legacyValues)
+            apiValues[entry.Key] = entry.Value;
+        apiValues["MTConnect:Machines:0:MachineId"] = Guid.NewGuid().ToString();
+        var layeredApiConfiguration = new ConfigurationBuilder().AddInMemoryCollection(apiValues).Build();
+        var layeredApiInventory = await EdgeAcquisitionInventoryLoader.LoadAsync(layeredApiConfiguration, ct, "Api");
+        Assert.NotNull(layeredApiInventory);
+        Assert.True(inventory.MachineIds.ToHashSet().SetEquals(layeredApiInventory.MachineIds));
+        apiValues["Api:OrganizationSiteId"] = Guid.NewGuid().ToString();
+        var unknownSiteConfiguration = new ConfigurationBuilder().AddInMemoryCollection(apiValues).Build();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            EdgeAcquisitionInventoryLoader.LoadAsync(unknownSiteConfiguration, ct, "Api"));
+        Assert.Equal(originalBatch.Checkpoint,
+            await new SqlServerObservationIngestionStore(database.ConnectionString).ReadCheckpointAsync(originalStream, ct));
         // Fresh store and loader instances model reopening the durable database.
         var restartedInventory = await EdgeAcquisitionInventoryLoader.LoadAsync(sqlConfiguration, ct);
         Assert.NotNull(restartedInventory);

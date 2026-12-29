@@ -161,3 +161,67 @@ and explicit LAN transport requirements are unchanged. Part/operation masters,
 authoritative production, publication, qualification, CNC diagnostics and independent
 verification retain their separate controls. Development can continue using
 individual feature switches for isolated qualification.
+
+## SQL-authoritative API machine inventory
+
+For a site whose acquisition masters have already been commissioned and qualified
+in SQL Server, the API production configuration can omit its duplicate static
+`MTConnect.Machines` list. The existing runtime SQL inventory mode is now accepted
+by deployment, runtime startup, Edge restart preflight and API restart validation.
+
+API configuration excerpt (merge into the existing file):
+
+```json
+{
+  "Api": {
+    "SqlAcquisitionInventoryEnabled": true,
+    "OrganizationSiteId": "<commissioned organization site GUID>"
+  },
+  "MTConnect": {
+    "PollingInterval": "00:00:01"
+  }
+}
+```
+
+Replace the site placeholder with the actual commissioned site GUID and retain
+the existing SQL persistence provider, protected SQL connection string, URL,
+authorization and other unrelated API settings. The interval must be positive.
+SQL mode uses the commissioned active machine masters, including device keys
+and acquisition identities; it does not import, overwrite or reset them.
+An absent or false mode still requires the existing static list. A redundant
+static list is permitted in SQL mode but is not the inventory authority.
+A site with no active commissioned machines or incomplete commissioning receipts
+fails startup rather than silently falling back to static inventory.
+
+Do not use inherited environment variables alone to activate this deployment
+mode. The installed JSON must select it explicitly. Remove conflicting inherited
+colon-form configuration aliases for these SQL inventory settings before
+deployment or restart. Normal file-backed configuration continues to be
+exported by the release scripts.
+
+This is an opt-in simplification of API inventory, not automatic conversion of
+existing installations. The standard templates remain compatible with legacy
+sites. Before activation, back up the existing API configuration, confirm that
+the commissioned SQL site contains exactly the intended machine identities and
+device bindings, and qualify authenticated reporting and access scope on an
+isolated restored database. Compare the existing and SQL-resolved inventory and
+report results; then restart only under the normal deployment/ownership workflow.
+Rollback requires restoring the previous compatible configuration and release
+as appropriate. No SQL schema change or acquisition reset is required by this
+configuration change.
+
+The remaining configuration boundaries are intentional:
+
+| Settings | Ownership |
+| --- | --- |
+| SQL persistence and explicitly activated privileged writer connections | Site-specific, protected |
+| API and Dashboard addresses, commissioned organization site identity | Site-specific |
+| Edge machine bindings, production processing and scheduling | Existing acquisition/processing contract; retain |
+| Dashboard reporting sources and expected machine/processor identities | Existing reporting/restart contract; retain |
+| Supervisor, commissioning, authorization and LAN activation | Explicit security/operational choices |
+| Standard reporting modes, freshness and request timing | Release defaults unless intentionally overridden |
+| Diagnostics and qualification overrides | Development or controlled troubleshooting |
+
+Do not remove the Edge inventory or Dashboard source list as part of this
+change, or use it to broaden machine authorization. Neither contract is migrated
+by enabling SQL inventory for the API.

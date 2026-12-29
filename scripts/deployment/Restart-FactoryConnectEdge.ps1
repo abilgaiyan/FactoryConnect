@@ -88,10 +88,53 @@ foreach($m in @($Edge.ProductionProcessing.Machines)){foreach($p in @('MachineId
  if([string]$Api.Persistence.Provider-cne'SqlServer'){throw "API Persistence.Provider must be exactly 'SqlServer'."};
 Assert-NonEmpty $Api.PersistenceProviders.SqlServer.ConnectionString 'API SQL connection string';
 Assert-SingleHostUrl $Api.Urls 'API Urls';
-if($null-eq$Api.MTConnect.Machines-or@($Api.MTConnect.Machines).Count-lt1){throw 'API must configure at least one MTConnect machine.'};
-foreach($m in @($Api.MTConnect.Machines)){[void](Assert-AbsoluteHttpUri $m.BaseUri 'API MTConnect machine BaseUri');
-Assert-NonEmpty $m.MachineId 'API MTConnect machine MachineId';
-Assert-NonEmpty $m.DeviceKey 'API MTConnect machine DeviceKey'};
+    # The installed JSON must explicitly select SQL inventory before omitting the static list.
+    # The runtime already resolves this mode from the commissioned site's acquisition masters.
+    $sqlInventory = $false
+    $apiSection = $Api.PSObject.Properties['Api']
+    if ($null -ne $apiSection) {
+        if ($apiSection.Value -isnot [pscustomobject]) { throw 'API Api section must be an object.' }
+        $mode = $apiSection.Value.PSObject.Properties['SqlAcquisitionInventoryEnabled']
+        if ($null -ne $mode) {
+            if ($mode.Value -isnot [bool]) { throw 'API SqlAcquisitionInventoryEnabled must be a JSON boolean.' }
+            $sqlInventory = $mode.Value
+        }
+    }
+    if ($sqlInventory) {
+        $site = $apiSection.Value.PSObject.Properties['OrganizationSiteId']
+        $siteId = [guid]::Empty
+        if ($null -eq $site -or -not [guid]::TryParse([string]$site.Value,[ref]$siteId) -or $siteId -eq [guid]::Empty) {
+            throw 'API SQL acquisition inventory requires a non-empty OrganizationSiteId GUID.'
+        }
+        $mtconnect = $Api.PSObject.Properties['MTConnect']
+        $polling = if ($null -ne $mtconnect -and $mtconnect.Value -is [pscustomobject]) {
+            $mtconnect.Value.PSObject.Properties['PollingInterval']
+        }
+        $duration = [TimeSpan]::Zero
+        if ($null -eq $polling -or -not [TimeSpan]::TryParse([string]$polling.Value,[Globalization.CultureInfo]::InvariantCulture,[ref]$duration) -or $duration -le [TimeSpan]::Zero) {
+            throw 'API SQL acquisition inventory requires a positive MTConnect.PollingInterval.'
+        }
+        # File values are exported with double underscores. A colon-form inherited
+        # alias may otherwise normalize to the same configuration key in the child.
+        foreach ($key in @('Api:SqlAcquisitionInventoryEnabled','Api:OrganizationSiteId','MTConnect:PollingInterval','PersistenceProviders:SqlServer:ConnectionString')) {
+            if ($null -ne [Environment]::GetEnvironmentVariable($key,'Process')) {
+                throw "Remove inherited API SQL inventory configuration alias: $key"
+            }
+        }
+    } else {
+        $mtconnect = $Api.PSObject.Properties['MTConnect']
+        $machines = if ($null -ne $mtconnect -and $mtconnect.Value -is [pscustomobject]) {
+            $mtconnect.Value.PSObject.Properties['Machines']
+        }
+        if ($null -eq $machines -or $null -eq $machines.Value -or @($machines.Value).Count -lt 1) {
+            throw 'API must configure at least one MTConnect machine.'
+        }
+        foreach ($machine in @($machines.Value)) {
+            [void](Assert-AbsoluteHttpUri $machine.BaseUri 'API MTConnect machine BaseUri')
+            Assert-NonEmpty $machine.MachineId 'API MTConnect machine MachineId'
+            Assert-NonEmpty $machine.DeviceKey 'API MTConnect machine DeviceKey'
+        }
+    }
 Assert-OptionalPositiveDuration $Api @('CurrentState','Freshness','MaximumCurrentAge') 'API CurrentState.Freshness.MaximumCurrentAge'
  Assert-SingleHostUrl $Dashboard.Urls 'Dashboard Urls';
 [void](Assert-AbsoluteHttpUri $Dashboard.Dashboard.ReportingApiBaseAddress 'Dashboard.ReportingApiBaseAddress');
