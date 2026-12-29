@@ -51,11 +51,9 @@ public static class SqlServerPersistenceServiceCollectionExtensions
         {
             var evidence = provider.GetRequiredService<IHistoricalShiftDowntimeReader>();
             if (provider.GetService<PersistenceOptions>()?.Provider != PersistenceProviderKey.Normalize(ProviderKey) ||
-                !configurationSnapshot.Value.ReportingStatusAwareDowntime)
+                !configurationSnapshot.Value.Reporting.StatusAwareDowntime)
                 return new DowntimeReportReader(provider.GetRequiredService<IProductionDayShiftOperationalMetricReader>(), evidence);
             var snapshot = configurationSnapshot.Value;
-            if (snapshot.ReportingShadowVerification)
-                throw new InvalidOperationException("Status-aware downtime cannot be combined with reporting shadow verification.");
             var reader = new OperationalMetricReportReader(provider.GetRequiredService<IOperationalMetricProjectionQueryReader>(),
                 downtimeCandidates: new SqlServerDowntimePublishedCandidateReader(snapshot.ConnectionString));
             return new DowntimeReportReader(new ProductionDayShiftOperationalMetricReader(
@@ -67,11 +65,9 @@ public static class SqlServerPersistenceServiceCollectionExtensions
         {
             var shifts = provider.GetRequiredService<IProductionDayShiftOperationalMetricReader>();
             if (provider.GetService<PersistenceOptions>()?.Provider == PersistenceProviderKey.Normalize(ProviderKey) &&
-                configurationSnapshot.Value.ReportingPublishedCandidate)
+                configurationSnapshot.Value.Reporting.PublishedCandidate)
             {
                 var snapshot = configurationSnapshot.Value;
-                if (snapshot.ReportingShadowVerification)
-                    throw new InvalidOperationException("Published candidate and shadow verification modes are mutually exclusive.");
                 shifts = new SqlServerPublishedShiftReportReader(shifts,
                     provider.GetRequiredService<IMachineShiftOccurrenceRosterStore>(),
                     provider.GetRequiredService<IOperationalMetricProjectionQueryReader>(), snapshot.ConnectionString);
@@ -84,12 +80,10 @@ public static class SqlServerPersistenceServiceCollectionExtensions
         {
             var qualifier = provider.GetService<IShiftCompletionOeeQualifier>();
             if (provider.GetService<PersistenceOptions>()?.Provider != PersistenceProviderKey.Normalize(ProviderKey) ||
-                !configurationSnapshot.Value.ReportingPublishedCandidate)
+                !configurationSnapshot.Value.Reporting.PublishedCandidate)
                 return new ProductionLineOeeReader(provider.GetRequiredService<IProductionDayShiftOperationalMetricReader>(),
                     provider.GetRequiredService<AggregateOeeEvidenceReader>(), qualifier);
             var snapshot = configurationSnapshot.Value;
-            if (snapshot.ReportingShadowVerification)
-                throw new InvalidOperationException("Published candidate and shadow verification modes are mutually exclusive.");
             var published = new SqlServerAggregateOeePublishedEvidenceReader(snapshot.ConnectionString);
             var reader = new OperationalMetricReportReader(provider.GetRequiredService<IOperationalMetricProjectionQueryReader>(), published);
             return new ProductionLineOeeReader(
@@ -101,12 +95,10 @@ public static class SqlServerPersistenceServiceCollectionExtensions
         services.AddSingleton<QualityRejectionReportReader>(provider =>
         {
             if (provider.GetService<PersistenceOptions>()?.Provider != PersistenceProviderKey.Normalize(ProviderKey) ||
-                !configurationSnapshot.Value.ReportingPublishedCandidate)
+                !configurationSnapshot.Value.Reporting.PublishedCandidate)
                 return new QualityRejectionReportReader(provider.GetRequiredService<IProductionDayShiftOperationalMetricReader>(),
                     provider.GetRequiredService<QualityRejectionEvidenceReader>());
             var snapshot = configurationSnapshot.Value;
-            if (snapshot.ReportingShadowVerification)
-                throw new InvalidOperationException("Published candidate and shadow verification modes are mutually exclusive.");
             var published = new SqlServerAggregateOeePublishedEvidenceReader(snapshot.ConnectionString);
             var reader = new OperationalMetricReportReader(provider.GetRequiredService<IOperationalMetricProjectionQueryReader>(), published);
             return new QualityRejectionReportReader(
@@ -116,12 +108,10 @@ public static class SqlServerPersistenceServiceCollectionExtensions
         services.AddSingleton<AvailabilityLossReportReader>(provider =>
         {
             if (provider.GetService<PersistenceOptions>()?.Provider != PersistenceProviderKey.Normalize(ProviderKey) ||
-                !configurationSnapshot.Value.ReportingPublishedCandidate)
+                !configurationSnapshot.Value.Reporting.PublishedCandidate)
                 return new AvailabilityLossReportReader(provider.GetRequiredService<IProductionDayShiftOperationalMetricReader>(),
                     provider.GetRequiredService<AvailabilityLossEvidenceReader>());
             var snapshot = configurationSnapshot.Value;
-            if (snapshot.ReportingShadowVerification)
-                throw new InvalidOperationException("Published candidate and shadow verification modes are mutually exclusive.");
             var published = new SqlServerAggregateOeePublishedEvidenceReader(snapshot.ConnectionString);
             var reader = new OperationalMetricReportReader(provider.GetRequiredService<IOperationalMetricProjectionQueryReader>(), published);
             return new AvailabilityLossReportReader(
@@ -181,7 +171,7 @@ public static class SqlServerPersistenceServiceCollectionExtensions
                         operationalMetricProjectionQueryReader:
                             new SqlServerOperationalMetricProjectionQueryReader(connectionString),
                         operationalMetricReportingQueryProvider:
-                            new SqlServerOperationalMetricReportingQueryProvider(connectionString, snapshot.ReportingShadowVerification, snapshot.ReportingPublishedCandidate),
+                            new SqlServerOperationalMetricReportingQueryProvider(connectionString, snapshot.Reporting.ShadowVerification, snapshot.Reporting.PublishedCandidate),
                         machineShiftOccurrenceRosterStore:
                             new SqlServerMachineShiftOccurrenceRosterStore(connectionString),
                         currentStateAuthorityCutProvider: authorityCutProvider,
@@ -209,30 +199,18 @@ public static class SqlServerPersistenceServiceCollectionExtensions
     private sealed record SqlServerPersistenceConfigurationSnapshot(
         string ConnectionString,
         SqlPersistenceStartupOptions StartupOptions,
-        bool ReportingShadowVerification,
-        bool ReportingPublishedCandidate,
-        bool ReportingStatusAwareDowntime)
+        SqlServerReportingConfiguration Reporting)
     {
         public static SqlServerPersistenceConfigurationSnapshot Create(
             IConfiguration configuration)
         {
-            // Normal SQL reporting uses the qualified optimized paths. Shadow-only
-            // diagnostics retain strict reads; existing incompatibility guards
-            // still reject explicit conflicting modes.
-            var shadow = configuration.GetValue<bool>(nameof(SqlServerPersistenceOptions.ReportingShadowVerification));
-            var options = new SqlServerPersistenceOptions
-            {
-                ReportingPublishedCandidate = !shadow,
-                ReportingStatusAwareDowntime = !shadow
-            };
+            var options = new SqlServerPersistenceOptions();
             configuration.Bind(options);
 
             return new SqlServerPersistenceConfigurationSnapshot(
                 options.GetRequiredConnectionString(),
                 options.GetStartupOptions(),
-                options.ReportingShadowVerification,
-                options.ReportingPublishedCandidate,
-                options.ReportingStatusAwareDowntime);
+                options.GetReportingConfiguration(configuration));
         }
     }
 }

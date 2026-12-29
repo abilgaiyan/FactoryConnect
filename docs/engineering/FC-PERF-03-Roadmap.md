@@ -67,3 +67,40 @@ No commit, push, new migration or production deployment without applicable autho
 Exclude diagnostic artifacts, local settings and backups from commits.
 Functionality First: focused changes, regression tests, real-data qualification,
 concise evidence-based updates. Suspend further synchronous first-pass optimization.
+
+
+## 03E.9E — reporting configuration consolidation
+
+The normal SQL Server reporting profile is optimized: published candidate reporting
+and status-aware downtime are enabled, with shadow comparison disabled. No
+reporting-mode configuration is required for a normal deployment.
+
+For controlled engineering diagnostics, the optional
+`PersistenceProviders:SqlServer:ReportingMode` setting (environment variable
+`PersistenceProviders__SqlServer__ReportingMode`) accepts one of:
+
+| Mode | Published candidate | Status-aware downtime | Shadow comparison |
+| --- | --- | --- | --- |
+| Optimized (default) | On | On | Off |
+| Strict | Off | Off | Off |
+| Shadow | Off | Off | On |
+
+Shadow performs the existing strict-versus-candidate comparison on applicable
+operational metric windows; it does not enable optimized downtime or change
+the authoritative result. Strict is the engineering comparison/rollback profile.
+Neither mode changes historical verification worker or administrator request settings.
+
+Existing deployments and qualification scripts may continue to use the legacy
+`ReportingPublishedCandidate`, `ReportingStatusAwareDowntime` and
+`ReportingShadowVerification` switches without specifying `ReportingMode`.
+Their previous valid combinations and partial overrides are preserved, including
+the shadow-only default. These keys are compatibility inputs, not recommended
+deployment settings. Remove **all three** legacy keys from all configuration
+sources before selecting a named mode. A mix of named and legacy settings,
+an unknown or empty mode, or a legacy shadow/optimized conflict fails SQL
+configuration resolution rather than silently picking a different mode.
+Leave all four settings absent for the standard deployment.
+
+This configuration change does not alter calculation logic, historical
+verification authority, evidence contracts, migrations or administrator permissions.
+Default-configuration runtime qualification remains a separate acceptance gate.

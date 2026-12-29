@@ -56,6 +56,13 @@ public sealed class SqlFullyQualifiedDowntimeIntegrationTests(SqlContainmentAuth
         using var strictDowntimeOverride = HistoricalProductionCompositionTests.CreateReportingProvider(
             fixture.ConnectionString, null, false, null);
 
+        using var namedStrict = HistoricalProductionCompositionTests.CreateReportingProvider(
+            fixture.ConnectionString, null, null, null, "Strict");
+        using var namedOptimized = HistoricalProductionCompositionTests.CreateReportingProvider(
+            fixture.ConnectionString, null, null, null, "Optimized");
+        using var namedShadow = HistoricalProductionCompositionTests.CreateReportingProvider(
+            fixture.ConnectionString, null, null, null, "Shadow");
+
         foreach (var level in new[] { DowntimeReportLevel.Machine, DowntimeReportLevel.Line, DowntimeReportLevel.Factory })
         {
             var baseline = await strict.GetRequiredService<DowntimeReportReader>().ReadAsync(query, level, default);
@@ -87,7 +94,10 @@ public sealed class SqlFullyQualifiedDowntimeIntegrationTests(SqlContainmentAuth
             }
 
             foreach (var (provider, aware) in new[]
-                { (publishedOnly, false), (statusAware, true), (combined, true), (defaults, true), (strictDowntimeOverride, false) })
+                {
+                    (publishedOnly, false), (statusAware, true), (combined, true), (defaults, true),
+                    (strictDowntimeOverride, false), (namedStrict, false), (namedOptimized, true), (namedShadow, false)
+                })
             {
                 var actual = await provider.GetRequiredService<DowntimeReportReader>().ReadAsync(query, level, default);
                 Assert.Equal(baseline.Count, actual.Count);

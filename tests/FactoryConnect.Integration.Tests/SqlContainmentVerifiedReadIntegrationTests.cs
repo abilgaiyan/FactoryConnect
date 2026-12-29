@@ -179,11 +179,12 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
     }
 
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    [InlineData(false, null)]
-    [InlineData(null, null)]
-    public async Task StatusAwareDowntimeMatchesStrictAndExposesIndependentAvailabilityStatus(bool? publishedCandidate, bool? statusAwareDowntime)
+    [InlineData(false, true, null)]
+    [InlineData(true, true, null)]
+    [InlineData(false, null, null)]
+    [InlineData(null, null, null)]
+    [InlineData(null, null, "Optimized")]
+    public async Task StatusAwareDowntimeMatchesStrictAndExposesIndependentAvailabilityStatus(bool? publishedCandidate, bool? statusAwareDowntime, string? mode)
     {
         var (query, roster) = await CreateCombinedDowntimeSelectionAsync(false);
         var source = Assert.Single(query.Sources);
@@ -193,7 +194,7 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
             new AvailabilityLossEvidenceReader(strictMetricReader));
         var strict = new DowntimeReportReader(new ProductionDayShiftOperationalMetricReader(roster, strictMetricReader), evidence);
         using var provider = HistoricalProductionCompositionTests.CreateReportingProvider(
-            fixture.ConnectionString, publishedCandidate, statusAwareDowntime, null);
+            fixture.ConnectionString, publishedCandidate, statusAwareDowntime, null, mode);
         var fast = provider.GetRequiredService<DowntimeReportReader>();
         var shiftReader = provider.GetRequiredService<IProductionDayShiftOperationalMetricQueryReader>();
         var shiftQuery = new ProductionDayShiftOperationalMetricPageQuery(
@@ -1108,11 +1109,33 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         var batch = ContainmentArchiveBatch.Preflight(envelopes);
         var key = batch.Results[0].Document.Key;
         var query = ReportingWindowQuery(batch.Processor, key);
-        var strict = new SqlServerOperationalMetricReportingQueryProvider(fixture.ConnectionString);
-        var shadow = new SqlServerOperationalMetricReportingQueryProvider(fixture.ConnectionString, shadow: true);
-        var candidate = new SqlServerOperationalMetricReportingQueryProvider(fixture.ConnectionString, publishedCandidate: true);
+        using var strictProvider = HistoricalProductionCompositionTests.CreateReportingProvider(
+            fixture.ConnectionString, null, null, null, "Strict");
+        using var shadowProvider = HistoricalProductionCompositionTests.CreateReportingProvider(
+            fixture.ConnectionString, null, null, null, "Shadow");
+        using var optimizedProvider = HistoricalProductionCompositionTests.CreateReportingProvider(
+            fixture.ConnectionString, null, null, null, "Optimized");
+        var strict = strictProvider.GetRequiredService<IOperationalMetricReportingQueryProvider>();
+        var shadow = shadowProvider.GetRequiredService<IOperationalMetricReportingQueryProvider>();
+        var candidate = optimizedProvider.GetRequiredService<IOperationalMetricReportingQueryProvider>();
+        using var activity = new System.Diagnostics.Activity("named-shadow-mode-test")
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        var shadowComparisons = 0;
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "FactoryConnect.Reporting",
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                System.Diagnostics.ActivitySamplingResult.AllData,
+            ActivityStarted = span =>
+            {
+                if (span.TraceId == activity.TraceId && span.OperationName == "reporting.shadow.compare")
+                    Interlocked.Increment(ref shadowComparisons);
+            }
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
         var expected = await strict.ReadWindowAsync(query, null, 20, default);
         Assert.Equal(5, expected.Count);
+        Assert.Equal(0, shadowComparisons);
         Assert.All(expected, item =>
         {
             Assert.Null(item.HistoricalVerification);
@@ -1152,6 +1175,7 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         var filtered = ReportingWindowQuery(batch.Processor, key, selected.Key.DefinitionId);
         Assert.Equal(selected.Key, Assert.Single(await candidate.ReadWindowAsync(filtered, null, 20, default)).Key);
         Assert.Equal(expected.ToArray(), (await shadow.ReadWindowAsync(query, null, 20, default)).ToArray());
+        Assert.Equal(1, shadowComparisons);
 
         var store = new SqlServerHistoricalVerificationAttemptStore(fixture.ConnectionString);
         var now = DateTimeOffset.UtcNow;
@@ -1162,6 +1186,7 @@ public sealed class SqlContainmentVerifiedReadIntegrationTests(SqlContainmentAut
         await Assert.ThrowsAsync<ContainmentHistoricalIntegrityException>(() => candidate.ReadWindowAsync(query, null, 20, default).AsTask());
         Assert.Equal(expected.ToArray(), (await strict.ReadWindowAsync(query, null, 20, default)).ToArray());
         Assert.Equal(expected.ToArray(), (await shadow.ReadWindowAsync(query, null, 20, default)).ToArray());
+        Assert.Equal(2, shadowComparisons);
     }
 
     [Fact]
